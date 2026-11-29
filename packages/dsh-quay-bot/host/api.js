@@ -26,6 +26,7 @@
  *   POST command        — one typed mutation or action
  */
 import { createHash } from 'node:crypto'
+import { completeImageRef, isCompleteImageRef } from './image-ref.js'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -2737,7 +2738,20 @@ export class BotApi {
         && typeof image.mediaType === 'string' && IMAGE_TYPES.has(image.mediaType)).slice(0, 20)
       : []
     if (text === '' && images.length === 0) throw new Error('Write a message or attach an image first.')
-    const result = this.dispatcher.dispatch(botId, text, { source: 'api', images })
+    // Older clients send only { attachmentId, mediaType }. The DSH attachment store
+    // verifies every reference field, so a partial reference reads as
+    // ATTACHMENT_CORRUPT and poisons the Session for good — recover the missing
+    // fields from the content-addressed object before the message is written.
+    const attachments = this.ctx.get('attachments')
+    const ready = []
+    for (const image of images) {
+      const completed = await completeImageRef(attachments, image)
+      if (!isCompleteImageRef(completed)) {
+        throw new Error('The image reference is incomplete. Upload the image again.')
+      }
+      ready.push(completed)
+    }
+    const result = this.dispatcher.dispatch(botId, text, { source: 'api', images: ready })
     if (!result.ok) throw new Error(result.error ?? 'dispatch failed')
     return result
   }

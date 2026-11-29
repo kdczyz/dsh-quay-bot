@@ -18,6 +18,7 @@ import { newId, writeTextFile } from './store.js'
 import { modelAcceptsImages, resolveBotSelection } from './models.js'
 import { computeErrorFingerprint, isPassReply } from './room-protocol.js'
 import { extractMutatedPathsFromTool } from './room-locks.js'
+import { completeImageRef, isCompleteImageRef } from './image-ref.js'
 
 const TURN_TIMEOUT_MS = 15 * 60 * 1000
 const MAX_REPLY_CHARS = 16_000
@@ -595,7 +596,12 @@ export class Dispatcher {
     }
     const parts = []
     if (prompt !== '') parts.push({ type: 'text', text: prompt })
-    for (const image of images) {
+    for (const raw of images) {
+      // Historical turns can carry references written by older clients that knew
+      // only attachmentId + mediaType; the store would reject them as corrupt and
+      // take the whole Session down with them, so recover from the object bytes.
+      const image = await completeImageRef(attachments, raw)
+      if (!isCompleteImageRef(image)) continue
       parts.push({ type: 'image', attachment: image, encodedBytes: Number(image.bytes) || 0 })
     }
     return attachments.admitPromptContent(parts)

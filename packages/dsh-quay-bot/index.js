@@ -18,6 +18,8 @@
  */
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
+import net from 'node:net'
+import { randomBytes } from 'node:crypto'
 import { BotStore } from './host/store.js'
 import { Dispatcher } from './host/dispatch.js'
 import { Rooms } from './host/rooms.js'
@@ -98,6 +100,96 @@ const sessionCwdOf = (agent) => {
     return agent?.cwd ?? agent?.session?.header?.cwd ?? ''
   } catch (_error) {
     return ''
+  }
+}
+
+/**
+ * 虚拟屏 WebSocket 反向代理：浏览器/远程 App → DSH webServer(/botmode/api/screen/ws)
+ * → BotScreen Python 网关(/ws/screens/<bot>/stream)。
+ *
+ * 设计要点：
+ * - 复用 DSH connection 的 Host/Origin + signed-cookie 鉴权（与 HTTP API 同一道 fence）；
+ * - 上游用 ScreenBridge 持有的 adminToken 以 admin 身份订阅，无需客户端另拿 human token；
+ * - 拿到 upgrade 请求后手写 WS 握手，随后 socket 双向 pipe，插件不解析帧、零拷贝转发；
+ * - 上游不可达时回 502，不半开悬挂。
+ */
+async function handleScreenWsUpgrade({ req, socket, head, screen, connection, logger }) {
+  const refuse = (status, text) => {
+    try {
+      socket.write(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+      socket.destroy()
+    } catch { /* socket already gone */ }
+  }
+  try {
+    // 1) 同一道浏览器鉴权（requestRejection 同时接受 HTTP 与 upgrade 请求头）
+    if (connection && typeof connection.requestRejection === 'function') {
+      const rejection = connection.requestRejection(req)
+      if (rejection !== undefined) { refuse(rejection === 401 ? 401 : 403, rejection === 401 ? 'Unauthorized' : 'Forbidden'); return }
+    }
+    if (!screen) { refuse(503, 'Service Unavailable'); return }
+
+    const url = new URL(req.url || '/', 'http://localhost')
+    const botId = String(url.searchParams.get('botId') || '')
+    if (!botId) { refuse(400, 'Bad Request'); return }
+
+    // 2) 确保网关与屏已就绪（复用现有 ensure；内部有去重与自动拉起）
+    try { await screen.ensure(botId) } catch (err) {
+      logger?.warn?.(`botmode: screen ws ensure failed: ${err?.message || err}`)
+      refuse(503, 'Service Unavailable'); return
+    }
+
+    // 3) 解析上游 Python 网关地址
+    const gw = new URL(screen.gatewayUrl || 'http://127.0.0.1:6200')
+    const upstreamHost = gw.hostname || '127.0.0.1'
+    const upstreamPort = Number(gw.port || 6200)
+    const fmt = url.searchParams.get('fmt') === 'jpeg' ? 'jpeg' : 'webp'
+    const upstreamPath = `/ws/screens/${encodeURIComponent(botId)}/stream?fmt=${fmt}&bin=1`
+    const wsKey = randomBytes(16).toString('base64')
+    const auth = screen.adminToken ? `X-Admin-Token: ${screen.adminToken}\r\n` : ''
+    const handshake =
+      `GET ${upstreamPath} HTTP/1.1\r\n` +
+      `Host: ${upstreamHost}:${upstreamPort}\r\n` +
+      `Upgrade: websocket\r\nConnection: Upgrade\r\n` +
+      `Sec-WebSocket-Key: ${wsKey}\r\nSec-WebSocket-Version: 13\r\n` +
+      auth + '\r\n'
+
+    // 4) 连上游；握手成功后把已读到的 head 与后续字节全部透传
+    const upstream = net.connect(upstreamPort, upstreamHost)
+    let handshaken = false
+    let buf = Buffer.alloc(0)
+    const finish = () => { try { socket.destroy() } catch {}; try { upstream.destroy() } catch {} }
+
+    upstream.on('connect', () => upstream.write(handshake))
+    upstream.on('data', (chunk) => {
+      if (!handshaken) {
+        buf = Buffer.concat([buf, chunk])
+        const idx = buf.indexOf('\r\n\r\n')
+        if (idx < 0) return
+        const header = buf.subarray(0, idx).toString('latin1')
+        if (!/^HTTP\/1\.1 101/s.test(header)) {
+          logger?.warn?.(`botmode: screen ws upstream handshake failed: ${header.split('\r\n')[0]}`)
+          refuse(502, 'Bad Gateway'); upstream.destroy(); return
+        }
+        handshaken = true
+        // 101 响应头原样回给客户端，随后是可能已随包到达的帧数据
+        socket.write(buf.subarray(0, idx + 4))
+        const rest = buf.subarray(idx + 4)
+        buf = Buffer.alloc(0)
+        if (rest.length) socket.write(rest)
+        if (head && head.length) upstream.write(head)
+        socket.pipe(upstream)
+      } else {
+        socket.write(chunk)
+      }
+    })
+    upstream.on('error', (err) => { if (!handshaken) refuse(502, 'Bad Gateway'); logger?.warn?.(`botmode: screen ws upstream error: ${err?.message || err}`); finish() })
+    upstream.on('close', () => { try { socket.end() } catch {} })
+    socket.on('data', (chunk) => { if (handshaken) upstream.write(chunk) })
+    socket.on('error', () => finish())
+    socket.on('close', () => finish())
+  } catch (err) {
+    logger?.warn?.(`botmode: screen ws upgrade error: ${err?.message || err}`)
+    refuse(500, 'Internal Server Error')
   }
 }
 
@@ -1826,6 +1918,16 @@ export function apply(ctx) {
       path: PREFIX.replace(/\/$/, ''),
       handler: (req, res) => api.handle(req, res),
     }), 'botmode: api route')
+
+    // BotScreen 虚拟屏 WebSocket 双向流代理（画面下行 + 键鼠上行同一条连接）。
+    // 浏览器直连网关可跑满 30fps；远程 App 走 SSH 隧道时 WS 升级经此代理透传，
+    // 避免 HTTP 流多层转发的额外往返，输入与画面共用一条连接显著提升跟手度。
+    scope.effect(() => scope.webServer.registerUpgrade({
+      path: '/botmode/api/screen/ws',
+      handler: (req, socket, head) => {
+        handleScreenWsUpgrade({ req, socket, head, screen, connection: scope.connection || ctx.get('connection'), logger })
+      },
+    }), 'botmode: screen ws upgrade route')
   })
 
   logger?.info?.(`botmode: state at ${store.root}`)

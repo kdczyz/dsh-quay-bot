@@ -153,6 +153,18 @@ const readBody = async (req) => {
   return body === undefined ? undefined : body.toString('utf8')
 }
 
+/** JSON 请求体；解析失败或非对象一律返回 null（调用方回 400 invalid body）。 */
+const readJsonBody = async (req) => {
+  const raw = await readBody(req)
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
 const stringOr = (value, fallback = '') => (typeof value === 'string' ? value : fallback)
 
 export class BotApi {
@@ -285,7 +297,7 @@ export class BotApi {
         return
       }
       if (route === 'vault/entry' && req.method === 'POST') {
-        const body = await readBody(req)
+        const body = await readJsonBody(req)
         if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: 'invalid body' }); return }
         const stored = await vault.storeEntry(body)
         sendJson(res, stored.ok ? 200 : (stored.status || 502), stored)
@@ -300,7 +312,7 @@ export class BotApi {
       }
       if (route === 'vault/fill' && req.method === 'POST') {
         // User-initiated paste from the App. The bot tool goes through vault-card.js instead.
-        const body = await readBody(req)
+        const body = await readJsonBody(req)
         if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: 'invalid body' }); return }
         const origin = stringOr(body.origin)
         const botId = stringOr(body.botId)
@@ -315,7 +327,7 @@ export class BotApi {
         return
       }
       if (route === 'vault/revoke' && req.method === 'POST') {
-        const body = await readBody(req)
+        const body = await readJsonBody(req)
         if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: 'invalid body' }); return }
         const removed = await vault.remove(stringOr(body.entryId))
         sendJson(res, removed.ok ? 200 : (removed.status || 502), removed)
@@ -1689,6 +1701,9 @@ export class BotApi {
       ...(rawPatch.stream_interval_sec !== undefined ? { refreshIntervalSec: rawPatch.stream_interval_sec } : {}),
       ...(rawPatch.frameRate !== undefined ? { frameRate: rawPatch.frameRate } : {}),
       ...(rawPatch.frame_rate !== undefined ? { frameRate: rawPatch.frame_rate } : {}),
+      ...(rawPatch.qualityMode !== undefined ? { qualityMode: String(rawPatch.qualityMode) } : {}),
+      ...(rawPatch.quality_mode !== undefined ? { qualityMode: String(rawPatch.quality_mode) } : {}),
+      ...(rawPatch.quality !== undefined ? { qualityMode: String(rawPatch.quality) } : {}),
       ...(rawPatch.pushUrl !== undefined ? { pushUrl: String(rawPatch.pushUrl ?? '').trim() } : {}),
       ...(rawPatch.push_url !== undefined ? { pushUrl: String(rawPatch.push_url ?? '').trim() } : {}),
       ...(rawPatch.pushIntervalSec !== undefined ? { pushIntervalSec: rawPatch.pushIntervalSec } : {}),
@@ -1719,6 +1734,7 @@ export class BotApi {
           diskPaths: updated.diskPaths,
           refreshIntervalSec: updated.refreshIntervalSec,
           frameRate: updated.frameRate,
+          qualityMode: updated.qualityMode,
           pushUrl: updated.pushUrl,
           pushIntervalSec: updated.pushIntervalSec,
           pushToken: updated.pushToken,

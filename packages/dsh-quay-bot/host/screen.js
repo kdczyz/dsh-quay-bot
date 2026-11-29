@@ -1046,6 +1046,8 @@ export class ScreenBridge {
     else if (patch.stream_interval_sec !== undefined) body.stream_interval_sec = Number(patch.stream_interval_sec)
     if (patch.frameRate !== undefined) body.frame_rate = Number(patch.frameRate)
     else if (patch.frame_rate !== undefined) body.frame_rate = Number(patch.frame_rate)
+    const qualityMode = patch.qualityMode ?? patch.quality_mode ?? patch.quality
+    if (typeof qualityMode === 'string' && qualityMode.trim()) body.quality_mode = qualityMode.trim()
     if (typeof patch.pushUrl === 'string') body.push_url = patch.pushUrl
     else if (typeof patch.push_url === 'string') body.push_url = patch.push_url
     if (patch.pushIntervalSec !== undefined) body.push_interval_sec = Number(patch.pushIntervalSec)

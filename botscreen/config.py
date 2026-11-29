@@ -113,6 +113,44 @@ FULL_FRAME_BANDS = int(os.environ.get("BOTSCREEN_FULL_BANDS", "4"))
 #: q55 会让局部重绘的边缘仍有涂抹感（和整屏帧看起来“两个清晰度”），统一提到高保真档。
 DELTA_QUALITY_WEBP = int(os.environ.get("BOTSCREEN_DELTA_Q_WEBP", "82"))
 DELTA_QUALITY_JPEG = int(os.environ.get("BOTSCREEN_DELTA_Q_JPEG", "88"))
+
+# ---- 画质档位（运行时可切换，无需重启网关） -----------------------------------
+#: 三档 -> (整屏 keyframe 质量, 增量 webp 质量, 增量 jpeg 质量)。
+#: high 保可读性（现状默认）；balanced 整帧体积约降 20%，小字仍清晰；
+#: low 给弱网/省流量场景，约降 28%，文字边缘会有轻微涂抹。
+QUALITY_MODES = {
+    "high": (KEYFRAME_QUALITY, DELTA_QUALITY_WEBP, DELTA_QUALITY_JPEG),
+    "balanced": (80, 70, 80),
+    "low": (62, 52, 64),
+}
+DEFAULT_QUALITY_MODE = "high"
+
+
+def normalize_quality_mode(value) -> str:
+    """把任意输入归一到受支持的画质档位，非法值回退默认 high。"""
+    mode = str(value or "").strip().lower()
+    return mode if mode in QUALITY_MODES else DEFAULT_QUALITY_MODE
+
+
+#: 运行时画质档位：由网关从 SystemConfigStore 同步，设置里切换后下一帧立即生效。
+_runtime_quality_mode = normalize_quality_mode(os.environ.get("BOTSCREEN_QUALITY_MODE", DEFAULT_QUALITY_MODE))
+
+
+def set_runtime_quality_mode(value) -> str:
+    global _runtime_quality_mode
+    _runtime_quality_mode = normalize_quality_mode(value)
+    return _runtime_quality_mode
+
+
+def get_runtime_quality_mode() -> str:
+    return _runtime_quality_mode
+
+
+def runtime_quality_levels():
+    """返回当前档位的 (keyframe, delta_webp, delta_jpeg) 质量值。"""
+    return QUALITY_MODES[_runtime_quality_mode]
+
+
 #: 脏 tile 占比超过该值才退化整屏（0.85 而非 0.55：滚动/拖窗走 tile，避免每帧整屏重传）。
 FULL_DIRTY_RATIO = float(os.environ.get("BOTSCREEN_FULL_DIRTY_RATIO", "0.85"))
 

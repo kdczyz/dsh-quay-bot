@@ -33,19 +33,17 @@ from PIL import Image
 
 from .config import (
     CAPTURE_IDLE_HIBERNATE,
-    DELTA_QUALITY_JPEG,
-    DELTA_QUALITY_WEBP,
     FULL_DIRTY_RATIO,
     FULL_FRAME_BANDS,
     IDLE_BACKOFF_AFTER,
     IDLE_MAX_INTERVAL_MS,
     INPUT_REPAINT_GRACE,
     KEYFRAME_FORMAT,
-    KEYFRAME_QUALITY,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
     TILE_SIZE,
     get_stream_interval_ms,
+    runtime_quality_levels,
 )
 from .driver import RawFrame
 from .state import State
@@ -261,11 +259,11 @@ def _build_full(img: Image.Image, seq: int, ts_ms: int) -> dict:
         y += bh
     if len(rects) > 1:
         parts = list(_ENC_POOL.map(
-            lambda r: _encode_tiles(img, [r], KEYFRAME_FORMAT, KEYFRAME_QUALITY)[0][0],
+            lambda r: _encode_tiles(img, [r], KEYFRAME_FORMAT, runtime_quality_levels()[0])[0][0],
             rects,
         ))
     else:
-        parts = [_encode_tiles(img, [rects[0]], KEYFRAME_FORMAT, KEYFRAME_QUALITY)[0][0]]
+        parts = [_encode_tiles(img, [rects[0]], KEYFRAME_FORMAT, runtime_quality_levels()[0])[0][0]]
     return {
         "type": "frame",
         "seq": seq,
@@ -568,7 +566,7 @@ class TileStreamHub:
                             self._clear_pending(s, cols, rows)
                             self._enqueue(s, full_pkt)
                         continue
-                    quality = DELTA_QUALITY_WEBP if fmt == "webp" else DELTA_QUALITY_JPEG
+                    quality = runtime_quality_levels()[1] if fmt == "webp" else runtime_quality_levels()[2]
                     tiles, mime = await asyncio.to_thread(_encode_tiles, img, rects, fmt, quality)
                     pkt = {
                         "type": "frame",

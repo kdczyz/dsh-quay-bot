@@ -484,6 +484,17 @@ try {
     /http:\/\/ or https:\/\//,
   )
 
+  // 画质档位：命令 -> 规范化 -> 落盘（与 dsh 设置面板、Android 端共用同一份值）
+  const qSaved = await api.command({ type: 'system.config.save', config: { qualityMode: 'low' } })
+  assert.equal((qSaved.config || {}).qualityMode, 'low')
+  const qStore = new BotStore(dir)
+  await qStore.load()
+  assert.equal(qStore.state.settings.system.qualityMode, 'low')
+  const qBad = await api.command({ type: 'system.config.save', config: { qualityMode: 'ultra' } })
+  assert.notEqual((qBad.config || {}).qualityMode, 'ultra')
+  const qReset = await api.command({ type: 'system.config.save', config: { qualityMode: 'high' } })
+  assert.equal((qReset.config || {}).qualityMode, 'high')
+
   const relRes = await api.command({ type: 'screen.release', botId: bot.id })
   assert.equal(relRes.state, 'AGENT_ACTIVE')
 

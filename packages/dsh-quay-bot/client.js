@@ -455,6 +455,11 @@ window.__ModuleLoader__.load({
         'system.refreshInterval': 'Refresh Interval (sec)',
         'system.frameRate': 'Virtual screen FPS cap',
         'system.frameRateHint': '30 / 15 / 10 fps. Default 30 (cap). Still screens send no frames; the cap only applies while the picture changes. Applies live.',
+        'system.quality': 'Virtual screen quality',
+        'system.qualityHint': 'high = sharpest text (default); balanced = ~20% less traffic, small text still readable; low = ~28% less traffic, text edges may smear. Applies from the next frame.',
+        'system.qualityHigh': 'High (sharp)',
+        'system.qualityBalanced': 'Balanced',
+        'system.qualityLow': 'Low (data saver)',
         'system.pushUrl': 'Outbound Push URL (optional)',
         'system.pushUrlPlaceholder': 'e.g. http://127.0.0.1:9000/metrics',
         'system.pushInterval': 'Auto Push Interval (sec, 0=off)',
@@ -971,6 +976,11 @@ window.__ModuleLoader__.load({
         'system.refreshInterval': '刷新间隔（秒）',
         'system.frameRate': '虚拟屏帧率上限',
         'system.frameRateHint': '30 / 15 / 10 帧，默认 30 帧（上限）。画面不动不发帧，只有变化时才跑满 30 帧；修改后放大屏幕实时生效。',
+        'system.quality': '虚拟屏画质',
+        'system.qualityHint': '高清=最清晰（默认）；均衡=流量约省 20%，小字仍可读；省流=流量约省 28%，文字边缘会轻微涂抹。下一帧起生效。',
+        'system.qualityHigh': '高清',
+        'system.qualityBalanced': '均衡',
+        'system.qualityLow': '省流',
         'system.pushUrl': '网关主动上报目标接口（可选）',
         'system.pushUrlPlaceholder': '例如 http://127.0.0.1:9000/metrics',
         'system.pushInterval': '定时上报周期（秒，0 表示关闭）',
@@ -5852,6 +5862,7 @@ window.__ModuleLoader__.load({
           const [diskPaths, setDiskPaths] = useState(Array.isArray(initialCfg.diskPaths) ? initialCfg.diskPaths.join(', ') : '/')
           const [refreshIntervalSec, setRefreshIntervalSec] = useState(String(initialCfg.refreshIntervalSec ?? 5))
           const [frameRate, setFrameRate] = useState(String([30, 15, 10].includes(Number(initialCfg.frameRate)) ? Number(initialCfg.frameRate) : 30))
+          const [qualityMode, setQualityMode] = useState(['high', 'balanced', 'low'].includes(initialCfg.qualityMode) ? initialCfg.qualityMode : 'high')
           const [pushUrl, setPushUrl] = useState(initialCfg.pushUrl || '')
           const [pushIntervalSec, setPushIntervalSec] = useState(String(initialCfg.pushIntervalSec ?? 0))
           const [pushToken, setPushToken] = useState(initialCfg.pushToken || '')
@@ -5878,6 +5889,7 @@ window.__ModuleLoader__.load({
                   setDiskPaths(Array.isArray(cfg.diskPaths) ? cfg.diskPaths.join(', ') : '/')
                   setRefreshIntervalSec(String(cfg.refreshIntervalSec ?? 5))
                   setFrameRate(String([30, 15, 10].includes(Number(cfg.frameRate)) ? Number(cfg.frameRate) : 30))
+                  setQualityMode(['high', 'balanced', 'low'].includes(cfg.qualityMode) ? cfg.qualityMode : 'high')
                   setPushUrl(cfg.pushUrl || '')
                   setPushIntervalSec(String(cfg.pushIntervalSec ?? 0))
                   setPushToken(cfg.pushToken || '')
@@ -5965,6 +5977,7 @@ window.__ModuleLoader__.load({
                   diskPaths: diskPaths.split(/[,\n]/).map(s => s.trim()).filter(Boolean),
                   refreshIntervalSec: Number(refreshIntervalSec) || 5,
                   frameRate: Number(frameRate) || 30,
+                  qualityMode,
                   pushUrl: pushUrl.trim(),
                   pushIntervalSec: Number(pushIntervalSec) || 0,
                   pushToken: pushToken.trim(),
@@ -6132,7 +6145,17 @@ window.__ModuleLoader__.load({
                     className: 'bm-input', value: frameRate,
                     onChange: e => setFrameRate(e.target.value),
                   }, [30, 15, 10].map(fps => h('option', { key: fps, value: String(fps) }, `${fps} fps`))),
-                  h('span', { className: 'bm-form-hint', style: { display: 'block', marginTop: '2px' } }, t('system.frameRateHint')))),
+                  h('span', { className: 'bm-form-hint', style: { display: 'block', marginTop: '2px' } }, t('system.frameRateHint'))),
+                h('label', { className: 'bm-label' }, t('system.quality'),
+                  h('select', {
+                    className: 'bm-input', value: qualityMode,
+                    onChange: e => setQualityMode(e.target.value),
+                  }, [
+                    ['high', t('system.qualityHigh')],
+                    ['balanced', t('system.qualityBalanced')],
+                    ['low', t('system.qualityLow')],
+                  ].map(([value, label]) => h('option', { key: value, value }, label))),
+                  h('span', { className: 'bm-form-hint', style: { display: 'block', marginTop: '2px' } }, t('system.qualityHint')))),
               h('div', { className: 'bm-row' },
                 h('label', { className: 'bm-label' }, t('system.pushUrl'),
                   h('input', {

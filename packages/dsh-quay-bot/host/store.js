@@ -133,6 +133,9 @@ export const normalizeSystemSettings = (input, base = defaultSettingsState().sys
     frameRate: [30, 15, 10].includes(Number(sys.frameRate))
       ? Number(sys.frameRate)
       : ([30, 15, 10].includes(Number(base.frameRate)) ? Number(base.frameRate) : 30),
+    qualityMode: ['high', 'balanced', 'low'].includes(String(sys.qualityMode ?? '').trim().toLowerCase())
+      ? String(sys.qualityMode).trim().toLowerCase()
+      : (['high', 'balanced', 'low'].includes(String(base.qualityMode ?? '')) ? String(base.qualityMode) : 'high'),
     pushUrl: sys.pushUrl !== undefined ? cleanUrl(sys.pushUrl, base.pushUrl) : base.pushUrl,
     pushIntervalSec: sys.pushIntervalSec !== undefined
       ? clampInt(sys.pushIntervalSec, 0, 86400, base.pushIntervalSec)
@@ -196,6 +199,7 @@ export const defaultSettingsState = () => ({
     diskPaths: ['/'],       // 采集磁盘占用的挂载点列表
     refreshIntervalSec: 5,  // 监控流/界面刷新周期（秒）
     frameRate: 30,          // 虚拟屏推流帧率档位：30 / 15 / 10，默认 30（上限；静止画面不发帧）
+    qualityMode: 'high',    // 虚拟屏画质档位：high / balanced / low，默认 high（码率最大、文字最锐）
     pushUrl: '',            // 可选：通过网关主动上报的目标接口 URL
     pushIntervalSec: 0,     // 0 = 关闭定时主动上报；>0 为秒级周期
     pushToken: '',          // 可选：主动上报鉴权 Token

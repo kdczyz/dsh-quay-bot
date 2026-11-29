@@ -33,19 +33,17 @@ from PIL import Image
 
 from .config import (
     CAPTURE_IDLE_HIBERNATE,
-    DELTA_QUALITY_JPEG,
-    DELTA_QUALITY_WEBP,
     FULL_DIRTY_RATIO,
     FULL_FRAME_BANDS,
     IDLE_BACKOFF_AFTER,
     IDLE_MAX_INTERVAL_MS,
     INPUT_REPAINT_GRACE,
     KEYFRAME_FORMAT,
-    KEYFRAME_QUALITY,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
     TILE_SIZE,
     get_stream_interval_ms,
+    runtime_quality_levels,
 )
 from .driver import RawFrame
 from .state import State
@@ -261,11 +259,11 @@ def _build_full(img: Image.Image, seq: int, ts_ms: int) -> dict:
         y += bh
     if len(rects) > 1:
         parts = list(_ENC_POOL.map(
-            lambda r: _encode_tiles(img, [r], KEYFRAME_FORMAT, KEYFRAME_QUALITY)[0][0],
+            lambda r: _encode_tiles(img, [r], KEYFRAME_FORMAT, runtime_quality_levels()[0])[0][0],
             rects,
         ))
     else:
-        parts = [_encode_tiles(img, [rects[0]], KEYFRAME_FORMAT, KEYFRAME_QUALITY)[0][0]]
+        parts = [_encode_tiles(img, [rects[0]], KEYFRAME_FORMAT, runtime_quality_levels()[0])[0][0]]
     return {
         "type": "frame",
         "seq": seq,
@@ -279,14 +277,12 @@ def _build_full(img: Image.Image, seq: int, ts_ms: int) -> dict:
 
 
 def _preview_bytes(img: Image.Image) -> bytes:
-    """轮询降级模式的预览图。原来缩到 320 宽 q60，手机上放大三倍整屏发虚、
-    只有被输入触发的全帧重绘才清楚——这就是“未刷新块糊、点一下才清晰”。
-    改为接近全分辨率（上限 960 宽）q68：体积约 50-70KB，280ms 一轮约 1.5-2Mbps。"""
+    """320 宽预览图（轮询降级模式用）。直接 resize，不做整帧 copy。"""
     w, h = img.size
-    if w > 960:
-        img = img.resize((960, max(1, round(h * 960 / w))), Image.BILINEAR)
+    if w > 320:
+        img = img.resize((320, max(1, round(h * 320 / w))), Image.BILINEAR)
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=68, optimize=False)
+    img.save(buf, format="JPEG", quality=60, optimize=False)
     return buf.getvalue()
 
 
@@ -570,7 +566,7 @@ class TileStreamHub:
                             self._clear_pending(s, cols, rows)
                             self._enqueue(s, full_pkt)
                         continue
-                    quality = DELTA_QUALITY_WEBP if fmt == "webp" else DELTA_QUALITY_JPEG
+                    quality = runtime_quality_levels()[1] if fmt == "webp" else runtime_quality_levels()[2]
                     tiles, mime = await asyncio.to_thread(_encode_tiles, img, rects, fmt, quality)
                     pkt = {
                         "type": "frame",

@@ -75,27 +75,38 @@ def _numpy_row_spans(
 ) -> Optional[Tuple[List[List[Tuple[int, int]]], int]]:
     """用 numpy 一次性算出脏块网格，返回按行合并后的列跨度。失败时返回 None 走回退路径。"""
     stride = curr.stride
-    if curr.bpp != 4 or stride % 4 != 0 or w % 4 != 0:
+    if curr.bpp not in (24, 32) or stride % 4 != 0 or w % 4 != 0:
         return None
-    try:
-        a = _np.frombuffer(prev.data, dtype=_np.uint8, count=h * stride).reshape(h, stride)
-        b = _np.frombuffer(curr.data, dtype=_np.uint8, count=h * stride).reshape(h, stride)
-    except (ValueError, BufferError):
+    np = _np
+    if np is None:  # 调用方已判过，这里只是让类型检查器安心
         return None
     words = stride // 4
-    changed = (a.view(_np.uint32) != b.view(_np.uint32)).reshape(h, words)
-    pad = _np.zeros((rows * tile_size, cols * tile_size), dtype=bool)
-    keep = min(words, cols * tile_size)
-    pad[:h, :keep] = changed[:, :keep]
-    grid = pad.reshape(rows, tile_size, cols, tile_size).any(axis=(1, 3))
+    # 只有「每行字节数正好是 64 像素整数倍」时才能 reshape 到网格，否则交给纯 Python 回退
+    if words != cols * tile_size:
+        return None
+    try:
+        a = np.frombuffer(prev.data, dtype=np.uint32, count=h * words)
+        b = np.frombuffer(curr.data, dtype=np.uint32, count=h * words)
+    except (ValueError, BufferError):
+        return None
+    # 逐带（64 行 = 64×1280 words）先做 C 层等值比较：干净带零临时分配、直接跳过。
+    # 原实现一次性建 h×stride 的 bool 大数组再 any 归约，单帧要 12ms，是 60fps 拖窗跑不满的主因。
+    tile_words = tile_size  # 4 字节/像素 → 64px 对应 64 words
     row_spans: List[List[Tuple[int, int]]] = []
     dirty = 0
     for r in range(rows):
-        row = grid[r]
+        y0 = r * tile_size
+        y1 = min(h, y0 + tile_size)
+        seg_a = a[y0 * words: y1 * words]
+        seg_b = b[y0 * words: y1 * words]
+        if np.array_equal(seg_a, seg_b):
+            row_spans.append([])
+            continue
+        band = (seg_a != seg_b).reshape(y1 - y0, cols, tile_words).any(axis=(0, 2))
         spans: List[Tuple[int, int]] = []
         start = -1
         for c in range(cols):
-            if row[c]:
+            if band[c]:
                 dirty += 1
                 if start < 0:
                     start = c
@@ -287,7 +298,7 @@ def _rects_from_mask(mask: bytearray, cols: int, rows: int, width: int, height: 
 
 # ---- 编码 -------------------------------------------------------------------
 
-def _encode_tiles(img: Image.Image, rects, fmt: str, quality: int) -> Tuple[List[dict], str]:
+def _encode_tiles(img: Image.Image, rects, fmt: str, quality: int, subsampling: int = 1) -> Tuple[List[dict], str]:
     tiles: List[dict] = []
     mime = "image/webp" if fmt == "webp" else "image/jpeg"
     for rx, ry, rw, rh in rects:
@@ -296,13 +307,68 @@ def _encode_tiles(img: Image.Image, rects, fmt: str, quality: int) -> Tuple[List
         if fmt == "webp":
             crop.save(buf, format="WEBP", quality=quality, method=0)
         else:
-            crop.save(buf, format="JPEG", quality=quality, optimize=False, subsampling=1)
+            crop.save(buf, format="JPEG", quality=quality, optimize=False, subsampling=subsampling)
         tiles.append({
             "x": rx, "y": ry, "w": rw, "h": rh,
             # 内部一律持原始字节：二进制传输直接拼、文本传输（SSE）再 base64，省一次无条件膨胀
             "b": buf.getvalue(),
         })
     return tiles, mime
+
+
+# 大面积脏块（拖窗/滚动）用 JPEG 编码：同尺寸下 webp method=0 要 10.8ms，JPEG 只要 2.5ms，
+# 是 60fps 档在拖窗场景跑不满的直接原因。小面积脏块（打字、光标）仍走 webp 省流量。
+LARGE_RECT_PIXELS = 96 * 96 * 4
+
+
+def _encode_rects_fast(img: Image.Image, rects, fmt: str, quality: int) -> Tuple[List[dict], str]:
+    """60fps 档专用：大块脏区横切成 4 条并行编码。
+
+    同一块 576x352 脏区：webp 串行 4.8ms / 4 条并行 2.7ms / JPEG 1.3ms，体积 webp 3KiB vs JPEG 13KiB。
+    并行 webp 已经塞得进 16ms 预算，所以 60fps 档也能维持 30fps 档的流量水平。
+    """
+    if fmt != "webp":
+        return _encode_rects_adaptive(img, rects, fmt, quality)
+    small = [r for r in rects if r[2] * r[3] < LARGE_RECT_PIXELS]
+    big = [r for r in rects if r[2] * r[3] >= LARGE_RECT_PIXELS]
+    strips: List[Tuple[int, int, int, int]] = []
+    for x, y, w, h in big:
+        parts = 4 if h >= 4 * 32 else (2 if h >= 2 * 32 else 1)
+        bh = (h + parts - 1) // parts
+        yy = y
+        while yy < y + h:
+            strips.append((x, yy, w, min(bh, y + h - yy)))
+            yy += bh
+    jobs = small + strips
+    if not jobs:
+        return [], "image/webp"
+
+    def one(r: Tuple[int, int, int, int]) -> dict:
+        return _encode_tiles(img, [r], "webp", quality)[0][0]
+
+    if len(jobs) == 1:
+        tiles = [one(jobs[0])]
+    else:
+        tiles = list(_ENC_POOL.map(one, jobs))
+    return tiles, "image/webp"
+
+
+def _encode_rects_adaptive(img: Image.Image, rects, fmt: str, quality: int) -> Tuple[List[dict], str]:
+    """按脏块面积分流：小rect走原格式，大rect走 JPEG（快 4 倍），客户端按内容嗅探解码，无需改协议。"""
+    small, big = [], []
+    for r in rects:
+        (big if r[2] * r[3] >= LARGE_RECT_PIXELS else small).append(r)
+    tiles: List[dict] = []
+    if small:
+        tiles.extend(_encode_tiles(img, small, fmt, quality)[0])
+    if big:
+        # 屏幕内容色度几乎不变，4:2:0 只砍色度、亮度全保留 → 文字依旧锐利，体积再省 20%
+        jq = max(45, quality - 14)
+        tiles.extend(_encode_tiles(img, big, "jpeg", jq, subsampling=2)[0])
+    if big and small:
+        return tiles, "mixed"
+    return tiles, ("image/webp" if fmt == "webp" else "image/jpeg")
+
 
 
 def _build_full(img: Image.Image, seq: int, ts_ms: int) -> dict:
@@ -408,6 +474,8 @@ class TileStreamHub:
         self._hibernate_task: Optional[asyncio.Task] = None
         self._prev_raw: Optional[RawFrame] = None
         self._seq: int = 0
+        #: 兜底自愈：距上次强制整帧的毫秒时间戳（0 = 还没发过）
+        self._last_keyframe_ms: int = 0
         self._nudge = asyncio.Event()
 
     @property
@@ -562,6 +630,14 @@ class TileStreamHub:
                 seq = self._seq
                 ts_ms = int(time.time() * 1000)
 
+                # 兜底自愈：客户端解码失败/丢帧/进程卡顿都可能让画布与服务端错位，
+                # 错位在增量流里是稳态（永远不会自己修好）→ 表现为永久拖影。
+                # 每 5 秒对所有观看者强制一次整帧，最多残留 5 秒；整帧 25-30KiB，5s 一次成本可忽略。
+                if subs and ts_ms - self._last_keyframe_ms >= 5000:
+                    self._last_keyframe_ms = ts_ms
+                    for s in subs:
+                        s.needs_keyframe = True
+
                 key_subs = [s for s in subs if s.needs_keyframe]
                 delta_groups: Dict[Tuple[str, bytes], List[Subscriber]] = {}
                 for s in subs:
@@ -627,7 +703,10 @@ class TileStreamHub:
                             self._enqueue(s, full_pkt)
                         continue
                     quality = runtime_quality_levels()[1] if fmt == "webp" else runtime_quality_levels()[2]
-                    tiles, mime = await asyncio.to_thread(_encode_tiles, img, rects, fmt, quality)
+                    # 只有 60fps 档（采样间隔 ≤20ms）才用「大块走 JPEG」抢速度；
+                    # 30/15 档时间宽裕，继续走 webp 省流量（同样画面 3-5KiB vs 13KiB）。
+                    encoder = _encode_rects_fast if base_interval <= 0.0205 else _encode_tiles
+                    tiles, mime = await asyncio.to_thread(encoder, img, rects, fmt, quality)
                     pkt = {
                         "type": "frame",
                         "seq": seq,

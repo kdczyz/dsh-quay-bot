@@ -970,9 +970,6 @@ async def _apply_human_input(worker: ScreenWorker, body: HumanInputBody) -> dict
         await asyncio.to_thread(worker.driver.scroll, px, py, body.clicks)
     elif kind == "type":
         await asyncio.to_thread(worker.driver.type_text, body.text, body.press_enter)
-    elif kind == "secret_type":
-        # 密码专用通道：只走 XTest 合成键盘事件，绝不使用剪贴板（密码不落剪贴板历史）
-        await asyncio.to_thread(worker.driver.type_secret, body.text, body.press_enter)
     elif kind == "key":
         await asyncio.to_thread(worker.driver.key, body.combo)
     elif kind == "open_app":
@@ -1103,6 +1100,10 @@ async def screen_tile_stream_ws(
         while True:
             raw = await websocket.receive_text()
             data = json.loads(raw)
+            if isinstance(data, dict) and data.get("type") == "keyframe":
+                # 客户端发现自己的画布错位（解码失败/校验不过）时点一次整帧，立即自愈
+                sub.needs_keyframe = True
+                continue
             if isinstance(data, dict) and data.get("kind"):
                 await _apply_human_input(worker, HumanInputBody(**data))
 

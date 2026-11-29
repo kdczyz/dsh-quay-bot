@@ -1100,6 +1100,10 @@ async def screen_tile_stream_ws(
         while True:
             raw = await websocket.receive_text()
             data = json.loads(raw)
+            if isinstance(data, dict) and data.get("type") == "keyframe":
+                # 客户端发现自己的画布错位（解码失败/校验不过）时点一次整帧，立即自愈
+                sub.needs_keyframe = True
+                continue
             if isinstance(data, dict) and data.get("kind"):
                 await _apply_human_input(worker, HumanInputBody(**data))
 

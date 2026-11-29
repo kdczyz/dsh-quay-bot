@@ -1,6 +1,6 @@
 {
   "name": "dsh-quay-bot",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "description": "Bot mode for DeepSeek Harness: isolated Bot personas, loop-guarded teammate messaging, Hermes-style Group Rooms, persistent Routines, a pluggable Team Memory Hub, and a bundled BotScreen virtual desktop — installs and runs with no separate dependency setup.",
   "author": "kdczyz",
   "keywords": [

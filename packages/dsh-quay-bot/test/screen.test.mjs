@@ -102,6 +102,9 @@ function startMockGateway() {
       if (patch.push_interval_sec !== undefined) systemConfig.push_interval_sec = Number(patch.push_interval_sec)
       if (patch.stream_interval_sec !== undefined) systemConfig.stream_interval_sec = Number(patch.stream_interval_sec)
       if (typeof patch.push_token === 'string') systemConfig.has_push_token = patch.push_token.length > 0
+      // 与真网关一致：回显帧率/画质，供链路断言
+      if (patch.frame_rate !== undefined) systemConfig.frame_rate = Number(patch.frame_rate)
+      if (patch.quality_mode !== undefined) systemConfig.quality_mode = String(patch.quality_mode)
       return send(200, { ok: true, config: systemConfig })
     }
     if (url.pathname === '/api/system/push' && req.method === 'POST') {
@@ -494,6 +497,18 @@ try {
   assert.notEqual((qBad.config || {}).qualityMode, 'ultra')
   const qReset = await api.command({ type: 'system.config.save', config: { qualityMode: 'high' } })
   assert.equal((qReset.config || {}).qualityMode, 'high')
+
+  // 帧率档位：60 / 30 / 15 都要能存下来并下发网关；非法值归一化回 30
+  const f60 = await api.command({ type: 'system.config.save', config: { frameRate: 60 } })
+  assert.equal((f60.config || {}).frameRate, 60)
+  assert.equal(f60.gatewaySynced, true)
+  assert.equal(f60.gatewayConfig && f60.gatewayConfig.frame_rate, 60)
+  const f15 = await api.command({ type: 'system.config.save', config: { frameRate: 15 } })
+  assert.equal((f15.config || {}).frameRate, 15)
+  const fBad = await api.command({ type: 'system.config.save', config: { frameRate: 25 } })
+  assert.ok([60, 30, 15].includes((fBad.config || {}).frameRate)) // 非法档位不落库
+  const fReset = await api.command({ type: 'system.config.save', config: { frameRate: 30 } })
+  assert.equal((fReset.config || {}).frameRate, 30)
 
   const relRes = await api.command({ type: 'screen.release', botId: bot.id })
   assert.equal(relRes.state, 'AGENT_ACTIVE')

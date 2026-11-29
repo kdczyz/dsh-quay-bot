@@ -130,9 +130,9 @@ export const normalizeSystemSettings = (input, base = defaultSettingsState().sys
     refreshIntervalSec: sys.refreshIntervalSec !== undefined
       ? clampInt(sys.refreshIntervalSec, 1, 60, base.refreshIntervalSec)
       : base.refreshIntervalSec,
-    frameRate: [30, 15, 10].includes(Number(sys.frameRate))
+    frameRate: [60, 30, 15, 10].includes(Number(sys.frameRate))
       ? Number(sys.frameRate)
-      : ([30, 15, 10].includes(Number(base.frameRate)) ? Number(base.frameRate) : 30),
+      : ([60, 30, 15, 10].includes(Number(base.frameRate)) ? Number(base.frameRate) : 30),
     qualityMode: ['high', 'balanced', 'low'].includes(String(sys.qualityMode ?? '').trim().toLowerCase())
       ? String(sys.qualityMode).trim().toLowerCase()
       : (['high', 'balanced', 'low'].includes(String(base.qualityMode ?? '')) ? String(base.qualityMode) : 'high'),
@@ -198,7 +198,7 @@ export const defaultSettingsState = () => ({
     adminToken: '',         // 空表示使用 BOTSCREEN_ADMIN_TOKEN
     diskPaths: ['/'],       // 采集磁盘占用的挂载点列表
     refreshIntervalSec: 5,  // 监控流/界面刷新周期（秒）
-    frameRate: 30,          // 虚拟屏推流帧率档位：30 / 15 / 10，默认 30（上限；静止画面不发帧）
+    frameRate: 30,          // 虚拟屏推流帧率档位：60 / 30 / 15，默认 30（上限；静止画面不发帧）
     qualityMode: 'high',    // 虚拟屏画质档位：high / balanced / low，默认 high（码率最大、文字最锐）
     pushUrl: '',            // 可选：通过网关主动上报的目标接口 URL
     pushIntervalSec: 0,     // 0 = 关闭定时主动上报；>0 为秒级周期

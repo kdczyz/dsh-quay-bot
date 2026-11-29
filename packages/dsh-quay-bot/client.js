@@ -454,7 +454,7 @@ window.__ModuleLoader__.load({
         'system.diskPathsPlaceholder': 'Comma-separated, e.g. /, /data',
         'system.refreshInterval': 'Refresh Interval (sec)',
         'system.frameRate': 'Virtual screen FPS cap',
-        'system.frameRateHint': '30 / 15 / 10 fps. Default 30 (cap). Still screens send no frames; the cap only applies while the picture changes. Applies live.',
+        'system.frameRateHint': '60 / 30 / 15 fps. 60 for smooth scrolling and drag motion, 30 for everyday desktop work, 15 to save bandwidth. Default 30. Still screens send no frames; the cap only applies while the picture changes. Applies live.',
         'system.quality': 'Virtual screen quality',
         'system.qualityHint': 'high = sharpest text (default); balanced = ~20% less traffic, small text still readable; low = ~28% less traffic, text edges may smear. Applies from the next frame.',
         'system.qualityHigh': 'High (sharp)',
@@ -975,7 +975,7 @@ window.__ModuleLoader__.load({
         'system.diskPathsPlaceholder': '逗号分隔，如 /, /data',
         'system.refreshInterval': '刷新间隔（秒）',
         'system.frameRate': '虚拟屏帧率上限',
-        'system.frameRateHint': '30 / 15 / 10 帧，默认 30 帧（上限）。画面不动不发帧，只有变化时才跑满 30 帧；修改后放大屏幕实时生效。',
+        'system.frameRateHint': '60 / 30 / 15 帧，默认 30 帧（上限）。60 帧适合滚动、拖窗等连续运动，30 帧适合日常桌面操作，15 帧最省流量。画面不动不发帧，只有变化时才跑满上限；修改后实时生效。',
         'system.quality': '虚拟屏画质',
         'system.qualityHint': '高清=最清晰（默认）；均衡=流量约省 20%，小字仍可读；省流=流量约省 28%，文字边缘会轻微涂抹。下一帧起生效。',
         'system.qualityHigh': '高清',
@@ -5861,7 +5861,7 @@ window.__ModuleLoader__.load({
           const [adminToken, setAdminToken] = useState(initialCfg.adminToken || '')
           const [diskPaths, setDiskPaths] = useState(Array.isArray(initialCfg.diskPaths) ? initialCfg.diskPaths.join(', ') : '/')
           const [refreshIntervalSec, setRefreshIntervalSec] = useState(String(initialCfg.refreshIntervalSec ?? 5))
-          const [frameRate, setFrameRate] = useState(String([30, 15, 10].includes(Number(initialCfg.frameRate)) ? Number(initialCfg.frameRate) : 30))
+          const [frameRate, setFrameRate] = useState(String([60, 30, 15].includes(Number(initialCfg.frameRate)) ? Number(initialCfg.frameRate) : 30))
           const [qualityMode, setQualityMode] = useState(['high', 'balanced', 'low'].includes(initialCfg.qualityMode) ? initialCfg.qualityMode : 'high')
           const [pushUrl, setPushUrl] = useState(initialCfg.pushUrl || '')
           const [pushIntervalSec, setPushIntervalSec] = useState(String(initialCfg.pushIntervalSec ?? 0))
@@ -5888,7 +5888,7 @@ window.__ModuleLoader__.load({
                   setAdminToken(cfg.adminToken || '')
                   setDiskPaths(Array.isArray(cfg.diskPaths) ? cfg.diskPaths.join(', ') : '/')
                   setRefreshIntervalSec(String(cfg.refreshIntervalSec ?? 5))
-                  setFrameRate(String([30, 15, 10].includes(Number(cfg.frameRate)) ? Number(cfg.frameRate) : 30))
+                  setFrameRate(String([60, 30, 15].includes(Number(cfg.frameRate)) ? Number(cfg.frameRate) : 30))
                   setQualityMode(['high', 'balanced', 'low'].includes(cfg.qualityMode) ? cfg.qualityMode : 'high')
                   setPushUrl(cfg.pushUrl || '')
                   setPushIntervalSec(String(cfg.pushIntervalSec ?? 0))
@@ -6144,7 +6144,7 @@ window.__ModuleLoader__.load({
                   h('select', {
                     className: 'bm-input', value: frameRate,
                     onChange: e => setFrameRate(e.target.value),
-                  }, [30, 15, 10].map(fps => h('option', { key: fps, value: String(fps) }, `${fps} fps`))),
+                  }, [60, 30, 15].map(fps => h('option', { key: fps, value: String(fps) }, `${fps} fps`))),
                   h('span', { className: 'bm-form-hint', style: { display: 'block', marginTop: '2px' } }, t('system.frameRateHint'))),
                 h('label', { className: 'bm-label' }, t('system.quality'),
                   h('select', {

@@ -53,8 +53,11 @@ SCREEN_HEIGHT = int(os.environ.get("BOTSCREEN_HEIGHT", "720"))
 SCREEN_DEPTH = int(os.environ.get("BOTSCREEN_DEPTH", "24"))
 #: 虚拟屏推流帧率档位：仅允许 30 / 15 / 10，默认 30（接管画面优先跟手）。
 #: 30fps 是**上限**：推流按脏矩形增量发送，画面不动时零帧零流量。
-SUPPORTED_FRAME_RATES = (30, 15, 10)
+SUPPORTED_FRAME_RATES = (60, 30, 15, 10)
 DEFAULT_FRAME_RATE = 30
+#: X 服务端（Xvnc）渲染上限。固定 60Hz：让 60fps 档有真帧可取，
+#: 低档位只靠推流侧节流，不额外增加空闲成本（无 damage 时 Xvnc 不出帧）。
+X_SERVER_FRAME_RATE = 60
 
 
 def normalize_frame_rate(value) -> int:
@@ -67,8 +70,8 @@ def normalize_frame_rate(value) -> int:
 
 
 def frame_rate_to_interval_ms(value) -> int:
-    """帧率 -> 推流采样间隔（毫秒）。30→33、15→67、10→100。"""
-    return {30: 33, 15: 67, 10: 100}[normalize_frame_rate(value)]
+    """帧率 -> 推流采样间隔（毫秒）。60→16、30→33、15→67、10→100。"""
+    return {60: 16, 30: 33, 15: 67, 10: 100}[normalize_frame_rate(value)]
 
 
 #: X server / Xvnc 渲染帧率（启动参数 -FrameRate、KasmVNC max_frame_rate），默认 30，

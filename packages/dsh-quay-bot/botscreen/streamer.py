@@ -58,6 +58,55 @@ _ENC_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="dsh-enc")
 #: 二进制帧魔数：`DSH1` + uint32 LE 头部长度 + JSON 头部 + 顺序拼接的 tile 负载。
 FRAME_MAGIC = b"DSH1"
 
+try:  # numpy 把 60fps 档的脏块检测从 ~11ms 压到 ~0.5ms；缺失时退回纯 Python 整带比对
+    import numpy as _np
+except Exception:  # pragma: no cover - 环境缺 numpy 时走慢路径
+    _np = None
+
+
+def _numpy_row_spans(
+    prev: RawFrame,
+    curr: RawFrame,
+    tile_size: int,
+    cols: int,
+    rows: int,
+    w: int,
+    h: int,
+) -> Optional[Tuple[List[List[Tuple[int, int]]], int]]:
+    """用 numpy 一次性算出脏块网格，返回按行合并后的列跨度。失败时返回 None 走回退路径。"""
+    stride = curr.stride
+    if curr.bpp != 4 or stride % 4 != 0 or w % 4 != 0:
+        return None
+    try:
+        a = _np.frombuffer(prev.data, dtype=_np.uint8, count=h * stride).reshape(h, stride)
+        b = _np.frombuffer(curr.data, dtype=_np.uint8, count=h * stride).reshape(h, stride)
+    except (ValueError, BufferError):
+        return None
+    words = stride // 4
+    changed = (a.view(_np.uint32) != b.view(_np.uint32)).reshape(h, words)
+    pad = _np.zeros((rows * tile_size, cols * tile_size), dtype=bool)
+    keep = min(words, cols * tile_size)
+    pad[:h, :keep] = changed[:, :keep]
+    grid = pad.reshape(rows, tile_size, cols, tile_size).any(axis=(1, 3))
+    row_spans: List[List[Tuple[int, int]]] = []
+    dirty = 0
+    for r in range(rows):
+        row = grid[r]
+        spans: List[Tuple[int, int]] = []
+        start = -1
+        for c in range(cols):
+            if row[c]:
+                dirty += 1
+                if start < 0:
+                    start = c
+            elif start >= 0:
+                spans.append((start, c))
+                start = -1
+        if start >= 0:
+            spans.append((start, cols))
+        row_spans.append(spans)
+    return row_spans, dirty
+
 
 def diff_grid_rects(
     prev: RawFrame,
@@ -92,9 +141,18 @@ def diff_grid_rects(
     dirty_Count = 0
     row_spans: List[List[Tuple[int, int]]] = []
 
-    for r in range(rows):
+    if _np is not None:
+        fast = _numpy_row_spans(prev, curr, tile_size, cols, rows, w, h)
+        if fast is not None:
+            row_spans, dirty_Count = fast
+
+    for r in range(rows if not row_spans else 0):
         y0 = r * tile_size
         y1 = min(h, y0 + tile_size)
+        # 整带一次 memcmp（64 行 ≈ 245KB）：干净带直接跳过，省掉 20 次单元格比对
+        if mv_curr[y0 * stride : y1 * stride] == mv_prev[y0 * stride : y1 * stride]:
+            row_spans.append([])
+            continue
         spans: List[Tuple[int, int]] = []
         run_start: Optional[int] = None
         for c in range(cols):
@@ -471,7 +529,8 @@ class TileStreamHub:
         idle_streak = 0
         try:
             while self._subscribers:
-                base_interval = max(0.02, get_stream_interval_ms() / 1000.0)
+                # 下限 12ms（≈83fps）：原 20ms 会把 60fps 硬顶成 50fps
+                base_interval = max(0.012, get_stream_interval_ms() / 1000.0)
                 interval = self._sample_interval(base_interval, idle_streak)
                 t0 = time.perf_counter()
                 self._nudge.clear()
@@ -517,7 +576,8 @@ class TileStreamHub:
                     self._prev_raw = curr_raw
                     idle_streak = 0 if frame_changed else idle_streak + 1
                     next_interval = self._sample_interval(base_interval, idle_streak)
-                    wait_s = max(0.01, next_interval - (time.perf_counter() - t0))
+                    # 不能留 10ms 地板：工作耗时 12ms 时会把 60fps 拖成 45fps
+                    wait_s = max(0.0, next_interval - (time.perf_counter() - t0))
                     try:
                         await asyncio.wait_for(self._nudge.wait(), timeout=wait_s)
                         await asyncio.sleep(INPUT_REPAINT_GRACE)
@@ -586,7 +646,8 @@ class TileStreamHub:
                 self._prev_raw = curr_raw
                 idle_streak = 0 if frame_changed else idle_streak + 1
                 next_interval = self._sample_interval(base_interval, idle_streak)
-                wait_s = max(0.01, next_interval - (time.perf_counter() - t0))
+                # 不能留 10ms 地板：工作耗时 12ms 时会把 60fps 拖成 45fps
+                wait_s = max(0.0, next_interval - (time.perf_counter() - t0))
                 try:
                     await asyncio.wait_for(self._nudge.wait(), timeout=wait_s)
                     await asyncio.sleep(INPUT_REPAINT_GRACE)

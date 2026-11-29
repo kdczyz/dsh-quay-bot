@@ -53,8 +53,11 @@ SCREEN_HEIGHT = int(os.environ.get("BOTSCREEN_HEIGHT", "720"))
 SCREEN_DEPTH = int(os.environ.get("BOTSCREEN_DEPTH", "24"))
 #: 虚拟屏推流帧率档位：仅允许 30 / 15 / 10，默认 30（接管画面优先跟手）。
 #: 30fps 是**上限**：推流按脏矩形增量发送，画面不动时零帧零流量。
-SUPPORTED_FRAME_RATES = (30, 15, 10)
+SUPPORTED_FRAME_RATES = (60, 30, 15, 10)
 DEFAULT_FRAME_RATE = 30
+#: X 服务端（Xvnc）渲染上限。固定 60Hz：让 60fps 档有真帧可取，
+#: 低档位只靠推流侧节流，不额外增加空闲成本（无 damage 时 Xvnc 不出帧）。
+X_SERVER_FRAME_RATE = 60
 
 
 def normalize_frame_rate(value) -> int:
@@ -67,8 +70,8 @@ def normalize_frame_rate(value) -> int:
 
 
 def frame_rate_to_interval_ms(value) -> int:
-    """帧率 -> 推流采样间隔（毫秒）。30→33、15→67、10→100。"""
-    return {30: 33, 15: 67, 10: 100}[normalize_frame_rate(value)]
+    """帧率 -> 推流采样间隔（毫秒）。60→16、30→33、15→67、10→100。"""
+    return {60: 16, 30: 33, 15: 67, 10: 100}[normalize_frame_rate(value)]
 
 
 #: X server / Xvnc 渲染帧率（启动参数 -FrameRate、KasmVNC max_frame_rate），默认 30，
@@ -116,8 +119,8 @@ DELTA_QUALITY_JPEG = int(os.environ.get("BOTSCREEN_DELTA_Q_JPEG", "88"))
 
 # ---- 画质档位（运行时可切换，无需重启网关） -----------------------------------
 #: 三档 -> (整屏 keyframe 质量, 增量 webp 质量, 增量 jpeg 质量)。
-#: high 保可读性（现状默认）；balanced 体积约降 35%，小字仍清晰；
-#: low 给弱网/省流量场景，文字边缘会有轻微涂抹。
+#: high 保可读性（现状默认）；balanced 整帧体积约降 20%，小字仍清晰；
+#: low 给弱网/省流量场景，约降 28%，文字边缘会有轻微涂抹。
 QUALITY_MODES = {
     "high": (KEYFRAME_QUALITY, DELTA_QUALITY_WEBP, DELTA_QUALITY_JPEG),
     "balanced": (80, 70, 80),

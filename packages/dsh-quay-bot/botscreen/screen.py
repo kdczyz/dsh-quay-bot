@@ -20,6 +20,7 @@ from .config import (
     DESKTOP_SPEC_VERSION,
     DOCK_MARGIN_BOTTOM,
     FRAME_RATE,
+    X_SERVER_FRAME_RATE,
     IDLE_MODE,
     LONG_FREEZE_SECONDS,
     RECLAIM_MAX_MB,
@@ -459,7 +460,7 @@ class ScreenWorker:
                     width=SCREEN_WIDTH,
                     height=SCREEN_HEIGHT,
                     depth=SCREEN_DEPTH,
-                    fps=FRAME_RATE,
+                    fps=X_SERVER_FRAME_RATE,
                 )
             )
         rc_text = OPENBOX_RC.format(
@@ -791,7 +792,7 @@ class ScreenWorker:
             "-depth", str(SCREEN_DEPTH),
             "-interface", "127.0.0.1",
             "-websocketPort", str(self.ws_port),
-            "-FrameRate", str(FRAME_RATE),
+            "-FrameRate", str(X_SERVER_FRAME_RATE),
             "-DynamicQualityMin", "7",
             "-SecurityTypes", "None",
             "-DisableBasicAuth=1",

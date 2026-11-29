@@ -9,7 +9,7 @@
     "zh": "带内置虚拟桌面的 DeepSeek Harness 团队模式：独立 Bot 人格、Group Room、Routine、团队记忆库与截图/点击/输入工具，安装即用，无需另行安装依赖。"
   },
   "metadata": {
-    "updated": 1795812636
+    "updated": 1795879211
   },
   "plugins": [
     {
@@ -28,6 +28,16 @@
         {
           "version": "1.0.1",
           "publishTimestamp": 1795812636,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.3"
+          }
+        },
+        {
+          "version": "1.0.10",
+          "publishTimestamp": 1795879211,
           "source": {
             "type": "npm"
           },

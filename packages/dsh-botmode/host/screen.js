@@ -1187,23 +1187,24 @@ export class ScreenBridge {
   }
 
   async humanInput(botId, input) {
-    return this.#withLock(botId, async () => {
-      const send = () => this.#json(`/api/screens/${encodeURIComponent(botId)}/human_input`, {
-        method: 'POST',
-        headers: this.#adminHeaders({ 'content-type': 'application/json' }),
-        body: JSON.stringify(input || {}),
-        timeoutMs: 15_000,
-      })
-      try {
-        return await send()
-      } catch (error) {
-        if (error?.status === 404 || error?.status === undefined) {
-          await this.ensure(botId)
-          return send()
-        }
-        throw error
-      }
+    // 键鼠事件**不走** per-bot 互斥锁：状态轮询/截图会长时间持锁，一旦排在输入前面，
+    // 拖拽和悬停就会整段卡住（实测 p90 从 8ms 抬到数百 ms）。网关侧 XTest 本身是毫秒级、
+    // 且浏览器端按顺序发送，去掉这把锁不会让事件乱序。
+    const send = () => this.#json(`/api/screens/${encodeURIComponent(botId)}/human_input`, {
+      method: 'POST',
+      headers: this.#adminHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify(input || {}),
+      timeoutMs: 15_000,
     })
+    try {
+      return await send()
+    } catch (error) {
+      if (error?.status === 404 || error?.status === undefined) {
+        await this.ensure(botId)
+        return send()
+      }
+      throw error
+    }
   }
 
   async openTileStream(botId, { format = 'jpeg', signal } = {}) {

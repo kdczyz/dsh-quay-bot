@@ -103,6 +103,7 @@ window.__ModuleLoader__.load({
         'chat.bindMissing': 'Chat history is not bound to this session right now; messages still reach the Host and the Bot still runs.',
         'chat.bindRetry': 'Retry binding',
         'chat.historyRefresh': 'Refresh history',
+        'chat.liveRetry': 'Live stream reconnecting…',
         'chat.imageCount': '{count} image(s)',
         'chat.hostReply': 'Latest reply from Host',
         'chat.imageOnly': 'Image only',
@@ -449,8 +450,8 @@ window.__ModuleLoader__.load({
         'system.diskPaths': 'Disk Mount Paths',
         'system.diskPathsPlaceholder': 'Comma-separated, e.g. /, /data',
         'system.refreshInterval': 'Refresh Interval (sec)',
-        'system.frameRate': 'Virtual Screen FPS',
-        'system.frameRateHint': '30 / 15 / 10 fps. Default 15. Applies live to the enlarged screen.',
+        'system.frameRate': 'Virtual screen FPS cap',
+        'system.frameRateHint': '30 / 15 / 10 fps. Default 30 (cap). Still screens send no frames; the cap only applies while the picture changes. Applies live.',
         'system.pushUrl': 'Outbound Push URL (optional)',
         'system.pushUrlPlaceholder': 'e.g. http://127.0.0.1:9000/metrics',
         'system.pushInterval': 'Auto Push Interval (sec, 0=off)',
@@ -627,6 +628,7 @@ window.__ModuleLoader__.load({
         'chat.bindMissing': '当前会话历史没绑定上；消息仍会送到 Host，Bot 也会照常运行。',
         'chat.bindRetry': '重试绑定',
         'chat.historyRefresh': '刷新历史',
+        'chat.liveRetry': '实时流正在重连…',
         'chat.imageCount': '{count} 张图片',
         'chat.hostReply': 'Host 最新回复',
         'chat.imageOnly': '仅图片',
@@ -973,8 +975,8 @@ window.__ModuleLoader__.load({
         'system.diskPaths': '磁盘挂载点路径',
         'system.diskPathsPlaceholder': '逗号分隔，如 /, /data',
         'system.refreshInterval': '刷新间隔（秒）',
-        'system.frameRate': '虚拟屏帧率',
-        'system.frameRateHint': '30 / 15 / 10 帧，默认 15 帧。修改后放大屏幕实时生效。',
+        'system.frameRate': '虚拟屏帧率上限',
+        'system.frameRateHint': '30 / 15 / 10 帧，默认 30 帧（上限）。画面不动不发帧，只有变化时才跑满 30 帧；修改后放大屏幕实时生效。',
         'system.pushUrl': '网关主动上报目标接口（可选）',
         'system.pushUrlPlaceholder': '例如 http://127.0.0.1:9000/metrics',
         'system.pushInterval': '定时上报周期（秒，0 表示关闭）',
@@ -4460,85 +4462,75 @@ window.__ModuleLoader__.load({
           // A Bot Session lives under the Bot's own directory, so the Client's
           // Session list never carries it and `sessions.retain()` refuses it.
           // The Host owns the events, so it folds that log for this pane instead.
-          const [history, setHistory] = useState([])
+          // The Host relays this Bot's Session over SSE: a snapshot of the log, then
+          // durable events and the model's streamed chunks as they happen. The
+          // transcript builder is the same one the bound live view uses.
+          const [entries, setEntries] = useState([])
           const [historyLoaded, setHistoryLoaded] = useState(false)
           const [historyError, setHistoryError] = useState('')
-          const historySeq = useRef(0)
-          // The Host hands back the newest event seq, so a poll asks only for what
-          // landed after it instead of re-reading the whole log.
-          const cursorRef = useRef(-1)
-          const loadHistory = useCallback(async (options = {}) => {
-            const append = options.append === true
-            const seq = historySeq.current + 1
-            historySeq.current = seq
-            // Overlap the cursor so a turn whose tool result landed in the next
-            // batch is rebuilt with its output instead of staying stale.
-            const after = append && cursorRef.current >= 0 ? Math.max(-1, cursorRef.current - 50) : -1
-            try {
-              const suffix = after >= 0 ? `&after=${after}` : ''
-              const response = await fetch(`/botmode/api/transcript?botId=${encodeURIComponent(props.bot.id)}&limit=160${suffix}`, { credentials: 'include' })
-              const payload = await response.json().catch(() => null)
-              if (historySeq.current !== seq) return null
-              if (!payload || payload.ok !== true) {
-                setHistoryError((payload && payload.error) || `transcript ${response.status}`)
-                return null
-              }
-              setHistoryError('')
-              setHistoryLoaded(true)
-              if (Number.isInteger(payload.cursor)) cursorRef.current = payload.cursor
-              const turns = Array.isArray(payload.turns) ? payload.turns : []
-              if (append) {
-                if (turns.length > 0) {
-                  // Same key means the same turn: the newer fold wins, so a late
-                  // tool result replaces the row it belongs to.
-                  setHistory((current) => {
-                    const merged = current.slice()
-                    const index = new Map(merged.map((turn, position) => [turn.key, position]))
-                    for (const turn of turns) {
-                      const position = index.get(turn.key)
-                      if (position === undefined) {
-                        index.set(turn.key, merged.length)
-                        merged.push(turn)
-                      } else {
-                        merged[position] = turn
-                      }
-                    }
-                    return merged
-                  })
-                }
-              } else {
-                setHistory(turns)
-              }
-              return turns
-            } catch (failure) {
-              if (historySeq.current === seq) setHistoryError(failure && failure.message ? failure.message : String(failure))
-              return null
+          const sourceRef = useRef(null)
+          const openLive = useCallback(() => {
+            if (sourceRef.current) {
+              sourceRef.current.close()
+              sourceRef.current = null
             }
-          }, [props.bot.id])
-          // A different Bot is a different conversation: never show the old rows
-          // while the new log is on its way.
+            if (typeof window.EventSource !== 'function') {
+              setHistoryError('this browser has no EventSource')
+              return
+            }
+            const source = new window.EventSource(`/botmode/api/live?botId=${encodeURIComponent(props.bot.id)}`)
+            sourceRef.current = source
+            source.addEventListener('snapshot', (message) => {
+              try {
+                const payload = JSON.parse(message.data)
+                if (!payload || !Array.isArray(payload.entries)) return
+                setHistoryError('')
+                setHistoryLoaded(true)
+                setEntries(payload.entries)
+              } catch (_error) {
+                // A malformed frame keeps the last good snapshot on screen.
+              }
+            })
+            const append = (message) => {
+              try {
+                const entry = JSON.parse(message.data)
+                if (!entry || !entry.event) return
+                setEntries(current => (current.length > 4000 ? current.slice(-3000).concat(entry) : current.concat(entry)))
+              } catch (_error) {
+                // Ignore one broken frame rather than dropping the transcript.
+              }
+            }
+            source.addEventListener('durable', append)
+            source.addEventListener('frame', append)
+            source.addEventListener('error', () => {
+              // EventSource retries by itself; say so instead of showing empty.
+              if (sourceRef.current === source) setHistoryError(t('chat.liveRetry'))
+            })
+          }, [props.bot.id, t])
           useEffect(() => {
-            cursorRef.current = -1
-            setHistory([])
+            setEntries([])
             setHistoryLoaded(false)
             setHistoryError('')
-          }, [props.bot.id])
-          useEffect(() => { void loadHistory() }, [loadHistory])
-          // A running turn is chased; an idle pane still ticks slowly so a turn
-          // started elsewhere (another tab, a teammate, a Routine) lands by itself.
+            openLive()
+            return () => {
+              if (sourceRef.current) {
+                sourceRef.current.close()
+                sourceRef.current = null
+              }
+            }
+          }, [openLive])
+          const historyTurns = useMemo(() => (session === null ? buildTranscript(entries) : []), [entries, session])
+          // Keep the pane pinned while tokens arrive.
           useEffect(() => {
-            const timer = window.setInterval(() => {
-              if (document.visibilityState === 'hidden') return
-              void loadHistory({ append: true })
-            }, props.bot.running === true ? 3000 : 12000)
-            return () => window.clearInterval(timer)
-          }, [props.bot.running, loadHistory])
-          // A reloaded log already holds what was just echoed; drop those repeats.
+            const node = logRef.current
+            if (node && stickRef.current) node.scrollTop = node.scrollHeight
+          }, [entries])
+          // The log already holds what was just echoed; drop those repeats.
           useEffect(() => {
-            if (history.length === 0) return
-            const recent = new Set(history.filter(turn => turn.kind === 'user').slice(-16).map(turn => turn.text))
+            if (historyTurns.length === 0) return
+            const recent = new Set(historyTurns.filter(turn => turn.kind === 'user').slice(-16).map(turn => turn.text))
             setEchoed(current => (current.length === 0 ? current : current.filter(item => !recent.has(item.text))))
-          }, [history])
+          }, [historyTurns])
           const send = async (event) => {
             if (event && typeof event.preventDefault === 'function') event.preventDefault()
             const value = text.trim()
@@ -4561,7 +4553,6 @@ window.__ModuleLoader__.load({
               setText('')
               if (session === null && value !== '') setEchoed(current => [...current, { id: newId(), text: value, at: Date.now() }])
               if (inputRef.current) inputRef.current.focus()
-              void loadHistory({ append: true })
             } catch (failure) {
               setError(failure && failure.message ? failure.message : String(failure))
             } finally {
@@ -4623,7 +4614,7 @@ window.__ModuleLoader__.load({
                 stickRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48
               },
             },
-              turns.length === 0 && echoed.length === 0 && history.length === 0 && !running && (session !== null || historyLoaded)
+              turns.length === 0 && echoed.length === 0 && historyTurns.length === 0 && !running && (session !== null || historyLoaded)
                 ? h('div', { className: 'bm-chat-empty' }, t('chat.empty', { name: props.bot.name }))
                 : null,
               session && snapshot.hasMore
@@ -4636,9 +4627,9 @@ window.__ModuleLoader__.load({
                   : turn.kind === 'notice'
                     ? h('div', { key: turn.key, className: 'bm-turn-notice' }, t('chat.stopped'))
                     : h(AssistantTurn, { key: turn.key, turn, bot: props.bot })),
-              session === null && history.length > 0
+              session === null && historyTurns.length > 0
                 ? h('div', { className: 'bm-history' },
-                  history.map(turn => turn.kind === 'user'
+                  historyTurns.map(turn => turn.kind === 'user'
                     ? h('div', { key: turn.key, className: 'bm-msg bm-msg-user' },
                       turn.text,
                       turn.images > 0
@@ -4651,17 +4642,17 @@ window.__ModuleLoader__.load({
                         : h(AssistantTurn, { key: turn.key, turn, bot: props.bot })))
                 : null,
               session === null
-                ? echoed.filter(item => !history.some(turn => turn.kind === 'user' && turn.text === item.text))
+                ? echoed.filter(item => !historyTurns.some(turn => turn.kind === 'user' && turn.text === item.text))
                   .map(item => h('div', { key: item.id, className: 'bm-msg bm-msg-user' }, item.text))
                 : null,
-              session === null && history.length > 0
+              session === null && historyTurns.length > 0
                 ? h('div', { className: 'bm-history-note', 'data-error': historyError !== '' ? 'true' : undefined },
-                  h('button', { type: 'button', className: 'bm-btn small', onClick: () => { void loadHistory() } }, t('chat.historyRefresh')),
+                  h('button', { type: 'button', className: 'bm-btn small', onClick: () => openLive() }, t('chat.historyRefresh')),
                   historyError !== ''
                     ? h('span', null, historyError)
                     : null)
                 : null,
-              session === null && props.bot.lastReply && history.length === 0
+              session === null && props.bot.lastReply && historyTurns.length === 0
                 ? h('details', { className: 'bm-host-reply' },
                   h('summary', null, t('chat.hostReply')),
                   h('div', { className: 'bm-host-reply-body' }, h(MarkdownText, { text: props.bot.lastReply })))
@@ -5926,7 +5917,7 @@ window.__ModuleLoader__.load({
           const [adminToken, setAdminToken] = useState(initialCfg.adminToken || '')
           const [diskPaths, setDiskPaths] = useState(Array.isArray(initialCfg.diskPaths) ? initialCfg.diskPaths.join(', ') : '/')
           const [refreshIntervalSec, setRefreshIntervalSec] = useState(String(initialCfg.refreshIntervalSec ?? 5))
-          const [frameRate, setFrameRate] = useState(String([30, 15, 10].includes(Number(initialCfg.frameRate)) ? Number(initialCfg.frameRate) : 15))
+          const [frameRate, setFrameRate] = useState(String([30, 15, 10].includes(Number(initialCfg.frameRate)) ? Number(initialCfg.frameRate) : 30))
           const [pushUrl, setPushUrl] = useState(initialCfg.pushUrl || '')
           const [pushIntervalSec, setPushIntervalSec] = useState(String(initialCfg.pushIntervalSec ?? 0))
           const [pushToken, setPushToken] = useState(initialCfg.pushToken || '')
@@ -5952,7 +5943,7 @@ window.__ModuleLoader__.load({
                   setAdminToken(cfg.adminToken || '')
                   setDiskPaths(Array.isArray(cfg.diskPaths) ? cfg.diskPaths.join(', ') : '/')
                   setRefreshIntervalSec(String(cfg.refreshIntervalSec ?? 5))
-                  setFrameRate(String([30, 15, 10].includes(Number(cfg.frameRate)) ? Number(cfg.frameRate) : 15))
+                  setFrameRate(String([30, 15, 10].includes(Number(cfg.frameRate)) ? Number(cfg.frameRate) : 30))
                   setPushUrl(cfg.pushUrl || '')
                   setPushIntervalSec(String(cfg.pushIntervalSec ?? 0))
                   setPushToken(cfg.pushToken || '')
@@ -6039,7 +6030,7 @@ window.__ModuleLoader__.load({
                   adminToken: adminToken.trim(),
                   diskPaths: diskPaths.split(/[,\n]/).map(s => s.trim()).filter(Boolean),
                   refreshIntervalSec: Number(refreshIntervalSec) || 5,
-                  frameRate: Number(frameRate) || 15,
+                  frameRate: Number(frameRate) || 30,
                   pushUrl: pushUrl.trim(),
                   pushIntervalSec: Number(pushIntervalSec) || 0,
                   pushToken: pushToken.trim(),
@@ -7299,6 +7290,7 @@ window.__ModuleLoader__.load({
           const [busy, setBusy] = useState(false)
           const [err, setErr] = useState('')
           const [hud, setHud] = useState({ fps: 0, latency: 0 })
+          const [fpsCap, setFpsCap] = useState(0)
           const canvasRef = useRef(null)
           const screenSizeRef = useRef({ w: 1280, h: 720 })
           const dragRef = useRef({ active: false, pointerId: null, button: 1, lastRatio: null, pendingMoves: [] })
@@ -7560,6 +7552,7 @@ window.__ModuleLoader__.load({
               nudgePollRef.current = () => {
                 if (cancelled || !fallbackActive) return
                 followUpPollTimer = clearTimer(followUpPollTimer)
+              sseRetryTimer = clearTimer(sseRetryTimer)
                 if (pullInFlight) {
                   pendingNudge = true
                 } else {
@@ -7573,50 +7566,62 @@ window.__ModuleLoader__.load({
                 }, 220)
               }
               scheduleNextPoll(20)
+              // 降级不是终点：每 12s 重试一次 SSE，收到 meta 就自动切回增量流
+              sseRetryTimer = window.setTimeout(() => {
+                sseRetryTimer = null
+                if (cancelled) return
+                openSse()
+              }, 12_000)
             }
 
             // 按需接入 64×64 脏矩形增量帧 SSE 流；若经 Cloudflare/反代缓冲导致 SSE 假活无首帧，自动无感降级为 HTTP 条件轮询
-            const streamUrl = `/botmode/api/screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=jpeg`
-            if (typeof window.EventSource === 'function') {
-              es = new window.EventSource(streamUrl, { withCredentials: true })
-              // 400ms 未见 SSE 首帧时先拉一帧快照消除黑屏等待；不立即关 SSE，若 SSE 随后通畅自动接管
-              earlyPreviewTimer = window.setTimeout(() => {
-                earlyPreviewTimer = null
-                if (!cancelled && !sseFrameSeen && !fallbackActive) {
-                  void pullPreviewOnce({ ignoreEtag: true })
-                }
-              }, 400)
-              // 1800ms 仍未收到任何 SSE frame（如代理/隧道缓冲 text/event-stream），直接关闭假活 SSE 并切轮询
-              streamWatchdogTimer = window.setTimeout(() => {
-                streamWatchdogTimer = null
-                if (!cancelled && !sseFrameSeen && !fallbackActive) {
-                  startFallbackPolling()
-                }
-              }, 1800)
+            const streamUrl = `/botmode/api/screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=webp`
+            let sseMetaSeen = false
+            let sseRetryTimer = null
 
-              es.onmessage = (ev) => {
-                if (cancelled || !ev.data || fallbackActive) return
-                try {
-                  const pkt = JSON.parse(ev.data)
-                  if (pkt.type === 'meta' && pkt.w > 0 && pkt.h > 0) {
-                    screenSizeRef.current = { w: pkt.w, h: pkt.h }
-                    const node = canvasRef.current
-                    if (node && (node.width !== pkt.w || node.height !== pkt.h)) {
-                      node.width = pkt.w
-                      node.height = pkt.h
-                    }
-                  } else if (pkt.type === 'frame') {
-                    sseFrameSeen = true
-                    earlyPreviewTimer = clearTimer(earlyPreviewTimer)
-                    streamWatchdogTimer = clearTimer(streamWatchdogTimer)
-                    errorFallbackTimer = clearTimer(errorFallbackTimer)
-                    applyFramePacket(pkt)
-                  }
-                } catch (_e) { /* ignore malformed frame */ }
+            const handleSseMessage = (ev) => {
+              if (cancelled || !ev.data) return
+              let pkt
+              try { pkt = JSON.parse(ev.data) } catch (_e) { return }
+              if (fallbackActive) {
+                // SSE 恢复：立刻停掉轮询，把画面交回增量流
+                fallbackActive = false
+                fallbackPollRef.current = clearTimer(fallbackPollRef.current)
+                followUpPollTimer = clearTimer(followUpPollTimer)
               }
+              if (pkt.type === 'meta') {
+                sseMetaSeen = true
+                streamWatchdogTimer = clearTimer(streamWatchdogTimer)
+                if (Number(pkt.fps) > 0) setFpsCap(Number(pkt.fps))
+                if (pkt.w > 0 && pkt.h > 0) {
+                  screenSizeRef.current = { w: pkt.w, h: pkt.h }
+                  const node = canvasRef.current
+                  if (node && (node.width !== pkt.w || node.height !== pkt.h)) {
+                    node.width = pkt.w
+                    node.height = pkt.h
+                  }
+                }
+                return
+              }
+              if (pkt.type === 'frame') {
+                sseFrameSeen = true
+                earlyPreviewTimer = clearTimer(earlyPreviewTimer)
+                streamWatchdogTimer = clearTimer(streamWatchdogTimer)
+                errorFallbackTimer = clearTimer(errorFallbackTimer)
+                applyFramePacket(pkt)
+              }
+            }
+
+            const openSse = () => {
+              if (cancelled) return
+              closeEventSource()
+              sseMetaSeen = false
+              sseFrameSeen = false
+              es = new window.EventSource(streamUrl, { withCredentials: true })
+              es.onmessage = handleSseMessage
               es.onerror = () => {
-                if (cancelled || fallbackActive) return
-                if (!sseFrameSeen || (es && es.readyState === window.EventSource.CLOSED)) {
+                if (cancelled) return
+                if (!sseMetaSeen || (es && es.readyState === window.EventSource.CLOSED)) {
                   startFallbackPolling()
                   return
                 }
@@ -7624,9 +7629,22 @@ window.__ModuleLoader__.load({
                   errorFallbackTimer = window.setTimeout(() => {
                     errorFallbackTimer = null
                     if (!cancelled && !fallbackActive) startFallbackPolling()
-                  }, 2500)
+                  }, 4000)
                 }
               }
+              earlyPreviewTimer = window.setTimeout(() => {
+                earlyPreviewTimer = null
+                if (!cancelled && !sseFrameSeen) void pullPreviewOnce({ ignoreEtag: true })
+              }, 500)
+              // 冷启动可能 3-5s：只有连 meta 都拿不到才判定 SSE 假活，且不再永久降级
+              streamWatchdogTimer = window.setTimeout(() => {
+                streamWatchdogTimer = null
+                if (!cancelled && !sseMetaSeen && !fallbackActive) startFallbackPolling()
+              }, 10_000)
+            }
+
+            if (typeof window.EventSource === 'function') {
+              openSse()
             } else {
               startFallbackPolling()
             }
@@ -7737,17 +7755,50 @@ window.__ModuleLoader__.load({
             void sendInput({ kind: 'mousedown', rx: pos.rx, ry: pos.ry, x: pos.x, y: pos.y, button })
           }
 
+          // 悬停也同步远端光标（40ms 节流 + 不排队）：否则远端 X 光标不动，hover 态/链接/输入法候选全无反应。
+          const hoverRef = { lastAt: 0, timer: null, pending: null }
+          const sendMoveNow = (payload) => {
+            void dispatchInput(payload).catch(() => undefined)
+            if (nudgePollRef.current) nudgePollRef.current()
+          }
+          const queueHoverMove = (pos) => {
+            const now = (typeof performance !== 'undefined' ? performance.now() : Date.now())
+            const payload = { kind: 'move', rx: pos.rx, ry: pos.ry, x: pos.x, y: pos.y }
+            if (now - hoverRef.lastAt >= 40) {
+              hoverRef.lastAt = now
+              hoverRef.pending = null
+              if (hoverRef.timer) { window.clearTimeout(hoverRef.timer); hoverRef.timer = null }
+              sendMoveNow(payload)
+              return
+            }
+            hoverRef.pending = payload
+            if (!hoverRef.timer) {
+              hoverRef.timer = window.setTimeout(() => {
+                hoverRef.timer = null
+                const pending = hoverRef.pending
+                hoverRef.pending = null
+                if (pending) {
+                  hoverRef.lastAt = (typeof performance !== 'undefined' ? performance.now() : Date.now())
+                  sendMoveNow(pending)
+                }
+              }, 40)
+            }
+          }
+
           const handlePointerMove = (event) => {
-            // 仅在按下拖拽时发送增量轨迹；普通悬停直接使用浏览器原生光标（0ms 响应，零网络开销）
-            if (!dragRef.current.active || dragRef.current.pointerId !== event.pointerId) return
-            const pos = mapRatio(event)
-            if (!pos) return
+            const pos0 = mapRatio(event)
+            if (!pos0) return
+            if (!dragRef.current.active || dragRef.current.pointerId !== event.pointerId) {
+              queueHoverMove(pos0)
+              return
+            }
+            const pos = pos0
             const prev = dragRef.current.lastRatio
             if (!prev || prev.x !== pos.x || prev.y !== pos.y) {
               dragRef.current.lastRatio = pos
               dragRef.current.pendingMoves.push([pos.rx, pos.ry])
               if (!moveFlushTimerRef.current) {
-                moveFlushTimerRef.current = window.setTimeout(flushPendingMoves, 35)
+                moveFlushTimerRef.current = window.setTimeout(flushPendingMoves, 16)
               }
             }
           }
@@ -7885,9 +7936,9 @@ window.__ModuleLoader__.load({
                   onKeyDown: handleKeyDown,
                 }),
                 h('div', { className: 'bm-screen-hud' },
-                  h('span', { className: 'bm-screen-hud-chip', 'data-warn': hud.fps > 0 && hud.fps < 10 ? '1' : '0' },
-                    `${t('screen.hudFps')} `, h('strong', null, String(hud.fps || '—'))),
                   h('span', { className: 'bm-screen-hud-chip' },
+                    `${t('screen.hudFps')} `, h('strong', null, `${hud.fps || '—'}${fpsCap ? ` / ${fpsCap}` : ''}`)),
+                  h('span', { className: 'bm-screen-hud-chip', 'data-warn': hud.latency > 600 ? '1' : '0' },
                     `${t('screen.hudLatency')} `, h('strong', null, hud.latency ? `${hud.latency}ms` : '—'), ` ${t('screen.hudTarget')}`))),
               h('form', { className: 'bm-modal-bar', onSubmit: sendText },
                 h('input', {

@@ -231,6 +231,7 @@ export const personaBlock = async (store, bot, state, options = {}) => {
   const executionProtocol = [
     '## Execution Protocol, Skills & Memory Contract',
     '',
+    `0. **Identity & Self-Description**: Your canonical name is exactly \`${bot.name}\` (the \`#\` heading in \`SOUL.md\`). Whenever you introduce yourself, sign off, or state who you are — in 1:1 chats, Group Rooms, or teammate messages — you MUST use this exact name verbatim. Treat any short forms or aliases inside your instructions (e.g. "记录 Bot", "the helper") as role descriptions only, NEVER as your name.`,
     '1. **Assess → Recall → Load Skill → Execute → Persist**:',
     '   - Compare the request against your role and scope before acting.',
     '   - Check your operational memory (`MEMORY.md` below + `memory_search` / `memory_read_scene`) for prior context, user preferences, verified paths, or known pitfalls.',

@@ -190,9 +190,33 @@ export function parseMentions(text, members, excludeBotId = '', options = {}) {
 }
 
 /**
+ * True when a plain-text reply carries substantive collaborative content
+ * (structured report, table, checklist, reasoning, or a long answer) rather
+ * than a short social filler. Used so `idle_spin` never mistakes a real
+ * role-based discussion (分工表 / 纪要 / 风险清单) for an empty loop.
+ */
+export function hasSubstantiveContent(text) {
+  const value = String(text ?? '').trim()
+  if (value === '') return false
+  if (isPassReply(value)) return false
+  const length = [...value].length
+  // Structured collaboration artifacts: require BOTH a strong semantic signal
+  // AND enough content. Short self-intros with a role table must NOT count.
+  const strongSignal = /(风险点|结论清单|实体结论|verdict|验收|阻断项|复核|分工表|轮次安排|待闭合|收敛|有条件通过|CONDITIONAL PASS)/i.test(value)
+  if (strongSignal && length >= 60) return true
+  // Long reasoned answers (analysis, review, design) are rarely idle chatter.
+  return length >= 160
+}
+
+/**
  * Detect explicit unresolved `@token` attempts (e.g. typos like `@运维管` instead
  * of `@主机运维官`) while ignoring emails, `@user`/`@你`, `@all`/`@everyone`, and matched/self mentions.
  */
+const UNRESOLVED_STOP_RE = /[\s,，。！？；：、()（）【】[\]<>《》"'`\/\\|]/u
+// Phrases like "唤醒通过/轮次推进通过/协作收敛待观察" are status prose, not Bot names.
+// If a candidate contains an obvious report/action word, it is never a mention attempt.
+const NON_NAME_PROSE_RE = /(通过|推进|收敛|待观察|待补|定稿|闭合|口径|验收|风险|结论|纪要|清单|状态|完成|进行中|待定|如下|说明)/u
+
 export function findUnresolvedMentions(text, members, excludeBotId = '', options = {}) {
   const cleaned = stripNonDirectiveText(text, options)
   const list = Array.isArray(members) ? members : []
@@ -205,12 +229,16 @@ export function findUnresolvedMentions(text, members, excludeBotId = '', options
       .filter(Boolean),
   )
   const unresolved = []
-  const rawAtRe = /[@＠][ \t\u3000]*([^\s,，。！？；：、()（）【】[\]<>《》"'`]{1,32})/gu
+  const rawAtRe = /[@＠][ \t\u3000]*(\S{1,64})/gu
   for (const match of cleaned.matchAll(rawAtRe)) {
     const start = match.index ?? 0
     const prev = start > 0 ? cleaned[start - 1] : ''
     if (prev !== '' && BEFORE_AT_DISALLOW_RE.test(prev)) continue
-    const candidate = String(match[1] ?? '').trim()
+    // Cut the candidate at the first separator so `@唤醒通过/轮次...` yields `唤醒通过`,
+    // never the whole slash-joined status sentence.
+    const raw = String(match[1] ?? '')
+    const cut = raw.search(UNRESOLVED_STOP_RE)
+    const candidate = (cut === -1 ? raw : raw.slice(0, cut)).trim()
     if (candidate === '') continue
     const lower = candidate.toLowerCase()
     if (
@@ -220,6 +248,8 @@ export function findUnresolvedMentions(text, members, excludeBotId = '', options
     ) {
       continue
     }
+    // Drop status/report prose that merely happened to follow a stray '@'.
+    if (NON_NAME_PROSE_RE.test(candidate)) continue
     if (!unresolved.includes(candidate)) unresolved.push(candidate)
   }
   return unresolved

@@ -841,10 +841,15 @@ export class Dispatcher {
     senderChain.hops = nextHops
     this.#dmChains.set(sender.id, senderChain)
 
-    // Reply-is-final guard: if replying directly back to the teammate who just
-    // messaged us, downgrade expectReply to false to prevent polite ping-pong.
-    const isDirectBounce = senderChain.lastSenderId === target.id
-    const effectiveExpectReply = expectReply === true && !isDirectBounce
+    // NOTE: the old "reply-is-final" auto-downgrade (lastSenderId === target →
+    // silently flip expectReply to notify-only) was removed. It mis-fired on
+    // legitimate concurrent bidirectional tasks: when B messages A, A's independent
+    // user-dispatched task to B was wrongly treated as a polite bounce and its
+    // expectReply reply was never delivered back. Ping-pong is already prevented by
+    // (a) the injected prompt directive "Reply directly as your final message; do
+    // not call message_agent back", (b) MAX_AGENT_HOPS, and (c) per-chain dedup.
+    // Keep lastSenderId for chain bookkeeping/observability only.
+    const effectiveExpectReply = expectReply === true
 
     this.#dmChains.set(target.id, {
       chainId: senderChain.chainId,
@@ -900,7 +905,7 @@ export class Dispatcher {
       queued,
       hops: nextHops,
       maxHops: MAX_AGENT_HOPS,
-      downgradedNotifyOnly: expectReply === true && isDirectBounce,
+      downgradedNotifyOnly: false,
       target: { id: target.id, name: target.name },
     }
   }

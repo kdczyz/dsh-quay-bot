@@ -399,6 +399,33 @@ await websocket.accept(subprotocol=subproto)
 另外 noVNC 的 `path` 语义和 KasmVNC 不同（noVNC 按**页面目录**解析相对路径），必须传绝对路径
 `%2Fvnc%2F{bot}%2Fwebsockify`，否则会拼成 `/vnc/bot/vnc/bot/websockify`。
 
+## 9.0.2 帧率、带宽与跟手（默认 30fps 上限）
+
+接管画面默认 **30fps**，但 30 是**上限**：传输按 32×32 tile 的 damage 发送，静止桌面一帧都不发。
+
+| 层级 | 参数 | 默认 | 说明 |
+|---|---|---|---|
+| 采样上限 | `DEFAULT_FRAME_RATE` / 设置「虚拟屏帧率上限」 | **30**（30/15/10） | 写 `system_config.frame_rate`，`set_runtime_frame_rate()` 实时生效 |
+| tile 粒度 | `BOTSCREEN_TILE_SIZE` | **32** | 1280×720 = 40×23 网格；光标/打字只重编码真正变过的 tile |
+| 整屏帧 | `KEYFRAME_FORMAT` / `KEYFRAME_QUALITY` / `FULL_FRAME_BANDS` | **webp q45 / 4 带** | 横向 4 带并行编码，单块 ≤10 KiB；实测本机桌面 18 KiB（原 jpeg q72 77 KiB） |
+| 增量帧 | `DELTA_QUALITY_WEBP` / `DELTA_QUALITY_JPEG` | **55 / 72** | 脏 tile 单独编码，实测拖窗均值 2.2 KiB/帧 |
+| 整屏退化 | `BOTSCREEN_FULL_DIRTY_RATIO` | **0.85** | 只有 85% 以上 tile 变化才退整屏；滚动/拖窗继续走增量 |
+| 静止自适应 | `IDLE_BACKOFF_AFTER` / `IDLE_MAX_INTERVAL_MS` | 3 帧 / 150ms | 静止时采样间隔 2× 退避，键鼠注入立即回满档 |
+| 注入唤醒 | `BOTSCREEN_INPUT_GRACE` | 12ms | 注入后只等 12ms 重绘就采样 |
+
+**慢链路不会再变卡**：每个观看者有独立的脏 tile 掩码（damage ledger）。队列满时丢弃最旧帧，
+但把它的脏 tile 记回掩码，下一次只补这些 tile——不会像旧实现那样「丢一帧→整屏关键帧→更追不上」。
+队列里丢掉的如果是整屏帧，才置关键帧标记。实测慢消费端（每 0.5s 取一次）连续 10 轮全屏变化：
+交付 13 帧、额外关键帧 0。
+
+**跟手**：输入不再经过 host 的 per-bot 互斥锁（状态轮询/截图会长时间持锁，排在输入前面就会整段卡住）；
+悬停也按 40ms 节流发送 pointer move，远端光标/hover 态才跟着动；拖拽合批 35ms → 16ms。
+HUD 显示「实际帧率 / 上限」，静止时的 0–1 帧属于正常 damage 行为，只有在延迟 >600ms 时才标黄。
+
+**与 Hermes（Xvnc + RFB Tight）的差距**：Hermes 跨帧复用 zlib 流、滚动走 CopyRect、纯色/大字 1–2 KiB/帧；
+本实现每个脏 tile 独立重编码，没有跨帧预测。当前已把「整屏帧 77 → 18 KiB」「带宽 18 Mbps → 约 0.4–1 Mbps」
+「慢消费端不再关键帧风暴」补上；再往前需要 binary WS（省 base64 的 33%）与跨帧差分编码。
+
 ## 9.1 与 Hermes `tools/bot_desktop` 的对照
 
 | 维度 | Hermes | 本实现 |

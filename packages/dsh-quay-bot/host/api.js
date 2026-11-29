@@ -22,6 +22,7 @@
  *   DELETE artifacts    — delete an Agent reply artifact (`?id=...` or `DELETE artifacts/:id`)
  *   POST image          — upload one image attachment
  *   GET  transcript     — fold one Bot Session log into readable chat turns (`?botId=`/`?roomId=`)
+ *   GET  live           — SSE: Bot Session snapshot plus durable events and streamed chunks
  *   POST command        — one typed mutation or action
  */
 import { createHash } from 'node:crypto'
@@ -70,6 +71,7 @@ import {
 import { normalizeNotificationsSettings } from './channels.js'
 import { RemoteGateway } from './remote.js'
 import { readBotTranscript } from './transcript.js'
+import { attachLive, projectEntries, readSessionEvents } from './live.js'
 
 const BOT_SCOPED_TOOL_NAMES = [
   'message_agent',
@@ -343,6 +345,7 @@ export class BotApi {
           return
         }
         const format = url.searchParams.get('fmt') === 'webp' ? 'webp' : 'jpeg'
+        const binary = url.searchParams.get('bin') === '1'
         const ac = new AbortController()
         const onAbort = () => ac.abort()
         const onResClose = () => {
@@ -351,9 +354,9 @@ export class BotApi {
         req.on?.('aborted', onAbort)
         res.on?.('close', onResClose)
         try {
-          const upstream = await this.screen.openTileStream(botId, { format, signal: ac.signal })
+          const upstream = await this.screen.openTileStream(botId, { format, bin: binary, signal: ac.signal })
           res.statusCode = 200
-          res.setHeader('content-type', 'text/event-stream; charset=utf-8')
+          res.setHeader('content-type', binary ? 'application/octet-stream' : 'text/event-stream; charset=utf-8')
           res.setHeader('cache-control', 'no-cache, no-transform')
           res.setHeader('connection', 'keep-alive')
           res.setHeader('x-accel-buffering', 'no')
@@ -858,6 +861,61 @@ export class BotApi {
         sendJson(res, 200, { ok: true, sessionId, cursor, turns })
         return
       }
+      if (route === 'live' && req.method === 'GET') {
+        const botId = stringOr(url.searchParams.get('botId') || url.searchParams.get('bot_id')).trim()
+        const roomId = stringOr(url.searchParams.get('roomId') || url.searchParams.get('room_id')).trim()
+        await this.store.load()
+        const sessionId = this.sessionIdFor({ botId, roomId })
+        if (sessionId === '') {
+          sendJson(res, 200, { ok: false, error: 'this Bot has no Session yet' })
+          return
+        }
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store, no-transform',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no',
+        })
+        if (typeof res.flushHeaders === 'function') res.flushHeaders()
+        let closed = false
+        const write = (name, payload) => {
+          if (closed) return
+          try { res.write(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`) } catch (_error) { closed = true }
+        }
+        let detach = () => {}
+        const finish = () => {
+          if (closed) return
+          closed = true
+          try { detach() } catch (_error) { /* listeners already gone */ }
+          try { res.end() } catch (_error) { /* socket already closed */ }
+        }
+        // Subscribe first and hold what arrives, so the snapshot and the live feed
+        // never overlap or drop an event between them.
+        // Hold what arrives while the snapshot is being read, then go live for good.
+        const pending = []
+        let buffering = true
+        detach = attachLive(this.ctx, sessionId, {
+          onEvent: (entry) => { if (closed) return; if (buffering) pending.push(entry); else write('durable', entry) },
+          onFrame: (entry) => { if (closed) return; if (buffering) pending.push(entry); else write('frame', entry) },
+        })
+        const events = await readSessionEvents(this.ctx, sessionId)
+        const entries = projectEntries(events, 1400)
+        const cursor = events.reduce((max, event) => (event && Number.isInteger(event.seq) && event.seq > max ? event.seq : max), -1)
+        write('snapshot', { sessionId, cursor, entries })
+        const flush = pending.splice(0, pending.length)
+        for (const entry of flush) {
+          const seq = entry && entry.event && Number.isInteger(entry.event.seq) ? entry.event.seq : -1
+          if (seq >= 0 && seq <= cursor) continue
+          write(entry.type === 'transient' ? 'frame' : 'durable', entry)
+        }
+        buffering = false
+        const heartbeat = setInterval(() => write('ping', { at: Date.now() }), 15000)
+        if (heartbeat && typeof heartbeat.unref === 'function') heartbeat.unref()
+        const onClose = () => { clearInterval(heartbeat); finish() }
+        req.on?.('close', onClose)
+        res.on?.('close', onClose)
+        return
+      }
       if (route === 'image' && req.method === 'POST') {
         const mediaType = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase()
         if (!IMAGE_TYPES.has(mediaType)) {
@@ -922,14 +980,17 @@ export class BotApi {
    * Fold the Bot's Session log into readable turns for the Bot page.
    * Rooms read the member Session of that Bot, a primary chat reads the Bot's own.
    */
-  async readTranscript({ botId, roomId, limit, after }) {
-    let sessionId = ''
+  /** The Session a chat reads: the room's member Session, or the Bot's own. */
+  sessionIdFor({ botId, roomId }) {
     if (roomId !== '') {
       const room = this.store.room(roomId)
-      sessionId = room?.memberSessions?.[botId] ?? ''
-    } else {
-      sessionId = this.store.bot(botId)?.sessionId ?? ''
+      return room?.memberSessions?.[botId] ?? ''
     }
+    return this.store.bot(botId)?.sessionId ?? ''
+  }
+
+  async readTranscript({ botId, roomId, limit, after }) {
+    const sessionId = this.sessionIdFor({ botId, roomId })
     if (sessionId === '') return { sessionId: '', cursor: -1, turns: [] }
     const { cursor, turns } = await readBotTranscript(this.ctx, sessionId, { limit, after })
     return { sessionId, cursor, turns }

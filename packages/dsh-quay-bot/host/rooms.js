@@ -33,6 +33,7 @@ import {
   evaluateActorDelta,
   findUnresolvedMentions,
   GROUP_ADDRESSED_NUDGE_SUFFIX,
+  hasSubstantiveContent,
   hasUserEscalation,
   isPassReply,
   parseMentions,
@@ -351,19 +352,20 @@ export class Rooms {
     await this.#archiveEvent(roomId, { type: 'message.user', ...appended })
 
     // Guard against typos like `@运维管` silently broadcasting to every Bot in the room!
+    // NOTE: an unresolved mention is reported but no longer aborts the whole round —
+    // a single stray `@` in status prose must not stall otherwise valid collaboration.
     if (unresolvedMentions.length > 0) {
       const liveMembers = this.#members(this.store.room(roomId))
       const available = liveMembers.map(m => `@${m.name}`).join('、')
       await this.appendAtomic(roomId, {
         from: 'system',
         name: 'System',
-        text: `未找到群成员 ${unresolvedMentions.map(t => `@${t}`).join('、')}，本次未唤醒全员。可用成员：${available || '(无)'}（如需全员回应请使用 @所有人）。`,
+        text: `未找到群成员 ${unresolvedMentions.map(t => `@${t}`).join('、')}，已忽略该唤醒；可用的合法成员：${available || '(无)'}（如需全员回应请使用 @所有人）。`,
         kind: 'system',
         epoch: newEpoch,
         round: 0,
       })
-      await this.#markSettled(roomId, newEpoch, 'unresolved_mention')
-      return this.store.room(roomId)
+      // Do NOT mark settled here: keep the room running so real directives still wake bots.
     }
 
     const bus = this.#ensureBus(roomId, newEpoch)
@@ -1395,15 +1397,18 @@ export class Rooms {
       }
 
       // Track productive tool/file/task signals for Probe 1 (`idle_spin`)
+      const text = String(result.text ?? '').trim()
+      const hasSubstantiveReply = hasSubstantiveContent(text)
       const hasProductiveWork = (result.metrics?.toolCallCount ?? 0) > 0
         || (result.metrics?.mutatedFilesCount ?? 0) > 0
         || result.metrics?.taskBoardChanged === true
+        || hasSubstantiveReply
+
       if (hasProductiveWork) {
         bus.epochProductiveTurns = (bus.epochProductiveTurns ?? 0) + 1
       }
       this.#recordRoundSignal(bus, turnRound, { productive: hasProductiveWork, spokeText: false })
 
-      const text = String(result.text ?? '').trim()
       if (isPassReply(text)) {
         actor.watermark = snapshotSeq
         actor.actedEpoch = turnEpoch

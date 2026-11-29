@@ -18,6 +18,7 @@ import { Approvals } from '../host/approvals.js'
 import { botModelCatalog, modelAcceptsImages, resolveBotSelection } from '../host/models.js'
 import {
   findUnresolvedMentions,
+  hasSubstantiveContent,
   hasUserEscalation,
   isPassReply,
   parseMentions,
@@ -97,12 +98,28 @@ assert.equal(parseCron('bad'), undefined)
   assert.equal(hasUserEscalation('规则说明：需要人时写「@user」或 `@你`'), false)
   assert.equal(hasUserEscalation('请帮我转发给 @你们 团队'), false)
 
+  // Bug1 regression: a stray '@' inside status prose must not be an unresolved mention
+  assert.deepEqual(findUnresolvedMentions('结论：群聊通过/@唤醒通过/轮次推进通过/协作收敛待观察', members), [])
+  assert.deepEqual(findUnresolvedMentions('文档已在私聊定稿（群聊/@唤醒通过/轮次推进通过）。', members), [])
+  // Genuine typos must still be detected
+  assert.deepEqual(findUnresolvedMentions('@运维管 请确认', members), ['运维管'])
+
   // Silence token normalization
   for (const token of ['', '   ', '(pass)', '（pass）', '[NO_REPLY]', '【NO_REPLY】', '`(pass)`', '[NO_REPLY]。', 'NO_REPLY!', 'SILENT']) {
     assert.equal(isPassReply(token), true, `expected pass for ${JSON.stringify(token)}`)
   }
   assert.equal(isPassReply('I will pass the parameters to the script.'), false)
   assert.equal(isPassReply('@服务器管理员 请继续'), false)
+
+  // Bug2 regression: substantive plain-text collaboration must NOT be treated as idle spin
+  assert.equal(hasSubstantiveContent('纯客套复读 A-1 @服务器管理员'), false)
+  assert.equal(hasSubstantiveContent('好的，收到'), false)
+  // Short self-intro with role table is NOT substantive (must settle in round 0)
+  assert.equal(hasSubstantiveContent('我是管理员（→ @服务器管理员 负责运维）。\n| 环节 | 谁执行 |\n|---|---|\n| 运维 | @服务器管理员 / @AdminDev |'), false)
+  // Real collaboration artifacts (strong semantic signal + length) ARE substantive
+  assert.equal(hasSubstantiveContent('## 审查复核结论\n\n| # | 风险点 | 说明 |\n| R1 | 轮次预算溢出，阻断项须闭合 | 建议同轮收敛 |\nVerdict — CONDITIONAL PASS，等待结论清单定稿。'), true)
+  assert.equal(hasSubstantiveContent('分工表：统筹负责分工表与轮次安排，文档负责纪要，审查负责复核。三方按序接力，最后同轮 (pass) 收敛。'.repeat(2)), true)
+  assert.equal(hasSubstantiveContent('本次演练验证了多 Bot 在单一群聊内按分工协作、按序接力、受约束收敛的可行性。'.repeat(4)), true)
 
   // Round-robin rotation
   assert.deepEqual(rotateGroupSpeakers(['a', 'b', 'c'], 0), ['a', 'b', 'c'])
@@ -585,6 +602,20 @@ agents.set('s_ops', fakeAgent('s_ops'))
   const overHop = await dispatcher.messageAgent(from, to, 'one too many', false)
   assert.equal(overHop.ok, false)
   assert.equal(overHop.code, 'max_hops_exceeded')
+
+  // Bug5 regression: concurrent bidirectional messages must NOT silently downgrade
+  // expectReply to notify-only (lastSenderId bounce guard removed).
+  dispatcher.dispatch('bot_admin', 'fresh chain for bidirectional test', { source: 'api' })
+  await wait(20)
+  const aToB = await dispatcher.messageAgent('bot_admin', 'bot_ops', 'PING from A to B', true)
+  assert.equal(aToB.ok, true)
+  assert.equal(aToB.downgradedNotifyOnly, false, 'first A->B must keep expectReply')
+  const bToA = await dispatcher.messageAgent('bot_ops', 'bot_admin', 'PING from B to A', true)
+  assert.equal(bToA.ok, true)
+  // Now A sends B again while B just messaged A — previously this flipped to notify-only.
+  const aToBAgain = await dispatcher.messageAgent('bot_admin', 'bot_ops', 'SECOND ping from A to B', true)
+  assert.equal(aToBAgain.ok, true)
+  assert.equal(aToBAgain.downgradedNotifyOnly, false, 'A->B after receiving B->A must NOT be downgraded')
 }
 
 // --- 9. Team Memory Hub: memory_tencentdb v3 Gateway + fallback + isolation + install/uninstall ---

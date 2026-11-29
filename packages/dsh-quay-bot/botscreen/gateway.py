@@ -73,6 +73,7 @@ from .config import (
     X_BACKEND,
     SlotAllocator,
 )
+from .streamer import frame_bytes, public_packet
 from .resources import (
     MemoryBlocked,
     host_summary,
@@ -487,7 +488,7 @@ async def system_reporter(reg: Registry) -> None:
 async def lifespan(app: FastAPI):
     global REGISTRY
     REGISTRY = Registry(DEFAULT_BOTS)
-    # 应用持久化的虚拟屏帧率档位（默认 15fps），推流循环实时读取
+    # 应用持久化的虚拟屏帧率档位（默认 30fps 上限），推流循环实时读取
     set_runtime_frame_rate(REGISTRY.system_config.frame_rate)
     prime_cpu_sample()
     try:
@@ -774,7 +775,7 @@ async def stream_system_info(
                     "gateway_pid": os.getpid(),
                     **snapshot,
                 }
-                yield f"data: {json.dumps(pkt, separators=(',', ':'))}\n\n"
+                yield f"data: {json.dumps(public_packet(pkt), separators=(',', ':'))}\n\n"
                 await asyncio.sleep(step)
         except asyncio.CancelledError:
             return
@@ -973,13 +974,21 @@ async def screen_human_input(bot_id: str, body: HumanInputBody) -> dict:
 async def screen_tile_stream_sse(
     request: Request,
     bot_id: str,
-    fmt: str = Query("jpeg"),
+    fmt: str = Query("webp"),
+    bin: int = Query(0),
 ) -> StreamingResponse:
-    """按需 64×64 脏矩形增量帧 SSE 流；无变化零流量，断开 5 秒自动销毁抓屏连接。"""
+    """按需 32×32 脏矩形增量帧流；无变化零流量，断开 5 秒自动销毁抓屏连接。
+
+    `bin=1` 走 `application/octet-stream` 的 `DSH1` 组帧（Hermes 式二进制长连接），
+    否则保持 SSE 文本帧给老客户端。
+    """
     worker = registry().ensure(bot_id)
     sub = await worker.streamer.subscribe(fmt=fmt)
+    binary = bool(bin)
 
     async def _gen():
+        # 不再用 request.is_disconnected() 轮询：它会与 uvicorn 的 receive 抢消息，空闲时可能让生成器
+        # 卡住（实测 30s 连 keepalive 都发不出来）。断连交给 Starlette 的 disconnect 监听去取消生成器。
         try:
             meta = {
                 "type": "meta",
@@ -987,24 +996,32 @@ async def screen_tile_stream_sse(
                 "w": SCREEN_WIDTH,
                 "h": SCREEN_HEIGHT,
                 "state": worker.lock.state.value,
+                "fps": get_runtime_frame_rate(),
             }
-            yield f"data: {json.dumps(meta, separators=(',', ':'))}\n\n"
+            if not binary:
+                yield f"data: {json.dumps(meta, separators=(',', ':'))}\n\n"
             while True:
-                if await request.is_disconnected():
-                    break
                 try:
-                    pkt = await asyncio.wait_for(sub.queue.get(), timeout=12.0)
-                    yield f"data: {json.dumps(pkt, separators=(',', ':'))}\n\n"
+                    pkt = await asyncio.wait_for(sub.queue.get(), timeout=5.0)
                 except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"
-        except asyncio.CancelledError:
+                    if binary:
+                        # 空闲心跳：给客户端一个可跳过的小帧，既能探活也不会被中间代理当成空闲断流
+                        yield b"DSHK\x00\x00\x00\x00"
+                    else:
+                        yield ": keepalive\n\n"
+                    continue
+                if binary:
+                    yield frame_bytes(pkt)
+                else:
+                    yield f"data: {json.dumps(public_packet(pkt), separators=(',', ':'))}\n\n"
+        except (asyncio.CancelledError, GeneratorExit):
             return
         finally:
             worker.streamer.unsubscribe(sub)
 
     return StreamingResponse(
         _gen(),
-        media_type="text/event-stream",
+        media_type="application/octet-stream" if binary else "text/event-stream",
         headers={
             "Cache-Control": "no-cache, no-transform",
             "Connection": "keep-alive",
@@ -1017,10 +1034,11 @@ async def screen_tile_stream_sse(
 async def screen_tile_stream_ws(
     websocket: WebSocket,
     bot_id: str,
-    fmt: str = Query("jpeg"),
+    fmt: str = Query("webp"),
+    bin: int = Query(0),
     token: Optional[str] = Query(default=None),
 ):
-    """WebSocket 双向按需增量流：下行 64×64 脏块帧，上行比例坐标键鼠注入。"""
+    """WebSocket 双向按需增量流：下行 32×32 脏块帧（`bin=1` 时走二进制 `DSH1`），上行比例坐标键鼠注入。"""
     admin_hdr = websocket.headers.get("x-admin-token", "")
     admin_ok = (not ADMIN_TOKEN) or (admin_hdr == ADMIN_TOKEN)
     cookie_token = websocket.cookies.get(f"botscreen_human_{bot_id}")
@@ -1040,10 +1058,22 @@ async def screen_tile_stream_ws(
             "w": SCREEN_WIDTH,
             "h": SCREEN_HEIGHT,
             "state": worker.lock.state.value,
+            "fps": get_runtime_frame_rate(),
         }, separators=(",", ":")))
         while True:
-            pkt = await sub.queue.get()
-            await websocket.send_text(json.dumps(pkt, separators=(",", ":")))
+            try:
+                pkt = await asyncio.wait_for(sub.queue.get(), timeout=5.0)
+            except asyncio.TimeoutError:
+                # 空闲心跳：客户端解析器跳过 DSHK；文本通道用 ping 帧
+                if bin:
+                    await websocket.send_bytes(b"DSHK\x00\x00\x00\x00")
+                else:
+                    await websocket.send_text('{"type":"keepalive"}')
+                continue
+            if bin:
+                await websocket.send_bytes(frame_bytes(pkt))
+            else:
+                await websocket.send_text(json.dumps(public_packet(pkt), separators=(",", ":")))
 
     async def _receiver():
         while True:
@@ -1163,7 +1193,12 @@ async def screen_preview(
                     if_none_match,
                 )
         raise HTTPException(409, "screen stopped" if not worker.healthy() else "screen frozen")
-    if only_cached and worker.last_preview:
+    fresh_enough = (
+        worker.last_preview is not None
+        and worker.last_preview_at is not None
+        and (time.time() - worker.last_preview_at) <= 1.5
+    )
+    if (only_cached or cached) and worker.last_preview and fresh_enough:
         return _preview_response(
             worker.last_preview,
             "image/jpeg",

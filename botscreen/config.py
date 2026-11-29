@@ -51,13 +51,14 @@ SCREEN_WIDTH = int(os.environ.get("BOTSCREEN_WIDTH", "1280"))
 SCREEN_HEIGHT = int(os.environ.get("BOTSCREEN_HEIGHT", "720"))
 #: 色深：默认 24 位（亦支持 16 位进一步压缩帧缓冲带宽）。
 SCREEN_DEPTH = int(os.environ.get("BOTSCREEN_DEPTH", "24"))
-#: 虚拟屏推流帧率档位：仅允许 30 / 15 / 10，默认 15。
+#: 虚拟屏推流帧率档位：仅允许 30 / 15 / 10，默认 30（接管画面优先跟手）。
+#: 30fps 是**上限**：推流按脏矩形增量发送，画面不动时零帧零流量。
 SUPPORTED_FRAME_RATES = (30, 15, 10)
-DEFAULT_FRAME_RATE = 15
+DEFAULT_FRAME_RATE = 30
 
 
 def normalize_frame_rate(value) -> int:
-    """把任意输入归一到受支持的帧率档位，非法值回退到默认 15。"""
+    """把任意输入归一到受支持的帧率档位，非法值回退到默认 30。"""
     try:
         fps = int(value)
     except (TypeError, ValueError):
@@ -70,7 +71,8 @@ def frame_rate_to_interval_ms(value) -> int:
     return {30: 33, 15: 67, 10: 100}[normalize_frame_rate(value)]
 
 
-#: Xvfb 渲染帧率（启动参数 -FrameRate），默认与推流默认帧率一致。
+#: X server / Xvnc 渲染帧率（启动参数 -FrameRate、KasmVNC max_frame_rate），默认 30，
+#: 与推流上限一致：服务端最多 30 帧/秒，实际帧数由脏矩形（damage）决定。
 FRAME_RATE = normalize_frame_rate(os.environ.get("BOTSCREEN_FPS", str(DEFAULT_FRAME_RATE)))
 #: 运行时推流帧率：由网关从 SystemConfigStore 同步，可在设置中动态调整而无需重启。
 _runtime_frame_rate = normalize_frame_rate(os.environ.get("BOTSCREEN_FPS", str(DEFAULT_FRAME_RATE)))
@@ -93,10 +95,33 @@ def get_stream_interval_ms() -> int:
     return _runtime_interval_ms
 
 
-#: 按需增量推流：64×64 脏矩形网格 + 可调采样间隔（默认 15fps ≈ 67ms）+ 断开 5 秒自动销毁抓屏会话
-TILE_SIZE = int(os.environ.get("BOTSCREEN_TILE_SIZE", "64"))
+#: 按需增量推流：32×32 脏 tile 网格 + 可调采样间隔（默认 30fps ≈ 33ms）+ 断开 5 秒自动销毁抓屏会话。
+#: tile 越小，光标/打字这类小面积变化连带重编码的区域越小；32 在 1280×720 下是 40×23 网格。
+TILE_SIZE = int(os.environ.get("BOTSCREEN_TILE_SIZE", "32"))
 STREAM_INTERVAL_MS = _runtime_interval_ms
 CAPTURE_IDLE_HIBERNATE = float(os.environ.get("BOTSCREEN_CAPTURE_HIBERNATE", "5.0"))
+
+# ---- 帧编码（对标 RFB Tight：整屏帧要小，增量帧要只发真变过的 tile） ----------
+#: 整屏帧格式与质量：桌面截图纯色+文本多。q45 体积小但文字笔画被抹平（小字粘连、图标发虚），
+#: 接管瞬间预览切到 keyframe 会“一下子变糊”，所以质量以可读性优先：webp q88 约 57 KiB/帧，
+#: 只在接管/大面积变脏时发，换来文字清晰。
+KEYFRAME_FORMAT = os.environ.get("BOTSCREEN_KEYFRAME_FORMAT", "webp").strip().lower()
+KEYFRAME_QUALITY = int(os.environ.get("BOTSCREEN_KEYFRAME_QUALITY", "88"))
+#: 整屏帧按横向 N 带并行编码，单块 base64 更小、且多核并行把 720p webp 的 70ms 压到 ~20ms。
+FULL_FRAME_BANDS = int(os.environ.get("BOTSCREEN_FULL_BANDS", "4"))
+#: 增量 tile 质量：webp 比 jpeg 同视觉体积小一半，小块编码开销可忽略。
+#: q55 会让局部重绘的边缘仍有涂抹感（和整屏帧看起来“两个清晰度”），统一提到高保真档。
+DELTA_QUALITY_WEBP = int(os.environ.get("BOTSCREEN_DELTA_Q_WEBP", "82"))
+DELTA_QUALITY_JPEG = int(os.environ.get("BOTSCREEN_DELTA_Q_JPEG", "88"))
+#: 脏 tile 占比超过该值才退化整屏（0.85 而非 0.55：滚动/拖窗走 tile，避免每帧整屏重传）。
+FULL_DIRTY_RATIO = float(os.environ.get("BOTSCREEN_FULL_DIRTY_RATIO", "0.85"))
+
+#: 静止画面自适应降采样：连续 N 帧整帧一致后，采样间隔按 2× 逐级放大到上限。
+#: 键鼠注入（_nudge）或任何像素变化都会立刻回到满档 30fps，所以只省静止功耗、不动交互跟手度。
+IDLE_BACKOFF_AFTER = int(os.environ.get("BOTSCREEN_IDLE_BACKOFF_AFTER", "3"))
+IDLE_MAX_INTERVAL_MS = int(os.environ.get("BOTSCREEN_IDLE_MAX_INTERVAL_MS", "150"))
+#: 键鼠注入后留给应用重绘的时间（秒）：到点立即采样，替代原来固定 35ms 的盲等。
+INPUT_REPAINT_GRACE = float(os.environ.get("BOTSCREEN_INPUT_GRACE", "0.012"))
 
 # ---- 生命周期参数 ------------------------------------------------------------
 #: 默认闲置策略：stop（自动保存桌面会话并彻底关闭进程，释放 100% 内存与 CPU）；可选 freeze

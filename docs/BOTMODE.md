@@ -119,6 +119,7 @@ $DSH_HOME/botmode/
 - `GET /botmode/api/state` → roster、sections、rooms（含 transcript/activity/watermarks/预算/运行态）、routines、approvals、memory 摘要、工具名、状态根
 - `GET /botmode/api/models[?force=1]` → 实时 provider/model 目录、每个模型的思考档位与 `vision` 能力、当前 DSH 默认选择
 - `GET /botmode/api/memory` → 完整 Memory Hub 状态、已安装记忆库、可下载目录与实时健康探测
+- `GET /botmode/api/live?botId=[&roomId=]` → SSE，事件 `snapshot`（`{sessionId,cursor,entries}`，日志投影后的 transcript entries）/ `durable`（`session/event` 投影后的单条事件）/ `frame`（`agent/assistant-stream` 的逐字 chunk，形如 `{type:'transient',event:{...chunk}}`）/ `ping`（15 秒心跳）。Bot 页初始渲染与逐字流式都走这条
 - `GET /botmode/api/transcript?botId=[&roomId=][&limit=][&after=seq]` → `{ ok, sessionId, cursor, turns }`：Host 直接读该 Bot（或房间成员）会话日志并折成与实时视图同构的 turn（用户消息、助手 blocks：正文 / 思考 / 工具调用含参数与输出 / 错误与中止），`cursor` 是日志最新 seq，带 `after=` 时只返回更新的部分，供页面增量轮询；Bot 会话不在浏览器端会话列表里，页面靠这条渲染历史
 - `POST /botmode/api/image`，body 为图片二进制，`content-type` 为 `image/png|jpeg|webp|gif` → `{ ok, attachment }`
 - `POST /botmode/api/command`，body `{ type, ... }`

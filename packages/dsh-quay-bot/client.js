@@ -7,6 +7,9 @@ window.__ModuleLoader__.load({
     const { useState, useMemo, useEffect, useRef, useCallback, useSyncExternalStore } = React
 
     const PANEL_ID = 'botmode'
+    /* A 方案：直连 botscreen 网关的 WS —— 画面下行与键鼠上行复用同一条连接。
+       经 Cloudflare 隧道时只有 WS 是逐帧透传，二进制 HTTP 流会被中间层缓冲住。 */
+    const gatewaySocket = { current: null, botId: '', frames: 0 }
     const NS = 'botmode'
     const ROSTER_KEY = 'dsh.botmode.roster.v1'
     /* Team roster written on the Host inside the team workspace, so a Bot can
@@ -103,6 +106,7 @@ window.__ModuleLoader__.load({
         'chat.bindMissing': 'Chat history is not bound to this session right now; messages still reach the Host and the Bot still runs.',
         'chat.bindRetry': 'Retry binding',
         'chat.historyRefresh': 'Refresh history',
+        'chat.liveRetry': 'Live stream reconnecting…',
         'chat.imageCount': '{count} image(s)',
         'chat.hostReply': 'Latest reply from Host',
         'chat.imageOnly': 'Image only',
@@ -449,8 +453,8 @@ window.__ModuleLoader__.load({
         'system.diskPaths': 'Disk Mount Paths',
         'system.diskPathsPlaceholder': 'Comma-separated, e.g. /, /data',
         'system.refreshInterval': 'Refresh Interval (sec)',
-        'system.frameRate': 'Virtual Screen FPS',
-        'system.frameRateHint': '30 / 15 / 10 fps. Default 15. Applies live to the enlarged screen.',
+        'system.frameRate': 'Virtual screen FPS cap',
+        'system.frameRateHint': '30 / 15 / 10 fps. Default 30 (cap). Still screens send no frames; the cap only applies while the picture changes. Applies live.',
         'system.pushUrl': 'Outbound Push URL (optional)',
         'system.pushUrlPlaceholder': 'e.g. http://127.0.0.1:9000/metrics',
         'system.pushInterval': 'Auto Push Interval (sec, 0=off)',
@@ -479,6 +483,8 @@ window.__ModuleLoader__.load({
         'screen.hudTarget': 'to gateway',
         'screen.typePlaceholder': 'Type text / password to send to screen…',
         'screen.typeSend': 'Send',
+        'screen.typeLivePlaceholder': 'Tap here to type live on the screen…',
+        'screen.typeKeyboard': 'Keyboard',
         'screen.openVnc': 'Open VNC window',
         'screen.routinesEmptyTitle': 'No scheduled tasks',
         'screen.routinesEmptyDesc': 'Schedule a prompt by cron expression. This Bot will run it in its workspace & screen and report here.',
@@ -616,6 +622,7 @@ window.__ModuleLoader__.load({
         'chat.bindMissing': '当前会话历史没绑定上；消息仍会送到 Host，Bot 也会照常运行。',
         'chat.bindRetry': '重试绑定',
         'chat.historyRefresh': '刷新历史',
+        'chat.liveRetry': '实时流正在重连…',
         'chat.imageCount': '{count} 张图片',
         'chat.hostReply': 'Host 最新回复',
         'chat.imageOnly': '仅图片',
@@ -962,8 +969,8 @@ window.__ModuleLoader__.load({
         'system.diskPaths': '磁盘挂载点路径',
         'system.diskPathsPlaceholder': '逗号分隔，如 /, /data',
         'system.refreshInterval': '刷新间隔（秒）',
-        'system.frameRate': '虚拟屏帧率',
-        'system.frameRateHint': '30 / 15 / 10 帧，默认 15 帧。修改后放大屏幕实时生效。',
+        'system.frameRate': '虚拟屏帧率上限',
+        'system.frameRateHint': '30 / 15 / 10 帧，默认 30 帧（上限）。画面不动不发帧，只有变化时才跑满 30 帧；修改后放大屏幕实时生效。',
         'system.pushUrl': '网关主动上报目标接口（可选）',
         'system.pushUrlPlaceholder': '例如 http://127.0.0.1:9000/metrics',
         'system.pushInterval': '定时上报周期（秒，0 表示关闭）',
@@ -992,6 +999,8 @@ window.__ModuleLoader__.load({
         'screen.hudTarget': '到网关',
         'screen.typePlaceholder': '输入要发送到屏幕的文本或密码…',
         'screen.typeSend': '发送',
+        'screen.typeLivePlaceholder': '点这里弹出键盘，边打边实时上屏…',
+        'screen.typeKeyboard': '键盘',
         'screen.openVnc': '新窗口 VNC',
         'screen.routinesEmptyTitle': '暂无排程任务',
         'screen.routinesEmptyDesc': '按 cron 表达式排程一个提示词。Bot 会自动在工作区与虚拟屏中运行并汇报结果。',
@@ -1947,9 +1956,12 @@ window.__ModuleLoader__.load({
       .bm-modal-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px;
         border-bottom: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); }
       .bm-modal-stage { position: relative; background: #05070a; display: flex; align-items: center; justify-content: center;
-        overflow: hidden; max-height: 74vh; }
-      .bm-modal-canvas { width: auto; height: auto; max-width: 100%; max-height: 74vh; display: block;
-        cursor: default; touch-action: none; user-select: none; outline: none; }
+        overflow: auto; max-height: 74vh; }
+      .bm-modal-canvas { display: block; margin: auto;
+        cursor: default; touch-action: none; user-select: none; outline: none;
+        /* 尺寸由 applySurfaceSize() 按容器宽度×设备像素比写死成 px，
+           绝不能再让浏览器对 canvas 做缩小合成——Android Chrome 会拿低质量栅格缓存
+           去合成静止区块，看起来就是“局部糊，点一下/拖一下才变清晰”。 */ }
       .bm-screen-hud { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px;
         pointer-events: none; z-index: 2; }
       .bm-screen-hud-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px;
@@ -2155,6 +2167,12 @@ window.__ModuleLoader__.load({
           return response.result
         }
         const sendScreenInput = async (botId, input) => {
+          // A 方案：直连网关 WS 时，输入走同一条已建立的连接（省一跳、省一次握手）
+          const sock = gatewaySocket.current
+          if (sock && sock.readyState === 1 && gatewaySocket.botId === botId) {
+            sock.send(JSON.stringify(input))
+            return { ok: true, transport: 'ws' }
+          }
           const response = await fetch('/botmode/api/screen/input', {
             method: 'POST',
             credentials: 'include',
@@ -4387,85 +4405,75 @@ window.__ModuleLoader__.load({
           // A Bot Session lives under the Bot's own directory, so the Client's
           // Session list never carries it and `sessions.retain()` refuses it.
           // The Host owns the events, so it folds that log for this pane instead.
-          const [history, setHistory] = useState([])
+          // The Host relays this Bot's Session over SSE: a snapshot of the log, then
+          // durable events and the model's streamed chunks as they happen. The
+          // transcript builder is the same one the bound live view uses.
+          const [entries, setEntries] = useState([])
           const [historyLoaded, setHistoryLoaded] = useState(false)
           const [historyError, setHistoryError] = useState('')
-          const historySeq = useRef(0)
-          // The Host hands back the newest event seq, so a poll asks only for what
-          // landed after it instead of re-reading the whole log.
-          const cursorRef = useRef(-1)
-          const loadHistory = useCallback(async (options = {}) => {
-            const append = options.append === true
-            const seq = historySeq.current + 1
-            historySeq.current = seq
-            // Overlap the cursor so a turn whose tool result landed in the next
-            // batch is rebuilt with its output instead of staying stale.
-            const after = append && cursorRef.current >= 0 ? Math.max(-1, cursorRef.current - 50) : -1
-            try {
-              const suffix = after >= 0 ? `&after=${after}` : ''
-              const response = await fetch(`/botmode/api/transcript?botId=${encodeURIComponent(props.bot.id)}&limit=160${suffix}`, { credentials: 'include' })
-              const payload = await response.json().catch(() => null)
-              if (historySeq.current !== seq) return null
-              if (!payload || payload.ok !== true) {
-                setHistoryError((payload && payload.error) || `transcript ${response.status}`)
-                return null
-              }
-              setHistoryError('')
-              setHistoryLoaded(true)
-              if (Number.isInteger(payload.cursor)) cursorRef.current = payload.cursor
-              const turns = Array.isArray(payload.turns) ? payload.turns : []
-              if (append) {
-                if (turns.length > 0) {
-                  // Same key means the same turn: the newer fold wins, so a late
-                  // tool result replaces the row it belongs to.
-                  setHistory((current) => {
-                    const merged = current.slice()
-                    const index = new Map(merged.map((turn, position) => [turn.key, position]))
-                    for (const turn of turns) {
-                      const position = index.get(turn.key)
-                      if (position === undefined) {
-                        index.set(turn.key, merged.length)
-                        merged.push(turn)
-                      } else {
-                        merged[position] = turn
-                      }
-                    }
-                    return merged
-                  })
-                }
-              } else {
-                setHistory(turns)
-              }
-              return turns
-            } catch (failure) {
-              if (historySeq.current === seq) setHistoryError(failure && failure.message ? failure.message : String(failure))
-              return null
+          const sourceRef = useRef(null)
+          const openLive = useCallback(() => {
+            if (sourceRef.current) {
+              sourceRef.current.close()
+              sourceRef.current = null
             }
-          }, [props.bot.id])
-          // A different Bot is a different conversation: never show the old rows
-          // while the new log is on its way.
+            if (typeof window.EventSource !== 'function') {
+              setHistoryError('this browser has no EventSource')
+              return
+            }
+            const source = new window.EventSource(`/botmode/api/live?botId=${encodeURIComponent(props.bot.id)}`)
+            sourceRef.current = source
+            source.addEventListener('snapshot', (message) => {
+              try {
+                const payload = JSON.parse(message.data)
+                if (!payload || !Array.isArray(payload.entries)) return
+                setHistoryError('')
+                setHistoryLoaded(true)
+                setEntries(payload.entries)
+              } catch (_error) {
+                // A malformed frame keeps the last good snapshot on screen.
+              }
+            })
+            const append = (message) => {
+              try {
+                const entry = JSON.parse(message.data)
+                if (!entry || !entry.event) return
+                setEntries(current => (current.length > 4000 ? current.slice(-3000).concat(entry) : current.concat(entry)))
+              } catch (_error) {
+                // Ignore one broken frame rather than dropping the transcript.
+              }
+            }
+            source.addEventListener('durable', append)
+            source.addEventListener('frame', append)
+            source.addEventListener('error', () => {
+              // EventSource retries by itself; say so instead of showing empty.
+              if (sourceRef.current === source) setHistoryError(t('chat.liveRetry'))
+            })
+          }, [props.bot.id, t])
           useEffect(() => {
-            cursorRef.current = -1
-            setHistory([])
+            setEntries([])
             setHistoryLoaded(false)
             setHistoryError('')
-          }, [props.bot.id])
-          useEffect(() => { void loadHistory() }, [loadHistory])
-          // A running turn is chased; an idle pane still ticks slowly so a turn
-          // started elsewhere (another tab, a teammate, a Routine) lands by itself.
+            openLive()
+            return () => {
+              if (sourceRef.current) {
+                sourceRef.current.close()
+                sourceRef.current = null
+              }
+            }
+          }, [openLive])
+          const historyTurns = useMemo(() => (session === null ? buildTranscript(entries) : []), [entries, session])
+          // Keep the pane pinned while tokens arrive.
           useEffect(() => {
-            const timer = window.setInterval(() => {
-              if (document.visibilityState === 'hidden') return
-              void loadHistory({ append: true })
-            }, props.bot.running === true ? 3000 : 12000)
-            return () => window.clearInterval(timer)
-          }, [props.bot.running, loadHistory])
-          // A reloaded log already holds what was just echoed; drop those repeats.
+            const node = logRef.current
+            if (node && stickRef.current) node.scrollTop = node.scrollHeight
+          }, [entries])
+          // The log already holds what was just echoed; drop those repeats.
           useEffect(() => {
-            if (history.length === 0) return
-            const recent = new Set(history.filter(turn => turn.kind === 'user').slice(-16).map(turn => turn.text))
+            if (historyTurns.length === 0) return
+            const recent = new Set(historyTurns.filter(turn => turn.kind === 'user').slice(-16).map(turn => turn.text))
             setEchoed(current => (current.length === 0 ? current : current.filter(item => !recent.has(item.text))))
-          }, [history])
+          }, [historyTurns])
           const send = async (event) => {
             if (event && typeof event.preventDefault === 'function') event.preventDefault()
             const value = text.trim()
@@ -4488,7 +4496,6 @@ window.__ModuleLoader__.load({
               setText('')
               if (session === null && value !== '') setEchoed(current => [...current, { id: newId(), text: value, at: Date.now() }])
               if (inputRef.current) inputRef.current.focus()
-              void loadHistory({ append: true })
             } catch (failure) {
               setError(failure && failure.message ? failure.message : String(failure))
             } finally {
@@ -4550,7 +4557,7 @@ window.__ModuleLoader__.load({
                 stickRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48
               },
             },
-              turns.length === 0 && echoed.length === 0 && history.length === 0 && !running && (session !== null || historyLoaded)
+              turns.length === 0 && echoed.length === 0 && historyTurns.length === 0 && !running && (session !== null || historyLoaded)
                 ? h('div', { className: 'bm-chat-empty' }, t('chat.empty', { name: props.bot.name }))
                 : null,
               session && snapshot.hasMore
@@ -4563,9 +4570,9 @@ window.__ModuleLoader__.load({
                   : turn.kind === 'notice'
                     ? h('div', { key: turn.key, className: 'bm-turn-notice' }, t('chat.stopped'))
                     : h(AssistantTurn, { key: turn.key, turn, bot: props.bot })),
-              session === null && history.length > 0
+              session === null && historyTurns.length > 0
                 ? h('div', { className: 'bm-history' },
-                  history.map(turn => turn.kind === 'user'
+                  historyTurns.map(turn => turn.kind === 'user'
                     ? h('div', { key: turn.key, className: 'bm-msg bm-msg-user' },
                       turn.text,
                       turn.images > 0
@@ -4578,17 +4585,17 @@ window.__ModuleLoader__.load({
                         : h(AssistantTurn, { key: turn.key, turn, bot: props.bot })))
                 : null,
               session === null
-                ? echoed.filter(item => !history.some(turn => turn.kind === 'user' && turn.text === item.text))
+                ? echoed.filter(item => !historyTurns.some(turn => turn.kind === 'user' && turn.text === item.text))
                   .map(item => h('div', { key: item.id, className: 'bm-msg bm-msg-user' }, item.text))
                 : null,
-              session === null && props.bot.lastReply && history.length === 0
+              session === null && props.bot.lastReply && historyTurns.length === 0
                 ? h('details', { className: 'bm-host-reply' },
                   h('summary', null, t('chat.hostReply')),
                   h('div', { className: 'bm-host-reply-body' }, h(MarkdownText, { text: props.bot.lastReply })))
                 : null,
-              session === null && history.length > 0
+              session === null && historyTurns.length > 0
                 ? h('div', { className: 'bm-history-note', 'data-error': historyError !== '' ? 'true' : undefined },
-                  h('button', { type: 'button', className: 'bm-btn small', onClick: () => { void loadHistory() } }, t('chat.historyRefresh')),
+                  h('button', { type: 'button', className: 'bm-btn small', onClick: () => openLive() }, t('chat.historyRefresh')),
                   historyError !== ''
                     ? h('span', null, historyError)
                     : null)
@@ -4597,7 +4604,7 @@ window.__ModuleLoader__.load({
                 ? h('div', { className: 'bm-tail' }, h('span', { className: 'bm-spin' }), h('span', { className: 'bm-tail-text' }, t('chat.tail')))
                 : null),
             error ? h('div', { className: 'bm-error bm-chat-error' }, error) : null,
-            retainError && session === null && history.length === 0 && !historyLoaded
+            retainError && session === null && historyTurns.length === 0 && !historyLoaded
               ? h('div', { className: 'bm-bind-note' },
                 h('span', null, t('chat.bindMissing')),
                 h('button', { type: 'button', className: 'bm-btn small', onClick: () => setRetainKey(value => value + 1) }, t('chat.bindRetry')))
@@ -5844,7 +5851,7 @@ window.__ModuleLoader__.load({
           const [adminToken, setAdminToken] = useState(initialCfg.adminToken || '')
           const [diskPaths, setDiskPaths] = useState(Array.isArray(initialCfg.diskPaths) ? initialCfg.diskPaths.join(', ') : '/')
           const [refreshIntervalSec, setRefreshIntervalSec] = useState(String(initialCfg.refreshIntervalSec ?? 5))
-          const [frameRate, setFrameRate] = useState(String([30, 15, 10].includes(Number(initialCfg.frameRate)) ? Number(initialCfg.frameRate) : 15))
+          const [frameRate, setFrameRate] = useState(String([30, 15, 10].includes(Number(initialCfg.frameRate)) ? Number(initialCfg.frameRate) : 30))
           const [pushUrl, setPushUrl] = useState(initialCfg.pushUrl || '')
           const [pushIntervalSec, setPushIntervalSec] = useState(String(initialCfg.pushIntervalSec ?? 0))
           const [pushToken, setPushToken] = useState(initialCfg.pushToken || '')
@@ -5870,7 +5877,7 @@ window.__ModuleLoader__.load({
                   setAdminToken(cfg.adminToken || '')
                   setDiskPaths(Array.isArray(cfg.diskPaths) ? cfg.diskPaths.join(', ') : '/')
                   setRefreshIntervalSec(String(cfg.refreshIntervalSec ?? 5))
-                  setFrameRate(String([30, 15, 10].includes(Number(cfg.frameRate)) ? Number(cfg.frameRate) : 15))
+                  setFrameRate(String([30, 15, 10].includes(Number(cfg.frameRate)) ? Number(cfg.frameRate) : 30))
                   setPushUrl(cfg.pushUrl || '')
                   setPushIntervalSec(String(cfg.pushIntervalSec ?? 0))
                   setPushToken(cfg.pushToken || '')
@@ -5957,7 +5964,7 @@ window.__ModuleLoader__.load({
                   adminToken: adminToken.trim(),
                   diskPaths: diskPaths.split(/[,\n]/).map(s => s.trim()).filter(Boolean),
                   refreshIntervalSec: Number(refreshIntervalSec) || 5,
-                  frameRate: Number(frameRate) || 15,
+                  frameRate: Number(frameRate) || 30,
                   pushUrl: pushUrl.trim(),
                   pushIntervalSec: Number(pushIntervalSec) || 0,
                   pushToken: pushToken.trim(),
@@ -7213,19 +7220,28 @@ window.__ModuleLoader__.load({
           const t = useT()
           const { modal, screen, onCommand, onScreenInput, onClose } = props
           const [textInput, setTextInput] = useState('')
+          // 实时键盘：输入框不做受控状态（每次按键都重渲染 canvas 太贵），
+          // 用 ref 读值 + 增量差分直接上屏，不需要“发送”这一步。
+          const keyboardRef = useRef(null)
+          const composingRef = useRef(false)
+          const syncedTextRef = useRef('')
+          // 缩放：手机竖屏塞 1280 宽桌面时字只有 3-4px，必须能放大看细节
+          const zoomRef = useRef(1)
           const [note, setNote] = useState('')
           const [busy, setBusy] = useState(false)
           const [err, setErr] = useState('')
           const [hud, setHud] = useState({ fps: 0, latency: 0 })
+          const [fpsCap, setFpsCap] = useState(0)
           const canvasRef = useRef(null)
           const screenSizeRef = useRef({ w: 1280, h: 720 })
           const dragRef = useRef({ active: false, pointerId: null, button: 1, lastRatio: null, pendingMoves: [] })
+          // 串行输入链已废弃（改为覆盖式单飞 pumpInput），这个 ref 只为不改变 hook 顺序
           const inputQueueRef = useRef(Promise.resolve())
+          const nudgePollRef = useRef(null)
           const paintQueueRef = useRef(Promise.resolve())
           const moveFlushTimerRef = useRef(null)
           const hudRef = useRef({ frames: 0, lastAt: 0, lastPublish: 0, latencySum: 0, latencyCount: 0 })
           const fallbackPollRef = useRef(null)
-          const nudgePollRef = useRef(null)
           const legacyModeRef = useRef(false)
 
           useEffect(() => {
@@ -7248,16 +7264,36 @@ window.__ModuleLoader__.load({
             let pollAbort = null
 
             const canvas = canvasRef.current
-            if (canvas) {
-              const ctx = canvas.getContext('2d')
-              if (ctx) {
-                ctx.fillStyle = '#05070a'
-                ctx.fillRect(0, 0, canvas.width, canvas.height)
-                ctx.fillStyle = 'rgba(226, 232, 240, 0.55)'
-                ctx.font = '14px sans-serif'
-                ctx.textAlign = 'center'
-                ctx.fillText('Connecting stream…', canvas.width / 2, canvas.height / 2)
+            let noticeTimer = null
+            // 冷启动（接管/展开大屏）要重启显示会话，几秒内没帧是常态：画一个带秒数的提示，
+            // 至少让用户看到“在动”，而不是对着一块黑屏猜死活。
+            const drawNotice = (text, sub) => {
+              const node = canvasRef.current
+              if (!node) return
+              const ctx = node.getContext('2d')
+              if (!ctx) return
+              const cw = node.width || 1280
+              const ch = node.height || 720
+              ctx.fillStyle = '#05070a'
+              ctx.fillRect(0, 0, cw, ch)
+              ctx.fillStyle = 'rgba(226, 232, 240, 0.72)'
+              ctx.font = '16px sans-serif'
+              ctx.textAlign = 'center'
+              ctx.fillText(text, cw / 2, ch / 2)
+              if (sub) {
+                ctx.fillStyle = 'rgba(148, 163, 184, 0.7)'
+                ctx.font = '13px sans-serif'
+                ctx.fillText(sub, cw / 2, ch / 2 + 26)
               }
+            }
+            if (canvas) {
+              drawNotice('正在连接画面…', '等待首帧')
+              const noticeStartedAt = Date.now()
+              noticeTimer = window.setInterval(() => {
+                if (cancelled) return
+                const secs = Math.round((Date.now() - noticeStartedAt) / 1000)
+                drawNotice('正在接管大屏…', `已等待 ${secs}s（冷启动会重启显示会话）`)
+              }, 1000)
             }
 
             const closeEventSource = () => {
@@ -7312,6 +7348,8 @@ window.__ModuleLoader__.load({
             // 统计实际帧率与到网关单程延迟：帧携带网关 ts，客户端用收到时刻 - ts 估算
             const noteFrame = (pkt) => {
               if (cancelled) return
+              // 有画面了：停掉“接管中”提示，避免它继续盖画面
+              if (noticeTimer) noticeTimer = clearTimer(noticeTimer)
               const now = Date.now()
               const stat = hudRef.current
               stat.frames += 1
@@ -7336,6 +7374,68 @@ window.__ModuleLoader__.load({
               }
             }
 
+            // 画布表面：backing 尺寸 = CSS 尺寸 × 设备像素比（≤2），帧内容按比例缩放绘制。
+            // 只改 CSS 内在尺寸会让移动端浏览器自己缩放合成，静止区块停留在低质量栅格缓存里，
+            // 表现就是“有些块一直糊，点一下/拖一下才清楚”。这里把缩放搬到 canvas 内部做一次。
+            const applySurfaceSize = (node, srcW, srcH) => {
+              if (!node || !(srcW > 0) || !(srcH > 0)) return
+              const stage = node.parentElement
+              const availW = Math.max(160, (stage && stage.clientWidth) || window.innerWidth || srcW)
+              const availH = Math.max(120, Math.round(window.innerHeight * 0.74))
+              const cssW = Math.max(160, Math.min(availW, availH * (srcW / srcH)) * (zoomRef.current || 1))
+              const cssH = cssW * (srcH / srcW)
+              const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1))
+              const bw = Math.max(1, Math.min(1920, Math.round(cssW * dpr)))
+              const bh = Math.max(1, Math.min(1080, Math.round(cssH * dpr)))
+              const wpx = `${Math.round(cssW)}px`
+              if (node.style.width !== wpx) node.style.width = wpx
+              const hpx = `${Math.round(cssH)}px`
+              if (node.style.height !== hpx) node.style.height = hpx
+              node.__srcW = srcW
+              node.__srcH = srcH
+              if (node.width !== bw || node.height !== bh) {
+                let keep = null
+                if (node.width > 1 && node.height > 1) {
+                  try {
+                    const tmp = document.createElement('canvas')
+                    tmp.width = node.width
+                    tmp.height = node.height
+                    tmp.getContext('2d').drawImage(node, 0, 0)
+                    keep = tmp
+                  } catch (_e) { keep = null }
+                }
+                node.width = bw
+                node.height = bh
+                const ctx = node.getContext('2d')
+                if (ctx) {
+                  ctx.imageSmoothingEnabled = true
+                  ctx.imageSmoothingQuality = 'high'
+                  if (keep) ctx.drawImage(keep, 0, 0, bw, bh)
+                }
+              }
+              node.__sx = bw / srcW
+              node.__sy = bh / srcH
+            }
+
+            // 屏幕旋转 / 窗口尺寸变化时静态画面不会有新帧，必须主动重算表面尺寸
+            if (typeof window !== 'undefined') {
+              if (typeof window.__dshSurfaceCleanup === 'function') {
+                try { window.__dshSurfaceCleanup() } catch (_e) { /* ignore */ }
+              }
+              const onViewportChange = () => {
+                const node = canvasRef.current
+                const size = screenSizeRef.current
+                if (node && size.w > 0 && size.h > 0) applySurfaceSize(node, size.w, size.h)
+              }
+              window.addEventListener('resize', onViewportChange)
+              window.addEventListener('orientationchange', onViewportChange)
+              window.__dshSurfaceCleanup = () => {
+                window.removeEventListener('resize', onViewportChange)
+                window.removeEventListener('orientationchange', onViewportChange)
+                window.__dshSurfaceCleanup = null
+              }
+            }
+
             const paintFullImage = (img) => {
               const task = async () => {
                 if (cancelled) {
@@ -7350,13 +7450,18 @@ window.__ModuleLoader__.load({
                 }
                 const w = img.naturalWidth || img.width || 0
                 const h = img.naturalHeight || img.height || 0
-                if (w > 0 && h > 0 && (node.width !== w || node.height !== h)) {
-                  screenSizeRef.current = { w, h }
-                  node.width = w
-                  node.height = h
-                }
+                // 预览图只是占位帧：几何尺寸一律以服务端屏幕为准（screenSizeRef / 流帧 w·h），
+                // 绝不回写 canvas 与 screenSizeRef —— 否则流帧(1280x720)和预览(可能被缩放过)
+                // 互相顶尺寸：画面外框来回跳、脏块画到错的表面、比例坐标映射也跟着错位。
+                const baseW = screenSizeRef.current.w > 0 ? screenSizeRef.current.w : w
+                const baseH = screenSizeRef.current.h > 0 ? screenSizeRef.current.h : h
+                if (baseW > 0 && baseH > 0) applySurfaceSize(node, baseW, baseH)
                 const ctx = node.getContext('2d')
-                if (ctx) ctx.drawImage(img, 0, 0, node.width, node.height)
+                if (ctx) {
+                  ctx.imageSmoothingEnabled = true
+                  ctx.imageSmoothingQuality = 'high'
+                  ctx.drawImage(img, 0, 0, node.width, node.height)
+                }
                 if (img && typeof img.close === 'function') img.close()
               }
               paintQueueRef.current = paintQueueRef.current.then(task, () => undefined)
@@ -7368,15 +7473,18 @@ window.__ModuleLoader__.load({
                 noteFrame(pkt)
                 const node = canvasRef.current
                 if (!node) return
-                if (pkt.w > 0 && pkt.h > 0 && (node.width !== pkt.w || node.height !== pkt.h)) {
-                  screenSizeRef.current = { w: pkt.w, h: pkt.h }
-                  node.width = pkt.w
-                  node.height = pkt.h
+                if (pkt.w > 0 && pkt.h > 0) {
+                  const size = screenSizeRef.current
+                  if (size.w !== pkt.w || size.h !== pkt.h) screenSizeRef.current = { w: pkt.w, h: pkt.h }
+                  applySurfaceSize(node, pkt.w, pkt.h)
                 }
                 const tiles = Array.isArray(pkt.tiles) ? pkt.tiles : []
                 if (tiles.length === 0) return
                 const decoded = await Promise.all(
-                  tiles.map(tile => decodeBase64Tile(tile.d, pkt.mime).then(bmp => ({ tile, bmp }))),
+                  tiles.map(tile => (tile.blob
+                    ? decodeImageBlob(new Blob([tile.blob], { type: pkt.mime || 'image/webp' }))
+                    : decodeBase64Tile(tile.d, pkt.mime)
+                  ).then(bmp => ({ tile, bmp }))),
                 )
                 if (cancelled) {
                   for (const item of decoded) {
@@ -7386,8 +7494,16 @@ window.__ModuleLoader__.load({
                 }
                 const ctx = node.getContext('2d')
                 if (ctx) {
+                  ctx.imageSmoothingEnabled = true
+                  ctx.imageSmoothingQuality = 'high'
+                  const sx = node.__sx || 1
+                  const sy = node.__sy || 1
                   for (const { tile, bmp } of decoded) {
-                    ctx.drawImage(bmp, tile.x, tile.y, tile.w, tile.h)
+                    ctx.drawImage(
+                      bmp,
+                      Math.round(tile.x * sx), Math.round(tile.y * sy),
+                      Math.max(1, Math.round(tile.w * sx)), Math.max(1, Math.round(tile.h * sy)),
+                    )
                     if (bmp && typeof bmp.close === 'function') bmp.close()
                   }
                 }
@@ -7478,6 +7594,7 @@ window.__ModuleLoader__.load({
               nudgePollRef.current = () => {
                 if (cancelled || !fallbackActive) return
                 followUpPollTimer = clearTimer(followUpPollTimer)
+              sseRetryTimer = clearTimer(sseRetryTimer)
                 if (pullInFlight) {
                   pendingNudge = true
                 } else {
@@ -7491,50 +7608,218 @@ window.__ModuleLoader__.load({
                 }, 220)
               }
               scheduleNextPoll(20)
+              // 降级不是终点：每 12s 重试一次 SSE，收到 meta 就自动切回增量流
+              sseRetryTimer = window.setTimeout(() => {
+                sseRetryTimer = null
+                if (cancelled) return
+                openSse()
+              }, 12_000)
             }
 
-            // 按需接入 64×64 脏矩形增量帧 SSE 流；若经 Cloudflare/反代缓冲导致 SSE 假活无首帧，自动无感降级为 HTTP 条件轮询
-            const streamUrl = `/botmode/api/screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=jpeg`
-            if (typeof window.EventSource === 'function') {
-              es = new window.EventSource(streamUrl, { withCredentials: true })
-              // 400ms 未见 SSE 首帧时先拉一帧快照消除黑屏等待；不立即关 SSE，若 SSE 随后通畅自动接管
-              earlyPreviewTimer = window.setTimeout(() => {
-                earlyPreviewTimer = null
-                if (!cancelled && !sseFrameSeen && !fallbackActive) {
-                  void pullPreviewOnce({ ignoreEtag: true })
-                }
-              }, 400)
-              // 1800ms 仍未收到任何 SSE frame（如代理/隧道缓冲 text/event-stream），直接关闭假活 SSE 并切轮询
-              streamWatchdogTimer = window.setTimeout(() => {
-                streamWatchdogTimer = null
-                if (!cancelled && !sseFrameSeen && !fallbackActive) {
-                  startFallbackPolling()
-                }
-              }, 1800)
+            // ── 主通道：二进制长连接（Hermes 式）───────────────────────────────────────
+            // 一条 fetch 流跑到黑，DSH1 组帧、tile 原始字节直出，不 base64 不 JSON；
+            // 读取循环里 await reader.read() 就是反压：客户端读得慢，TCP 窗口自然压住服务端，
+            // 服务端再丢旧帧记脏区，不会排队也不会整屏重传。
+            const binUrl = `/botmode/api/screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=webp&bin=1`
+            let binCtrl = null
+            let binFailStreak = 0
+            const binRetryTimer = { current: null }
+            const textDecoder = new window.TextDecoder()
 
-              es.onmessage = (ev) => {
-                if (cancelled || !ev.data || fallbackActive) return
-                try {
-                  const pkt = JSON.parse(ev.data)
-                  if (pkt.type === 'meta' && pkt.w > 0 && pkt.h > 0) {
-                    screenSizeRef.current = { w: pkt.w, h: pkt.h }
-                    const node = canvasRef.current
-                    if (node && (node.width !== pkt.w || node.height !== pkt.h)) {
-                      node.width = pkt.w
-                      node.height = pkt.h
-                    }
-                  } else if (pkt.type === 'frame') {
-                    sseFrameSeen = true
-                    earlyPreviewTimer = clearTimer(earlyPreviewTimer)
-                    streamWatchdogTimer = clearTimer(streamWatchdogTimer)
-                    errorFallbackTimer = clearTimer(errorFallbackTimer)
-                    applyFramePacket(pkt)
+            const makeFrameParser = () => {
+              let buf = new Uint8Array(0)
+              return (chunk, onFrame) => {
+                if (buf.length) {
+                  const merged = new Uint8Array(buf.length + chunk.length)
+                  merged.set(buf)
+                  merged.set(chunk, buf.length)
+                  buf = merged
+                } else {
+                  buf = chunk
+                }
+                for (;;) {
+                  if (buf.length < 8) return
+                  // 'D' 'S' 'H' 'K'：服务端空闲心跳，无负载直接跳过
+                  if (buf[0] === 0x44 && buf[1] === 0x53 && buf[2] === 0x48 && buf[3] === 0x4b) {
+                    const klen = buf[4] | (buf[5] << 8) | (buf[6] << 16) | (buf[7] << 24)
+                    if (klen < 0 || klen > 1 << 20) { buf = new Uint8Array(0); return }
+                    if (buf.length < 8 + klen) return
+                    buf = buf.subarray(8 + klen)
+                    continue
                   }
-                } catch (_e) { /* ignore malformed frame */ }
+                  // 'D' 'S' 'H' '1'
+                  if (buf[0] !== 0x44 || buf[1] !== 0x53 || buf[2] !== 0x48 || buf[3] !== 0x31) {
+                    buf = new Uint8Array(0)
+                    return
+                  }
+                  const hlen = buf[4] | (buf[5] << 8) | (buf[6] << 16) | (buf[7] << 24)
+                  if (hlen <= 0 || hlen > 1 << 20) { buf = new Uint8Array(0); return }
+                  if (buf.length < 8 + hlen) return
+                  let header
+                  try {
+                    header = JSON.parse(textDecoder.decode(buf.subarray(8, 8 + hlen)))
+                  } catch (_e) {
+                    buf = new Uint8Array(0)
+                    return
+                  }
+                  const base = 8 + hlen
+                  const metas = Array.isArray(header.tiles) ? header.tiles : []
+                  let need = base
+                  for (const t of metas) need = Math.max(need, base + t.o + t.l)
+                  if (buf.length < need) return
+                  const tiles = metas.map(t => ({
+                    x: t.x, y: t.y, w: t.w, h: t.h,
+                    blob: buf.subarray(base + t.o, base + t.o + t.l),
+                  }))
+                  onFrame({
+                    type: 'frame', seq: header.seq, full: !!header.full,
+                    w: header.w, h: header.h, mime: header.mime || 'image/webp',
+                    ts: header.ts, tiles,
+                  })
+                  buf = buf.subarray(need)
+                }
               }
+            }
+
+            const openBinaryStream = async () => {
+              if (cancelled || binCtrl) return
+              binRetryTimer.current = clearTimer(binRetryTimer.current)
+              const ctrl = typeof window.AbortController === 'function' ? new window.AbortController() : null
+              binCtrl = ctrl
+              const parse = makeFrameParser()
+              let delivered = 0
+              let timedOut = false
+              // 中间代理（Cloudflare 隧道/反代）会把 application/octet-stream 缓冲起来不吐，
+              // 请求既不报错也不出帧 —— 没有这个超时，客户端就永远停在 Connecting stream。
+              let stallTimer = null
+              const armStall = (idleMs) => {
+                stallTimer = clearTimer(stallTimer)
+                stallTimer = window.setTimeout(() => {
+                  if (cancelled) return
+                  timedOut = true
+                  try { ctrl && ctrl.abort() } catch (_e) {}
+                }, idleMs)
+              }
+              armStall(2500)
+              try {
+                const res = await fetch(binUrl, {
+                  credentials: 'include',
+                  cache: 'no-store',
+                  signal: ctrl ? ctrl.signal : undefined,
+                })
+                if (!res.ok || !res.body || typeof res.body.getReader !== 'function') {
+                  throw new Error(`stream ${res.status}`)
+                }
+                // 二进制流拿到即为主通道：停 SSE、停轮询、清看门狗
+                if (es) closeEventSource()
+                if (fallbackActive) {
+                  fallbackActive = false
+                  fallbackPollRef.current = clearTimer(fallbackPollRef.current)
+                  followUpPollTimer = clearTimer(followUpPollTimer)
+                }
+                streamWatchdogTimer = clearTimer(streamWatchdogTimer)
+                errorFallbackTimer = clearTimer(errorFallbackTimer)
+                sseRetryTimer = clearTimer(sseRetryTimer)
+                const reader = res.body.getReader()
+                for (;;) {
+                  const { done, value } = await reader.read()
+                  if (cancelled || done) break
+                  if (!value || value.length === 0) continue
+                  armStall(delivered ? 15_000 : 2500)
+                  parse(value, (pkt) => {
+                    delivered += 1
+                    binFailStreak = 0
+                    sseFrameSeen = true
+                    setErr('')
+                    if (Number.isFinite(pkt.w) && Number.isFinite(pkt.h) && pkt.w > 0 && pkt.h > 0) {
+                      const size = screenSizeRef.current
+                      if (size.w !== pkt.w || size.h !== pkt.h) screenSizeRef.current = { w: pkt.w, h: pkt.h }
+                      const node = canvasRef.current
+                      if (node) applySurfaceSize(node, pkt.w, pkt.h)
+                    }
+                    applyFramePacket(pkt)
+                  })
+                }
+                if (!cancelled) throw new Error('stream ended')
+              } catch (e) {
+                if (cancelled) return
+                if (e && e.name === 'AbortError' && !timedOut) return
+                if (delivered === 0) {
+                  binFailStreak += 1
+                  if (binFailStreak === 2 && typeof window.EventSource === 'function') {
+                    // 二进制通道拿不到帧：先用 SSE 顶住（老网关/反代剥流场景），SSE 再失败才轮询
+                    openSse()
+                    return
+                  }
+                  if (binFailStreak >= 3) {
+                    // 三条路都不通才降到 HTTP 条件轮询（保留老路径兜底）
+                    startFallbackPolling()
+                    return
+                  }
+                  binRetryTimer.current = window.setTimeout(() => {
+                    binRetryTimer.current = null
+                    void openBinaryStream()
+                  }, 400 * binFailStreak)
+                  return
+                }
+                setErr(e && e.message ? e.message : '画面流断开，正在重连…')
+                binRetryTimer.current = window.setTimeout(() => {
+                  binRetryTimer.current = null
+                  void openBinaryStream()
+                }, 500)
+                return
+              } finally {
+                stallTimer = clearTimer(stallTimer)
+                if (binCtrl === ctrl) binCtrl = null
+              }
+            }
+
+            // 按需接入增量帧 SSE 流（老网关/二进制通道不可用时的第二选择）；
+            // 若经 Cloudflare/反代缓冲导致假活无首帧，才降级为 HTTP 条件轮询
+            const streamUrl = `/botmode/api/screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=webp`
+            let sseMetaSeen = false
+            let sseRetryTimer = null
+
+            const handleSseMessage = (ev) => {
+              if (cancelled || !ev.data) return
+              let pkt
+              try { pkt = JSON.parse(ev.data) } catch (_e) { return }
+              if (fallbackActive) {
+                // SSE 恢复：立刻停掉轮询，把画面交回增量流
+                fallbackActive = false
+                fallbackPollRef.current = clearTimer(fallbackPollRef.current)
+                followUpPollTimer = clearTimer(followUpPollTimer)
+              }
+              if (pkt.type === 'meta') {
+                sseMetaSeen = true
+                streamWatchdogTimer = clearTimer(streamWatchdogTimer)
+                if (Number(pkt.fps) > 0) setFpsCap(Number(pkt.fps))
+                if (pkt.w > 0 && pkt.h > 0) {
+                  screenSizeRef.current = { w: pkt.w, h: pkt.h }
+                  const node = canvasRef.current
+                  if (node) applySurfaceSize(node, pkt.w, pkt.h)
+                }
+                return
+              }
+              if (pkt.type === 'frame') {
+                sseFrameSeen = true
+                earlyPreviewTimer = clearTimer(earlyPreviewTimer)
+                streamWatchdogTimer = clearTimer(streamWatchdogTimer)
+                errorFallbackTimer = clearTimer(errorFallbackTimer)
+                applyFramePacket(pkt)
+              }
+            }
+
+            const openSse = () => {
+              if (cancelled) return
+              closeEventSource()
+              sseMetaSeen = false
+              sseFrameSeen = false
+              es = new window.EventSource(streamUrl, { withCredentials: true })
+              es.onmessage = handleSseMessage
               es.onerror = () => {
-                if (cancelled || fallbackActive) return
-                if (!sseFrameSeen || (es && es.readyState === window.EventSource.CLOSED)) {
+                if (cancelled) return
+                if (!sseMetaSeen || (es && es.readyState === window.EventSource.CLOSED)) {
                   startFallbackPolling()
                   return
                 }
@@ -7542,22 +7827,159 @@ window.__ModuleLoader__.load({
                   errorFallbackTimer = window.setTimeout(() => {
                     errorFallbackTimer = null
                     if (!cancelled && !fallbackActive) startFallbackPolling()
-                  }, 2500)
+                  }, 4000)
                 }
               }
-            } else {
-              startFallbackPolling()
+              earlyPreviewTimer = window.setTimeout(() => {
+                earlyPreviewTimer = null
+                if (!cancelled && !sseFrameSeen) void pullPreviewOnce({ ignoreEtag: true })
+              }, 500)
+              // 冷启动可能 3-5s：只有连 meta 都拿不到才判定 SSE 假活，且不再永久降级
+              streamWatchdogTimer = window.setTimeout(() => {
+                streamWatchdogTimer = null
+                if (!cancelled && !sseMetaSeen && !fallbackActive) startFallbackPolling()
+              }, 10_000)
+            }
+
+            // ── A 方案：直连网关 WS（画面下行 + 输入上行同一条连接）──
+            // gatewayStreamUrl 由 takeover 返回，形如 http://127.0.0.1:6200/api/screens/{bot}/stream?token=…
+            // 浏览器够不到回环，改走同源 /gw/*（隧道/中继直通网关）；拿不到响应就整体回退到原链路。
+            const gwTarget = (() => {
+              const wsRaw = modal.gatewayWsUrl || ''
+              const raw = wsRaw || modal.gatewayStreamUrl || ''
+              if (!raw) return null
+              try {
+                const u = new URL(raw)
+                const token = u.searchParams.get('token')
+                if (!token) return null
+                if (wsRaw) return { path: `${u.pathname}${u.search}` }
+                // gateway_stream_url 指向的是 SSE 通道（/api/screens/<bot>/stream?token=…），
+                // WS 通道在 /ws/screens/<bot>/stream，这里把路径换过去、token 原样带住。
+                const hit = u.pathname.match(/^\/api\/screens\/([^/]+)\/stream$/)
+                if (hit) return { path: `/ws/screens/${hit[1]}/stream?token=${encodeURIComponent(token)}` }
+                return { path: `${u.pathname}${u.search}` }
+              } catch (_e) { return null }
+            })()
+            let gwWs = null
+            let gwFrameSeen = false
+            let gwReconnectTimer = null
+            const stopOtherTransports = () => {
+              if (es) { try { es.close() } catch (_e) {} }
+              if (binCtrl) { try { binCtrl.abort() } catch (_e) {} }
+              binRetryTimer.current = clearTimer(binRetryTimer.current)
+              errorFallbackTimer = clearTimer(errorFallbackTimer)
+              streamWatchdogTimer = clearTimer(streamWatchdogTimer)
+            }
+            const openGatewayWs = () => {
+              if (cancelled || !gwTarget) return false
+              const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+              const sep = gwTarget.path.includes('?') ? '&' : '?'
+              const url = `${proto}://${location.host}/gw${gwTarget.path}${sep}fmt=webp&bin=1`
+              let ws
+              try { ws = new window.WebSocket(url) } catch (_e) { return false }
+              ws.binaryType = 'arraybuffer'
+              gwWs = ws
+              gatewaySocket.current = ws
+              gatewaySocket.botId = modal.botId
+              const parse = makeFrameParser()
+              const onPacket = (pkt) => {
+                gwFrameSeen = true
+                gatewaySocket.frames += 1
+                earlyPreviewTimer = clearTimer(earlyPreviewTimer)
+                setErr('')
+                if (Number.isFinite(pkt.w) && Number.isFinite(pkt.h) && pkt.w > 0 && pkt.h > 0) {
+                  const size = screenSizeRef.current
+                  if (size.w !== pkt.w || size.h !== pkt.h) screenSizeRef.current = { w: pkt.w, h: pkt.h }
+                }
+                if (gwFrameSeen) stopOtherTransports()
+                applyFramePacket(pkt)
+              }
+              let firstFrameTimer = window.setTimeout(() => {
+                firstFrameTimer = null
+                if (cancelled || gwFrameSeen) return
+                // WS 握手成了但 3.5s 没帧（同源 3080 上没人转发 /gw）：退回老链路，别干等
+                try { ws.close() } catch (_e) {}
+                openSse()
+              }, 3500)
+              // 冷启动先拿一帧缓存预览垫上：真实全帧要等显示会话起来，别让用户干看黑屏
+              earlyPreviewTimer = window.setTimeout(() => {
+                earlyPreviewTimer = null
+                if (!cancelled && !gwFrameSeen) void pullPreviewOnce({ ignoreEtag: true })
+              }, 400)
+              ws.onmessage = (ev) => {
+                if (cancelled) return
+                const data = ev.data
+                if (typeof data === 'string') {
+                  let pkt = null
+                  try { pkt = JSON.parse(data) } catch (_e) { return }
+                  if (pkt && pkt.type === 'meta') {
+                    firstFrameTimer = clearTimer(firstFrameTimer)
+                    if (Number(pkt.fps) > 0) setFpsCap(Number(pkt.fps))
+                    if (pkt.w > 0 && pkt.h > 0) screenSizeRef.current = { w: pkt.w, h: pkt.h }
+                  }
+                  return
+                }
+                if (!(data instanceof ArrayBuffer)) return
+                firstFrameTimer = clearTimer(firstFrameTimer)
+                parse(new Uint8Array(data), onPacket)
+              }
+              ws.onerror = () => {
+                setErr('画面通道（WS）连接异常，正在回退…')
+              }
+              ws.onclose = () => {
+                if (gatewaySocket.current === ws) gatewaySocket.current = null
+                if (cancelled) return
+                if (!gwFrameSeen) { openSse(); return }
+                gwReconnectTimer = window.setTimeout(() => {
+                  gwReconnectTimer = null
+                  if (!cancelled) openGatewayWs()
+                }, 600)
+              }
+              return true
+            }
+
+            // 启动顺序：网关 WS → 二进制长连接 → SSE → 条件轮询
+            // Cloudflare/ngrok 这类公网隧道会把 application/octet-stream 缓冲到成块才吐，
+            // 二进制通道在那种链路上拿不到首帧；WS 逐帧透传，隧道下直接走 WS。
+            const tunnelledHost = /(^|\.)(trycloudflare\.com|ngrok\.io|ngrok-free\.app|ngrok\.app)$/.test(location.hostname)
+            const wsStarted = openGatewayWs()
+            if (!wsStarted) {
+              if (!tunnelledHost) void openBinaryStream()
+              if (typeof window.EventSource === 'function') {
+                // 二进制通道 3 次拿不到帧后 startFallbackPolling 内部已接管；这里只在完全没有
+                // fetch 流能力（老 webview）或走公网隧道时直接启 SSE
+                if (tunnelledHost || typeof window.fetch !== 'function' || !window.ReadableStream) openSse()
+              } else {
+                startFallbackPolling()
+              }
             }
 
             return () => {
               cancelled = true
               nudgePollRef.current = null
+              // A 方案：拆掉网关 WS，不留悬挂连接（否则重开又叠一条）
+              if (gwReconnectTimer) clearTimer(gwReconnectTimer)
+              gwReconnectTimer = null
+              if (gwWs) {
+                try { gwWs.close(1000, 'modal closed') } catch (_e) { /* ignore */ }
+                gwWs = null
+              }
+              if (gatewaySocket.current && gatewaySocket.botId === modal.botId) {
+                gatewaySocket.current = null
+                gatewaySocket.botId = ''
+              }
               closeEventSource()
+              binRetryTimer.current = clearTimer(binRetryTimer.current)
+              if (binCtrl) {
+                try { binCtrl.abort() } catch (_e) { /* ignore */ }
+                binCtrl = null
+              }
               if (pollAbort) {
                 try { pollAbort.abort() } catch (_e) { /* ignore */ }
                 pollAbort = null
               }
               earlyPreviewTimer = clearTimer(earlyPreviewTimer)
+              noticeTimer = clearTimer(noticeTimer)
               streamWatchdogTimer = clearTimer(streamWatchdogTimer)
               errorFallbackTimer = clearTimer(errorFallbackTimer)
               followUpPollTimer = clearTimer(followUpPollTimer)
@@ -7573,34 +7995,59 @@ window.__ModuleLoader__.load({
             return onCommand('screen.human_input', { botId: modal.botId, input })
           }
 
-          const sendInput = (input) => {
-            const task = async () => {
-              setErr('')
-              try {
-                if (legacyModeRef.current && (input.kind === 'mousedown' || input.kind === 'move' || input.kind === 'move_batch')) {
-                  return
-                }
-                if (legacyModeRef.current && input.kind === 'mouseup') {
-                  await dispatchInput({ kind: 'click', x: input.x, y: input.y, rx: input.rx, ry: input.ry, button: input.button || 1 })
-                } else {
-                  await dispatchInput(input)
-                }
-              } catch (e) {
-                const msg = e && e.message ? e.message : String(e)
-                if (msg.includes('unknown human_input kind') && (input.kind === 'mousedown' || input.kind === 'mouseup' || input.kind === 'move' || input.kind === 'move_batch')) {
-                  legacyModeRef.current = true
-                  if (input.kind === 'mouseup') {
-                    await dispatchInput({ kind: 'click', x: input.x, y: input.y, button: input.button || 1 }).catch(() => undefined)
-                  }
-                  return
-                }
-                setErr(msg)
-              } finally {
-                if (nudgePollRef.current) nudgePollRef.current()
-              }
+          // —— 覆盖式单飞输入（反压式，对标 Hermes 单链路 await）——
+          // 在途请求永远只有 1 个；指针位移只保留最新状态（中间帧直接丢），离散事件（按下/抬起/
+          // 按键/滚轮）走小 FIFO 保证顺序。慢链路下的延迟上限 = 1×RTT，不会像串行队列那样越拖越远。
+          const inputPump = {
+            inFlight: false,
+            move: null,
+            events: [],
+          }
+
+          const pumpInput = async () => {
+            if (inputPump.inFlight) return
+            let next = inputPump.events.shift() || null
+            if (!next && inputPump.move) {
+              next = inputPump.move
+              inputPump.move = null
             }
-            inputQueueRef.current = inputQueueRef.current.then(task, task)
-            return inputQueueRef.current
+            if (!next) return
+            inputPump.inFlight = true
+            setErr('')
+            try {
+              if (legacyModeRef.current && (next.kind === 'mousedown' || next.kind === 'move' || next.kind === 'move_batch')) {
+                // 老网关只认 click：拖动退化成抬起时补一次 click
+              } else if (legacyModeRef.current && next.kind === 'mouseup') {
+                await dispatchInput({ kind: 'click', x: next.x, y: next.y, rx: next.rx, ry: next.ry, button: next.button || 1 })
+              } else {
+                await dispatchInput(next)
+              }
+            } catch (e) {
+              const msg = e && e.message ? e.message : String(e)
+              if (msg.includes('unknown human_input kind') && (next.kind === 'mousedown' || next.kind === 'mouseup' || next.kind === 'move' || next.kind === 'move_batch')) {
+                legacyModeRef.current = true
+                if (next.kind === 'mouseup') {
+                  await dispatchInput({ kind: 'click', x: next.x, y: next.y, button: next.button || 1 }).catch(() => undefined)
+                }
+              } else {
+                setErr(msg)
+              }
+            } finally {
+              inputPump.inFlight = false
+            }
+            // 有积压就立刻续发；空闲时不补 nudge（画面靠流自己推）
+            if (inputPump.move || inputPump.events.length > 0) void pumpInput()
+          }
+
+          const sendInput = (input) => {
+            if (inputPump.events.length > 24) inputPump.events.shift() // 离散事件也不允许无限堆积
+            if (input.kind === 'move' || input.kind === 'move_batch') {
+              // 覆盖：只保留最新指针状态，中间位移丢掉（服务端要的是终点，不是轨迹）
+              inputPump.move = input
+            } else {
+              inputPump.events.push(input)
+            }
+            void pumpInput()
           }
 
           // 零开销系统光标 + 归一化比例坐标映射 (rx = x / canvasWidth, ry = y / canvasHeight)
@@ -7655,17 +8102,51 @@ window.__ModuleLoader__.load({
             void sendInput({ kind: 'mousedown', rx: pos.rx, ry: pos.ry, x: pos.x, y: pos.y, button })
           }
 
+          // 悬停也同步远端光标（40ms 节流 + 不排队）：否则远端 X 光标不动，hover 态/链接/输入法候选全无反应。
+          const hoverRef = { lastAt: 0, timer: null, pending: null }
+          const sendMoveNow = (payload) => {
+            void dispatchInput(payload).catch(() => undefined)
+            // nudgePollRef 只在 HTTP 轮询兜底模式下非空：走流时不会触发，也就不抢带宽
+            if (fallbackPollRef.current && nudgePollRef.current) nudgePollRef.current()
+          }
+          const queueHoverMove = (pos) => {
+            const now = (typeof performance !== 'undefined' ? performance.now() : Date.now())
+            const payload = { kind: 'move', rx: pos.rx, ry: pos.ry, x: pos.x, y: pos.y }
+            if (now - hoverRef.lastAt >= 40) {
+              hoverRef.lastAt = now
+              hoverRef.pending = null
+              if (hoverRef.timer) { window.clearTimeout(hoverRef.timer); hoverRef.timer = null }
+              sendMoveNow(payload)
+              return
+            }
+            hoverRef.pending = payload
+            if (!hoverRef.timer) {
+              hoverRef.timer = window.setTimeout(() => {
+                hoverRef.timer = null
+                const pending = hoverRef.pending
+                hoverRef.pending = null
+                if (pending) {
+                  hoverRef.lastAt = (typeof performance !== 'undefined' ? performance.now() : Date.now())
+                  sendMoveNow(pending)
+                }
+              }, 40)
+            }
+          }
+
           const handlePointerMove = (event) => {
-            // 仅在按下拖拽时发送增量轨迹；普通悬停直接使用浏览器原生光标（0ms 响应，零网络开销）
-            if (!dragRef.current.active || dragRef.current.pointerId !== event.pointerId) return
-            const pos = mapRatio(event)
-            if (!pos) return
+            const pos0 = mapRatio(event)
+            if (!pos0) return
+            if (!dragRef.current.active || dragRef.current.pointerId !== event.pointerId) {
+              queueHoverMove(pos0)
+              return
+            }
+            const pos = pos0
             const prev = dragRef.current.lastRatio
             if (!prev || prev.x !== pos.x || prev.y !== pos.y) {
               dragRef.current.lastRatio = pos
               dragRef.current.pendingMoves.push([pos.rx, pos.ry])
               if (!moveFlushTimerRef.current) {
-                moveFlushTimerRef.current = window.setTimeout(flushPendingMoves, 35)
+                moveFlushTimerRef.current = window.setTimeout(flushPendingMoves, 16)
               }
             }
           }
@@ -7749,10 +8230,49 @@ window.__ModuleLoader__.load({
 
           const sendText = async (event) => {
             event.preventDefault()
-            if (!textInput) return
-            const val = textInput
-            setTextInput('')
-            await sendInput({ kind: 'type', text: val, press_enter: true })
+          }
+
+          // 逐字符实时上屏：找出新旧文本的最长公共前缀，删掉的字符发 BackSpace，
+          // 新增的字符一次性发 type。中文输入法组合期间不发，compositionend 再补发。
+          const flushTypedText = async (nextValue) => {
+            const value = typeof nextValue === 'string' ? nextValue : ''
+            const prev = syncedTextRef.current || ''
+            if (value === prev) return
+            let i = 0
+            const max = Math.min(prev.length, value.length)
+            while (i < max && prev[i] === value[i]) i += 1
+            const removed = prev.length - i
+            const added = value.slice(i)
+            syncedTextRef.current = value
+            if (removed > 0) {
+              for (let k = 0; k < Math.min(removed, 32); k += 1) {
+                void sendInput({ kind: 'key', combo: 'BackSpace' })
+              }
+            }
+            if (added) void sendInput({ kind: 'type', text: added, press_enter: false })
+          }
+
+          const focusKeyboard = () => {
+            const el = keyboardRef.current
+            if (!el) return
+            el.focus()
+            const len = el.value ? el.value.length : 0
+            try { el.setSelectionRange(len, len) } catch (_e) { /* ignore */ }
+          }
+
+          const pressEnterAndClear = () => {
+            void sendInput({ kind: 'key', combo: 'Return' })
+            const el = keyboardRef.current
+            if (el) el.value = ''
+            syncedTextRef.current = ''
+          }
+
+          const applyZoom = (next) => {
+            const value = Math.max(1, Math.min(4, Math.round(next * 100) / 100))
+            zoomRef.current = value
+            const node = canvasRef.current
+            const size = screenSizeRef.current
+            if (node && size.w > 0) applySurfaceSize(node, size.w, size.h)
           }
 
           return h('div', { className: 'bm-modal-backdrop', onClick: (e) => { if (e.target === e.currentTarget) void shrinkAndRelease() } },
@@ -7803,18 +8323,31 @@ window.__ModuleLoader__.load({
                   onKeyDown: handleKeyDown,
                 }),
                 h('div', { className: 'bm-screen-hud' },
-                  h('span', { className: 'bm-screen-hud-chip', 'data-warn': hud.fps > 0 && hud.fps < 10 ? '1' : '0' },
-                    `${t('screen.hudFps')} `, h('strong', null, String(hud.fps || '—'))),
                   h('span', { className: 'bm-screen-hud-chip' },
+                    `${t('screen.hudFps')} `, h('strong', null, `${hud.fps || '—'}${fpsCap ? ` / ${fpsCap}` : ''}`)),
+                  h('span', { className: 'bm-screen-hud-chip', 'data-warn': hud.latency > 600 ? '1' : '0' },
                     `${t('screen.hudLatency')} `, h('strong', null, hud.latency ? `${hud.latency}ms` : '—'), ` ${t('screen.hudTarget')}`))),
-              h('form', { className: 'bm-modal-bar', onSubmit: sendText },
+              h('form', { className: 'bm-modal-bar', onSubmit: (e) => { e.preventDefault() } },
                 h('input', {
                   className: 'bm-help-note',
-                  value: textInput,
-                  placeholder: t('screen.typePlaceholder'),
-                  onChange: e => setTextInput(e.target.value),
+                  ref: keyboardRef,
+                  placeholder: t('screen.typeLivePlaceholder'),
+                  autocomplete: 'off',
+                  autocapitalize: 'off',
+                  spellCheck: false,
+                  enterKeyHint: 'send',
+                  onInput: (e) => { if (!composingRef.current) void flushTypedText(e.target.value) },
+                  onCompositionStart: () => { composingRef.current = true },
+                  onCompositionEnd: (e) => { composingRef.current = false; void flushTypedText(e.target.value) },
+                  onKeyDown: (e) => {
+                    if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); pressEnterAndClear() }
+                  },
                 }),
-                h('button', { type: 'submit', className: 'bm-btn small primary' }, t('screen.typeSend')),
+                h('button', { type: 'button', className: 'bm-btn small primary', onClick: focusKeyboard }, t('screen.typeKeyboard')),
+                h('button', { type: 'button', className: 'bm-btn small', onClick: pressEnterAndClear }, 'Enter'),
+                h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom((zoomRef.current || 1) - 0.5) }, '−'),
+                h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom((zoomRef.current || 1) + 0.5) }, '＋'),
+                h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom(1) }, '适应'),
                 ['Return', 'Tab', 'Escape', 'BackSpace', 'ctrl+l', 'ctrl+r'].map(combo => h('button', {
                   key: combo,
                   type: 'button',
@@ -8274,6 +8807,7 @@ window.__ModuleLoader__.load({
               helpId: (helpEntry && helpEntry.id) || '',
               reason: (helpEntry && helpEntry.reason) || '',
               gatewayStreamUrl: (res && res.gateway_stream_url) || '',
+              gatewayWsUrl: (res && res.gateway_ws_url) || '',
             })
           }
 

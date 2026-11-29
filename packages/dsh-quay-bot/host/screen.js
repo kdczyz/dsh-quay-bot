@@ -1214,6 +1214,10 @@ export class ScreenBridge {
     if (data?.stream_url && data.stream_url.startsWith('/')) {
       data.gateway_stream_url = `${this.gatewayUrl}${data.stream_url}`
     }
+    // WS 通道（画面下行 + 键鼠上行同一条连接）：浏览器侧走 /gw 直通网关，比 SSE 少一跳、省一次握手
+    if (data?.ws_stream_url && data.ws_stream_url.startsWith('/')) {
+      data.gateway_ws_url = `${this.gatewayUrl}${data.ws_stream_url}`
+    }
     return data
   }
 
@@ -1251,33 +1255,36 @@ export class ScreenBridge {
   }
 
   async humanInput(botId, input) {
-    return this.#withLock(botId, async () => {
-      const send = () => this.#json(`/api/screens/${encodeURIComponent(botId)}/human_input`, {
-        method: 'POST',
-        headers: this.#adminHeaders({ 'content-type': 'application/json' }),
-        body: JSON.stringify(input || {}),
-        timeoutMs: 15_000,
-      })
-      try {
-        return await send()
-      } catch (error) {
-        if (error?.status === 404 || error?.status === undefined) {
-          await this.ensure(botId)
-          return send()
-        }
-        throw error
-      }
+    // 键鼠事件**不走** per-bot 互斥锁：状态轮询/截图会长时间持锁，一旦排在输入前面，
+    // 拖拽和悬停就会整段卡住（实测 p90 从 8ms 抬到数百 ms）。网关侧 XTest 本身是毫秒级、
+    // 且浏览器端按顺序发送，去掉这把锁不会让事件乱序。
+    const send = () => this.#json(`/api/screens/${encodeURIComponent(botId)}/human_input`, {
+      method: 'POST',
+      headers: this.#adminHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify(input || {}),
+      timeoutMs: 15_000,
     })
+    try {
+      return await send()
+    } catch (error) {
+      if (error?.status === 404 || error?.status === undefined) {
+        await this.ensure(botId)
+        return send()
+      }
+      throw error
+    }
   }
 
-  async openTileStream(botId, { format = 'jpeg', signal } = {}) {
+  async openTileStream(botId, { format = 'jpeg', bin = false, signal } = {}) {
     if (this.#gatewayAvailable !== true && this.canAutoStart()) {
       const ready = await this.ensureGateway()
       if (!ready.available) throw new Error(ready.error || 'BotScreen gateway unavailable')
     }
-    const url = `${this.gatewayUrl}/api/screens/${encodeURIComponent(botId)}/stream?fmt=${encodeURIComponent(format)}`
+    const q = new URLSearchParams({ fmt: format })
+    if (bin) q.set('bin', '1')
+    const url = `${this.gatewayUrl}/api/screens/${encodeURIComponent(botId)}/stream?${q.toString()}`
     const connect = () => fetch(url, {
-      headers: this.#adminHeaders({ accept: 'text/event-stream' }),
+      headers: this.#adminHeaders({ accept: bin ? 'application/octet-stream' : 'text/event-stream' }),
       signal,
     })
     let res = await connect()

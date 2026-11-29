@@ -206,6 +206,9 @@ async function handleCard(body) {
     publicKey,
     privateKey,
     expiresAt,
+    // Who asked for this card — used to auto-resume that Bot the moment the user submits it.
+    botId: String(body.botId || '').slice(0, 80),
+    roomId: String(body.roomId || '').slice(0, 80),
   })
   audit('card_create', { originHash: originHash(origin), cardId })
   await saveState()
@@ -282,7 +285,7 @@ async function handleEntry(body) {
     delete existing.originHint
     audit('entry_update', { originHash: hash, entryId: existing.id })
     await saveState()
-    return [200, { ok: true, entryId: existing.id, fingerprint: fingerprint(card.origin, username), username }]
+    return [200, { ok: true, entryId: existing.id, fingerprint: fingerprint(card.origin, username), username, card: { origin: card.origin, originKind: card.originKind, botId: card.botId || '', roomId: card.roomId || '' } }]
   }
   state.entries.push({
     id: entryId,
@@ -298,7 +301,7 @@ async function handleEntry(body) {
   })
   audit('entry_create', { originHash: hash, entryId })
   await saveState()
-  return [200, { ok: true, entryId, fingerprint: fingerprint(card.origin, username), username }]
+  return [200, { ok: true, entryId, fingerprint: fingerprint(card.origin, username), username, card: { origin: card.origin, originKind: card.originKind, botId: card.botId || '', roomId: card.roomId || '' } }]
 }
 
 /** Type the stored secret into a window. The plaintext never leaves this process. */

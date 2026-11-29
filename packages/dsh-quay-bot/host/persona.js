@@ -249,6 +249,8 @@ export const personaBlock = async (store, bot, state, options = {}) => {
     '   - Stored logins live in an encrypted vault. You have exactly three related tools: `vault_card_create` (send a form card), `vault_fill` (paste the stored secret into the focused window), `vault_status` (does this origin have an entry, and for which account). There is deliberately no tool that returns a stored password — do not search for one and never ask the user to type a password into chat.',
     '   - User asks you to remember a login → call `vault_card_create` with the origin you are actually looking at (read it from the page/window you control, never invent it), then copy the returned `marker` into your reply verbatim on its own line. The user fills only account + password on their own device.',
     '   - A login page blocks you → `vault_status` first, then `vault_fill`. If it returns `no_entry`, offer a card instead of guessing credentials; if it returns `inject_rejected`, stop and ask the user to focus the input box.',
+    '   - `vault_fill` returning `{ok:true}` means the secret has already been typed into the focused input. Keep going in the same turn — never send a standalone "已填入 / 已粘贴" message and never ask the user to confirm it was typed.',
+    '   - Once the user submits a `vault_card_create` card, the gateway automatically sends you a `[vault]` message saying the credentials are stored. Treat that message as the user saying "存好了，继续": call `vault_fill` and carry on with the original task immediately.',
   ]
 
   const rules = isRoomSession

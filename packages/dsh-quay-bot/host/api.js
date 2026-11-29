@@ -301,6 +301,22 @@ export class BotApi {
         if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: 'invalid body' }); return }
         const stored = await vault.storeEntry(body)
         sendJson(res, stored.ok ? 200 : (stored.status || 502), stored)
+        // The App just saved the secret: wake the Bot that asked for this card so it keeps
+        // running on its own — the user must not have to send a "已填好" message.
+        const card = stored && stored.card
+        if (stored.ok && card && card.botId) {
+          const origin = String(card.origin || '')
+          const text = `[vault] 用户已把「${origin}」的账号密码存入密码箱（entryId=${stored.entryId}）。`
+            + '请直接调用 vault_fill 填入当前窗口并继续原来的任务；不要再发卡片，也不用等用户再确认。'
+          try {
+            this.dispatcher.dispatch(card.botId, text, {
+              source: 'service',
+              ...(card.roomId ? { roomId: card.roomId } : {}),
+            })
+          } catch (error) {
+            console.error('[vault] resume dispatch failed:', error && error.message)
+          }
+        }
         return
       }
       if (route === 'vault/status' && req.method === 'GET') {

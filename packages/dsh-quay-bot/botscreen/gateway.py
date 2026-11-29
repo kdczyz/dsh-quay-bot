@@ -970,6 +970,9 @@ async def _apply_human_input(worker: ScreenWorker, body: HumanInputBody) -> dict
         await asyncio.to_thread(worker.driver.scroll, px, py, body.clicks)
     elif kind == "type":
         await asyncio.to_thread(worker.driver.type_text, body.text, body.press_enter)
+    elif kind == "secret_type":
+        # 密码专用通道：只走 XTest 合成键盘事件，绝不使用剪贴板（密码不落剪贴板历史）
+        await asyncio.to_thread(worker.driver.type_secret, body.text, body.press_enter)
     elif kind == "key":
         await asyncio.to_thread(worker.driver.key, body.combo)
     elif kind == "open_app":

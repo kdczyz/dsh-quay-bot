@@ -48,6 +48,8 @@ export function buildVaultTools(resolveCallerBot) {
         originKind: args.originKind === 'app' ? 'app' : 'web',
         title: typeof args.title === 'string' && args.title.trim() !== '' ? args.title.trim() : origin,
         usernamePrefill: typeof args.usernamePrefill === 'string' ? args.usernamePrefill.trim() : '',
+        botId: caller.bot?.id || '',
+        roomId: caller.roomId || '',
       })
       if (!res.ok) return JSON.stringify({ ok: false, error: res.error || 'vault_unavailable' })
       // The public key stays on the gateway; the model only needs the id.

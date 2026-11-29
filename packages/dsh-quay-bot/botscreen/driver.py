@@ -781,6 +781,26 @@ class ScreenDriver:
                     except Exception:  # noqa: BLE001
                         pass
 
+    def type_secret(self, text: str, press_enter: bool = True) -> None:
+        """密码专用注入：只走 XTest 合成键盘事件，绝不触碰剪贴板。
+
+        `type_text` 对长文本或非 ASCII 会退回 xclip 剪贴板通道，剪贴板历史、
+        输入法、其它应用都能读到，所以密码必须另走一条路：纯 ASCII 走扫描码，
+        含 Unicode 时用 xdotool type 的 keysym 重映射（同样是 XTest 合成事件）。
+        内容不进日志、不回传、不落盘。
+        """
+        if not text:
+            if press_enter:
+                self.key("Return")
+            return
+        if text.isascii() and len(text) <= 200 and self._type_ascii_xtest(text, False):
+            if press_enter:
+                self.key("Return")
+            return
+        self._xdo("type", "--clearmodifiers", "--delay", "8", text, timeout=20)
+        if press_enter:
+            self.key("Return")
+
     def focused_window(self) -> dict:
         try:
             title = self._xdo("getactivewindow", "getwindowname", timeout=3).strip()

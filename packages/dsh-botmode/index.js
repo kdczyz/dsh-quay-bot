@@ -1408,7 +1408,7 @@ export function apply(ctx) {
       },
       {
         name: 'screen_type',
-        description: 'Type text into the focused element on this Bot\'s virtual screen (supports Chinese & emoji via clipboard paste). Use paste_key="shift+Insert" inside terminals.',
+        description: 'Type text into the focused element on this Bot\'s virtual screen via clipboard paste (best for Chinese & emoji). AVOID for ASCII text such as English / email / password / URL / code — use L2 agent-browser keyboard inserttext / fill instead; if an L3 GUI field is unavoidable, switch the IME to ASCII first. Use paste_key="shift+Insert" inside terminals.',
         parameters: {
           type: 'object',
           properties: {

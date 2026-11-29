@@ -72,6 +72,7 @@ import {
 import { normalizeNotificationsSettings } from './channels.js'
 import { RemoteGateway } from './remote.js'
 import { readBotTranscript } from './transcript.js'
+import { vault } from './vault-client.js'
 import { attachLive, projectEntries, readSessionEvents } from './live.js'
 
 const BOT_SCOPED_TOOL_NAMES = [
@@ -275,6 +276,51 @@ export class BotApi {
     }
     const route = url.pathname.slice(PREFIX.length)
     try {
+      // ---- Password vault (see vault/server.mjs). No route here returns a stored secret.
+      if (route === 'vault/card' && req.method === 'GET') {
+        const cardId = stringOr(url.searchParams.get('cardId'))
+        if (cardId === '') { sendJson(res, 400, { ok: false, error: 'cardId required' }); return }
+        const info = await vault.cardInfo(cardId)
+        sendJson(res, info.ok ? 200 : (info.status || 502), info)
+        return
+      }
+      if (route === 'vault/entry' && req.method === 'POST') {
+        const body = await readBody(req)
+        if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: 'invalid body' }); return }
+        const stored = await vault.storeEntry(body)
+        sendJson(res, stored.ok ? 200 : (stored.status || 502), stored)
+        return
+      }
+      if (route === 'vault/status' && req.method === 'GET') {
+        const origin = stringOr(url.searchParams.get('origin'))
+        if (origin === '') { sendJson(res, 400, { ok: false, error: 'origin required' }); return }
+        const status = await vault.status(origin)
+        sendJson(res, status.ok ? 200 : (status.status || 502), status)
+        return
+      }
+      if (route === 'vault/fill' && req.method === 'POST') {
+        // User-initiated paste from the App. The bot tool goes through vault-card.js instead.
+        const body = await readBody(req)
+        if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: 'invalid body' }); return }
+        const origin = stringOr(body.origin)
+        const botId = stringOr(body.botId)
+        if (origin === '' || botId === '') { sendJson(res, 400, { ok: false, error: 'origin and botId required' }); return }
+        const filled = await vault.fill({ origin, botId, actor: 'app', pressEnter: body.pressEnter !== false })
+        sendJson(res, filled.ok ? 200 : (filled.status || 502), filled)
+        return
+      }
+      if (route === 'vault/list' && req.method === 'GET') {
+        const list = await vault.list()
+        sendJson(res, list.ok ? 200 : (list.status || 502), list)
+        return
+      }
+      if (route === 'vault/revoke' && req.method === 'POST') {
+        const body = await readBody(req)
+        if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: 'invalid body' }); return }
+        const removed = await vault.remove(stringOr(body.entryId))
+        sendJson(res, removed.ok ? 200 : (removed.status || 502), removed)
+        return
+      }
       if (route === 'state' && req.method === 'GET') {
         await this.store.load()
         if (this.mcp) await this.mcp.syncIfChanged().catch(() => undefined)

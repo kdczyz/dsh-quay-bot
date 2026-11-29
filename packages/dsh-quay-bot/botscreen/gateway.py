@@ -904,7 +904,7 @@ async def screen_release(bot_id: str) -> dict:
 
 
 class HumanInputBody(BaseModel):
-    kind: str  # click | dblclick | mousedown | mouseup | move | move_batch | drag | scroll | type | key | open_app
+    kind: str  # click | dblclick | mousedown | mouseup | move | move_batch | drag | scroll | type | key | open_app | secret_type
     x: int = 0
     y: int = 0
     x2: int = 0
@@ -951,6 +951,9 @@ async def _apply_human_input(worker: ScreenWorker, body: HumanInputBody) -> dict
         await asyncio.to_thread(worker.driver.scroll, px, py, body.clicks)
     elif kind == "type":
         await asyncio.to_thread(worker.driver.type_text, body.text, body.press_enter)
+    elif kind == "secret_type":
+        # 密码通道：只允许 XTest 合成事件，不进剪贴板；审计只记事件名
+        await asyncio.to_thread(worker.driver.type_secret, body.text, body.press_enter)
     elif kind == "key":
         await asyncio.to_thread(worker.driver.key, body.combo)
     elif kind == "open_app":

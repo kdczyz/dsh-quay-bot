@@ -20,6 +20,8 @@ Before launching any browser or GUI window, check if the task can be solved dete
 
 ## L2 · Open-Source Browser Automation (`agent-browser` / Shared OSS Skills)
 For web pages, SaaS portals, and Electron apps, prefer fast headless/CDP automation via open-source tools before pixel clicking:
+
+> **HARD RULE — Web pages always stay at L2.** Use `agent-browser` for every normal Web page. Only drop down to L3 GUI when the task genuinely involves a native desktop App, an OS file dialog, or a real Chrome profile that MUST persist. Do NOT grind a web page with pixel clicking at L3 just because a locator was awkward — that is exactly the failure this rule prevents.
 1. **Primary CLI (`agent-browser`)**:
    - First load its up-to-date workflow if needed (`skill({ name: "agent-browser" })` or `agent-browser skills get core`).
    - On Linux ARM64 where Chrome for Testing is unavailable, ensure Chrome points to system Chrome (`--executable-path /usr/bin/google-chrome` or `AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/google-chrome`).
@@ -32,9 +34,12 @@ For web pages, SaaS portals, and Electron apps, prefer fast headless/CDP automat
      agent-browser press Enter
      agent-browser screenshot /tmp/page.png
      ```
+   - **ASCII text input MUST stay at L2** — never fall back to GUI typing just because a field is English. For ASCII text (English / email / password / URL / code), use `agent-browser keyboard inserttext "<text>"` (focused element, no key events) or `agent-browser fill @eN "<value>"` (clear and fill). Both bypass IME/keyboard-layout issues entirely.
 2. **Alternative shared OSS browser skills** (available via shared normal-mode skills at secondary priority):
    - Use `skill({ name: "webapp-testing" })` (Playwright) for scripted local web app E2E verification.
-3. **L2 → L3 Circuit-Breaker Thresholds** (escalate immediately if ANY holds):
+3. **Long-lived login state — use `--session-name`**: log in once per site; cookies + localStorage auto-persist across runs, so 2FA/MFA is not repeated. Example: `AGENT_BROWSER_SESSION_NAME=x-kdczyz agent-browser open <url>` (or `agent-browser --session-name x-kdczyz open <url>`). Close with `agent-browser close` to save; next run reopens with the same name and resumes the session. Use a distinct session name per site (e.g. doubao, x).
+4. **Long lists / data extraction — use `eval`**: run DOM-extraction JavaScript directly, e.g. `agent-browser eval '...DOM JS...'`; for quoted/multi-line JS prefer `agent-browser eval --stdin` with a heredoc. No need to relaunch Chrome with a debug port or hand-roll CDP scripts.
+5. **L2 → L3 Circuit-Breaker Thresholds** (escalate immediately if ANY holds):
    - The same navigation/locator step fails **2 consecutive times** (e.g. shadow DOM / canvas / iframe / dynamic anti-bot DOM).
    - Anti-bot challenge, real Chrome profile persistence, or visual canvas interaction is required.
    - The task involves native Linux desktop apps, file dialogs, OS popups, or non-browser GUIs.
@@ -50,6 +55,7 @@ Every Bot owns an isolated 1280×720 Linux virtual desktop. Operate strictly in 
 2. Interact cleanly:
    - Click / double-click / right-click: `screen_click({ x, y, button, double, observe: true })`
    - Text input (supports Chinese & emoji via clipboard):
+     - **ASCII ban (English / email / password / URL / code): do NOT use L3 `screen_type` for these.** Switch to L2 (`keyboard inserttext` / `fill`) instead. `screen_type` pastes via clipboard and is for Chinese / emoji / non-ASCII text. Only when an L3 GUI field is unavoidable (native App / file dialog) switch the IME to ASCII first, then paste.
      - Browsers / GUI fields: `screen_type({ text, press_enter, paste_key: "ctrl+v", observe: true })`
      - Terminal windows: **MUST** use `paste_key: "shift+Insert"`!
    - Shortcuts & navigation: `screen_key({ combo: "ctrl+l" | "Return" | "Escape" | "Page_Down", observe: true })`

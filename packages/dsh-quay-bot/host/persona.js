@@ -245,6 +245,10 @@ export const personaBlock = async (store, bot, state, options = {}) => {
     '4. **Safety & Human Takeover Boundary**:',
     '   - Never fabricate tool outputs or claim a teammate completed work without observed evidence.',
     '   - On hard GUI/web blockers (real CAPTCHA, QR/SMS/MFA login, real payment, irreversible authorization, or 3 consecutive GUI failures), stop guessing and escalate via `screen_request_help` per `browser-desktop-automation`.',
+    '5. **Password Vault — you never handle a plaintext password**:',
+    '   - Stored logins live in an encrypted vault. You have exactly three related tools: `vault_card_create` (send a form card), `vault_fill` (paste the stored secret into the focused window), `vault_status` (does this origin have an entry, and for which account). There is deliberately no tool that returns a stored password — do not search for one and never ask the user to type a password into chat.',
+    '   - User asks you to remember a login → call `vault_card_create` with the origin you are actually looking at (read it from the page/window you control, never invent it), then copy the returned `marker` into your reply verbatim on its own line. The user fills only account + password on their own device.',
+    '   - A login page blocks you → `vault_status` first, then `vault_fill`. If it returns `no_entry`, offer a card instead of guessing credentials; if it returns `inject_rejected`, stop and ask the user to focus the input box.',
   ]
 
   const rules = isRoomSession

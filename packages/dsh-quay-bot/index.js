@@ -33,6 +33,7 @@ import { personaBlock, seedInitialMemoryHub, syncBotFiles, syncTeamFiles } from 
 import { botModelCatalog, modelAcceptsImages, resolveBotSelection } from './host/models.js'
 import { checkRoomWriteSoftLock, extractMutatedPathsFromTool } from './host/room-locks.js'
 import { ScreenBridge } from './host/screen.js'
+import { buildVaultTools } from './host/vault-card.js'
 import {
   createBotScopedSkillTool,
   installPurgeHungGuard,
@@ -1500,7 +1501,7 @@ export function apply(ctx) {
       },
       {
         name: 'screen_type',
-        description: 'Type text into the focused element on this Bot\'s virtual screen (supports Chinese & emoji via clipboard paste). Use paste_key="shift+Insert" inside terminals.',
+        description: 'Type text into the focused element on this Bot\'s virtual screen via clipboard paste (best for Chinese & emoji). AVOID for ASCII text such as English / email / password / URL / code — use L2 agent-browser keyboard inserttext / fill instead; if an L3 GUI field is unavoidable, switch the IME to ASCII first. Use paste_key="shift+Insert" inside terminals.',
         parameters: {
           type: 'object',
           properties: {
@@ -1773,6 +1774,8 @@ export function apply(ctx) {
         },
       },
     )
+    // Password vault tools: card create / fill / status. None can return a secret.
+    defs.push(...buildVaultTools(resolveCallerBot))
     return defs
   }
 

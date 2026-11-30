@@ -4,7 +4,7 @@
  */
 import { legacyCronField, normalizeSchedule } from './schedule.js'
 
-export const ROUTINE_SESSION_MODES = ['fresh', 'named', 'primary']
+export const ROUTINE_SESSION_MODES = ['fresh', 'named']
 export const ROUTINE_OVERLAP = ['skip', 'queue', 'terminate']
 export const ROUTINE_MISFIRE = ['skip', 'run_once']
 
@@ -54,7 +54,8 @@ export const normalizeRoutineSettings = (input) => {
 }
 
 export const defaultPolicy = (session = 'fresh') => ({
-  session,
+  // Routine prompts are Host-owned background input and must never enter the Bot's primary chat.
+  session: session === 'named' ? 'named' : 'fresh',
   overlap: 'skip',
   misfire: 'run_once',
   graceMs: 3_600_000,
@@ -136,12 +137,11 @@ const normalizeRunSessions = (list) => (Array.isArray(list)
   : [])
 
 /**
- * Normalize one stored routine. Legacy records (`{ cron }` only, no `policy`) keep the old
- * behaviour: they run inside the Bot's primary chat (`policy.session = 'primary'`).
+ * Normalize one stored routine. Every Routine, including legacy and old `primary` records,
+ * executes in its own background Session; only completion delivery is visible in the primary chat.
  */
 export const normalizeRoutine = (routine) => {
   if (!routine || typeof routine.id !== 'string' || typeof routine.botId !== 'string') return undefined
-  const legacy = routine.policy === undefined && routine.schedule === undefined
   let schedule
   try {
     schedule = normalizeSchedule(
@@ -152,7 +152,7 @@ export const normalizeRoutine = (routine) => {
     // A stored schedule that no longer parses must not crash loading; keep the record paused.
     schedule = { kind: 'cron', cron: typeof routine.cron === 'string' ? routine.cron : '0 9 * * *', tz: routine.schedule?.tz || 'UTC', exact: false }
   }
-  const policy = normalizePolicy(routine.policy, defaultPolicy(legacy ? 'primary' : 'fresh'))
+  const policy = normalizePolicy(routine.policy, defaultPolicy('fresh'))
   return {
     id: routine.id,
     botId: routine.botId,

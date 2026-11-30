@@ -157,6 +157,10 @@ export const defaultMemoryState = () => ({
   prefetchEnabled: true,
   syncEnabled: true,
   syncGroupRooms: false,
+  autoReflectionEnabled: true,
+  reflectionOnTurnEnd: true,
+  reflectionContextTokenThreshold: 120_000,
+  reflectionGroupRooms: false,
   providersConfig: {
     memory_tencentdb: {
       gatewayHost: '127.0.0.1',
@@ -477,6 +481,15 @@ export class BotStore {
       prefetchEnabled: memory.prefetchEnabled !== false,
       syncEnabled: memory.syncEnabled !== false,
       syncGroupRooms: memory.syncGroupRooms === true,
+      autoReflectionEnabled: memory.autoReflectionEnabled !== false,
+      reflectionOnTurnEnd: memory.reflectionOnTurnEnd !== false,
+      reflectionContextTokenThreshold: clampInt(
+        memory.reflectionContextTokenThreshold,
+        0,
+        1_000_000_000,
+        defaults.reflectionContextTokenThreshold,
+      ),
+      reflectionGroupRooms: memory.reflectionGroupRooms === true,
       providersConfig,
     }
   }

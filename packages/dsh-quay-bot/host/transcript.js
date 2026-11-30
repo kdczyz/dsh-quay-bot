@@ -14,6 +14,8 @@
  * so reasoning rows, tool rows and their arguments/output survive a reload.
  */
 
+import { readSessionLogFromDisk } from './session-log.js'
+
 const TEXT = 'text'
 const REASONING = 'reasoning'
 const TOOL_CALL = 'tool-call'
@@ -206,12 +208,15 @@ const readEvents = async (ctx, sessionId) => {
     try {
       const snapshot = await query.load(sessionId)
       const events = snapshot && typeof snapshot === 'object' ? snapshot.events : undefined
-      if (Array.isArray(events)) return events
+      if (Array.isArray(events) && events.length > 0) return events
     } catch (_error) {
-      return []
+      // The shared query only lists sessions its persistence still resolves; a
+      // Bot Session can be absent right after a Host restart. Read the stored
+      // log below instead of reporting "no history".
     }
   }
-  return []
+  // Last resort: the same artifact the persistence backend wrote, read directly.
+  return readSessionLogFromDisk(sessionId)
 }
 
 /**

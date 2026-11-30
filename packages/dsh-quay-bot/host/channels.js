@@ -51,6 +51,7 @@ export function normalizeNotificationsSettings(input, base = defaultNotification
     onRoomComplete: src.onRoomComplete !== undefined ? src.onRoomComplete !== false : base.onRoomComplete,
     onBudgetExceeded: src.onBudgetExceeded !== undefined ? src.onBudgetExceeded !== false : base.onBudgetExceeded,
     onRoutineError: src.onRoutineError !== undefined ? src.onRoutineError !== false : base.onRoutineError,
+    onRoutineComplete: src.onRoutineComplete !== undefined ? src.onRoutineComplete !== false : base.onRoutineComplete,
   }
 }
 
@@ -65,6 +66,7 @@ export const defaultNotificationsSettings = () => ({
   onRoomComplete: true,
   onBudgetExceeded: true,
   onRoutineError: true,
+  onRoutineComplete: true,
 })
 
 /**
@@ -178,6 +180,7 @@ export class NotificationHub {
     if (kind === 'room_complete' || kind === 'room_waiting') return cfg.onRoomComplete !== false
     if (kind === 'budget_exceeded') return cfg.onBudgetExceeded !== false
     if (kind === 'routine_error') return cfg.onRoutineError !== false
+    if (kind === 'routine_complete') return cfg.onRoutineComplete !== false
     return true
   }
 

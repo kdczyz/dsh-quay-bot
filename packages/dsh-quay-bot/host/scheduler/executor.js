@@ -40,8 +40,8 @@ const iso = (value = new Date()) => (value instanceof Date ? value : new Date(va
 export const buildRunPrompt = (routine, run) => [
   `[Scheduled task: ${routine.name}]`,
   `This is an unattended ${run.trigger === 'manual' ? 'manual' : 'scheduled'} run (run ${run.runId}).`
-    + ' Nobody is watching, so do not ask questions: do the work and reply with a concise result.',
-  'If there is nothing worth reporting, reply with exactly `[SILENT]` and nothing else.',
+    + ' Nobody is watching, so do not ask questions: do the work and finish with a concise result for the user.',
+  'Only reply with exactly `[SILENT]` when the task instruction below explicitly requests silence or no notification.',
   '',
   routine.prompt,
 ].join('\n')
@@ -230,7 +230,7 @@ export class Executor {
         ok: true,
         status: 'ok',
         text,
-        silent: isSilentReply(text),
+        silent: text.trim() !== '' && isSilentReply(text),
         metrics: result.metrics
           ? { toolCallCount: result.metrics.toolCallCount ?? 0, tokensUsed: result.metrics.tokensUsed ?? 0 }
           : undefined,

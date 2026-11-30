@@ -61,6 +61,7 @@ export class MemoryManager {
   #activeConfigSig = ''
   #lastHealth = null
   #lastRecallByBot = new Map()
+  #reflectionStatusProvider = null
   #initPromise = null
   #loadNonce = 0
 
@@ -257,6 +258,15 @@ export class MemoryManager {
       if (typeof patch.prefetchEnabled === 'boolean') state.memory.prefetchEnabled = patch.prefetchEnabled
       if (typeof patch.syncEnabled === 'boolean') state.memory.syncEnabled = patch.syncEnabled
       if (typeof patch.syncGroupRooms === 'boolean') state.memory.syncGroupRooms = patch.syncGroupRooms
+      if (typeof patch.autoReflectionEnabled === 'boolean') state.memory.autoReflectionEnabled = patch.autoReflectionEnabled
+      if (typeof patch.reflectionOnTurnEnd === 'boolean') state.memory.reflectionOnTurnEnd = patch.reflectionOnTurnEnd
+      if (patch.reflectionContextTokenThreshold !== undefined) {
+        const value = Number(patch.reflectionContextTokenThreshold)
+        if (Number.isFinite(value)) {
+          state.memory.reflectionContextTokenThreshold = Math.max(0, Math.min(1_000_000_000, Math.trunc(value)))
+        }
+      }
+      if (typeof patch.reflectionGroupRooms === 'boolean') state.memory.reflectionGroupRooms = patch.reflectionGroupRooms
       if (patch.config && typeof patch.config === 'object' && targetId) {
         const prev = state.memory.providersConfig[targetId] ?? {}
         const next = { ...prev }
@@ -436,6 +446,29 @@ export class MemoryManager {
     }
   }
 
+  /** Forward one settled Bot turn/session boundary to the active provider. */
+  async onSessionEndForBot(bot, options = {}) {
+    try {
+      const provider = await this.ensureReady()
+      if (!provider || typeof provider.onSessionEnd !== 'function') return { ok: true, skipped: true }
+      await provider.onSessionEnd({
+        ...this.#scope(bot, options),
+        bot,
+        reason: String(options.reason || 'turn_end'),
+        metrics: options.metrics && typeof options.metrics === 'object' ? { ...options.metrics } : {},
+      })
+      return { ok: true }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.logger?.warn?.(`botmode: memory onSessionEnd for ${bot?.name ?? 'bot'} failed: ${message}`)
+      return { ok: false, error: message }
+    }
+  }
+
+  setReflectionStatusProvider(provider) {
+    this.#reflectionStatusProvider = typeof provider === 'function' ? provider : null
+  }
+
   async searchMemoryForBot(bot, { query, limit, typeFilter = '' }) {
     const provider = await this.ensureReady()
     if (!provider || typeof provider.searchMemory !== 'function') {
@@ -527,6 +560,13 @@ export class MemoryManager {
       prefetchEnabled: cfg.prefetchEnabled !== false,
       syncEnabled: cfg.syncEnabled !== false,
       syncGroupRooms: cfg.syncGroupRooms === true,
+      autoReflectionEnabled: cfg.autoReflectionEnabled !== false,
+      reflectionOnTurnEnd: cfg.reflectionOnTurnEnd !== false,
+      reflectionContextTokenThreshold: Number.isFinite(Number(cfg.reflectionContextTokenThreshold))
+        ? Math.max(0, Math.trunc(Number(cfg.reflectionContextTokenThreshold)))
+        : 120_000,
+      reflectionGroupRooms: cfg.reflectionGroupRooms === true,
+      reflection: this.#reflectionStatusProvider?.() ?? null,
       health: this.#lastHealth,
       pluginsRoot: this.store.memoryPluginsRoot,
       providers,

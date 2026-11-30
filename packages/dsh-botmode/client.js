@@ -71,6 +71,22 @@ window.__ModuleLoader__.load({
         'group.needName': 'Name the group first.',
         'group.needMembers': 'Pick at least two Bots.',
         'chat.reasoning': 'Reasoning',
+        'chat.thinking': 'Thinking',
+        'chat.runningFor': 'Working, {time} elapsed',
+        'chat.feedRetry': 'Live updates paused — reconnecting automatically.',
+        'chat.toolTitle.bash': 'Run command',
+        'chat.toolTitle.read': 'Read',
+        'chat.toolTitle.write': 'Write',
+        'chat.toolTitle.edit': 'Edit',
+        'chat.toolTitle.readImage': 'Read image',
+        'chat.toolTitle.grep': 'Search files',
+        'chat.toolTitle.glob': 'Find files',
+        'chat.toolTitle.webSearch': 'Web search',
+        'chat.toolTitle.webFetch': 'Web fetch',
+        'chat.toolTitle.skill': 'Skill',
+        'chat.toolTitle.message': 'Message',
+        'chat.toolTitle.botTeam': 'Bot team',
+        'chat.toolTitle.generic': 'Tool call',
         'chat.toolArgs': 'Arguments',
         'chat.toolOutput': 'Output',
         'chat.toolRunning': 'running',
@@ -100,8 +116,6 @@ window.__ModuleLoader__.load({
         'chat.attachOpen': 'Open preview',
         'chat.attachClear': 'Clear all',
         'chat.attachDrop': 'Drop images to attach',
-        'chat.bindMissing': 'Chat history is not bound to this session right now; messages still reach the Host and the Bot still runs.',
-        'chat.bindRetry': 'Retry binding',
         'chat.historyRefresh': 'Refresh history',
         'chat.liveRetry': 'Live stream reconnecting…',
         'chat.imageCount': '{count} image(s)',
@@ -229,11 +243,65 @@ window.__ModuleLoader__.load({
         'routine.pause': 'Pause',
         'routine.resume': 'Resume',
         'routine.name': 'Name',
+        'routine.namePlaceholder': 'e.g. Daily 14:10 screenshot',
+        'routine.runsPlaceholder': 'unlimited',
         'routine.cron': 'Cron (5 fields)',
         'routine.prompt': 'Instruction',
+        'routine.promptLabel': 'What it should do',
         'routine.promptPlaceholder': 'What should this Bot do when the routine fires?',
         'routine.hint': 'The Host evaluates this cron itself and wakes the Bot even after a restart. Example: 0 9 * * 1-5.',
         'routine.create': 'Create routine',
+        'routine.delete': 'Delete',
+        'routine.deleteConfirm': 'Confirm delete',
+        'routine.createBtn': 'Create & enable',
+        'routine.creating': 'Creating…',
+        'routine.badgeActive': 'Active',
+        'routine.badgePaused': 'Paused',
+        'routine.badgeDone': 'Finished',
+        'routine.schedule': 'Schedule',
+        'routine.repeat': 'Repeat',
+        'routine.freqDaily': 'Every day',
+        'routine.freqWeekly': 'Weekly',
+        'routine.freqOnce': 'One date',
+        'routine.freqCron': 'Cron',
+        'routine.date': 'Date',
+        'routine.time': 'Run at',
+        'routine.weekdays': 'Weekdays',
+        'routine.runs': 'Runs',
+        'routine.runsHint': 'blank = unlimited',
+        'routine.runsUsed': '{n} runs so far',
+        'routine.runsOf': '{n}/{max} runs',
+        'routine.previewNext': 'Next',
+        'routine.previewNone': 'No upcoming run',
+        'routine.summaryDaily': 'Every day {time}',
+        'routine.summaryWeekly': 'Weekly {days} {time}',
+        'routine.summaryMonthly': 'Day {dom} of each month {time}',
+        'routine.once': 'Once',
+        'routine.everyMinutes': 'Every {n} min',
+        'routine.everyHours': 'Every {n} h',
+        'routine.everyDays': 'Every {n} d',
+        'routine.errName': 'Give the task a name.',
+        'routine.errPrompt': 'Describe what the Bot should do.',
+        'routine.errDays': 'Pick at least one weekday.',
+        'routine.errTime': 'Pick a run time (hour:minute).',
+        'routine.errDate': 'Pick a valid date.',
+        'routine.errPast': 'That time has already passed — pick one in the future.',
+        'routine.errRuns': 'Runs must be a whole number above 0, or blank for unlimited.',
+        'routine.errCron': 'Cron needs five fields, e.g. 0 9 * * 1-5.',
+        'routine.wd0': 'Sun',
+        'routine.wd1': 'Mon',
+        'routine.wd2': 'Tue',
+        'routine.wd3': 'Wed',
+        'routine.wd4': 'Thu',
+        'routine.wd5': 'Fri',
+        'routine.wd6': 'Sat',
+        'routine.wds0': 'S',
+        'routine.wds1': 'M',
+        'routine.wds2': 'T',
+        'routine.wds3': 'W',
+        'routine.wds4': 'T',
+        'routine.wds5': 'F',
+        'routine.wds6': 'S',
         'group.running': 'Routing…',
         'group.speaking': '{name} speaking…',
         'group.speakingMulti': '{n} Bots working in parallel…',
@@ -378,6 +446,11 @@ window.__ModuleLoader__.load({
         'memory.prefetch': 'Auto prefetch before turns',
         'memory.sync': 'Auto sync completed turns',
         'memory.syncRooms': 'Sync Group Room replies',
+        'memory.autoReflection': 'Auto-organize memories and learn lessons in the background',
+        'memory.reflectionOnTurnEnd': 'Reflect after every completed conversation turn',
+        'memory.reflectionThreshold': 'Context checkpoint threshold (tokens, 0 = off)',
+        'memory.reflectionRooms': 'Also reflect on Group Room turns',
+        'memory.reflectionHint': 'One-shot background curation never appears in chat. Only durable preferences, decisions, workflows and verified lessons are saved; failed runs retry with the next turn.',
         'memory.saveSettings': 'Save settings',
         'memory.saved': 'Saved.',
         'memory.providers': 'Installed memory providers',
@@ -596,6 +669,22 @@ window.__ModuleLoader__.load({
         'group.needName': '先给群起个名字。',
         'group.needMembers': '至少选两个 Bot。',
         'chat.reasoning': '思考过程',
+        'chat.thinking': '思考',
+        'chat.runningFor': '正在生成，用时 {time}',
+        'chat.feedRetry': '实时更新中断，正在自动重连…',
+        'chat.toolTitle.bash': '运行命令',
+        'chat.toolTitle.read': '读取',
+        'chat.toolTitle.write': '写入',
+        'chat.toolTitle.edit': '编辑',
+        'chat.toolTitle.readImage': '读取图片',
+        'chat.toolTitle.grep': '搜索文件内容',
+        'chat.toolTitle.glob': '查找文件',
+        'chat.toolTitle.webSearch': '网页搜索',
+        'chat.toolTitle.webFetch': '网页获取',
+        'chat.toolTitle.skill': '技能',
+        'chat.toolTitle.message': '消息',
+        'chat.toolTitle.botTeam': 'Bot 团队',
+        'chat.toolTitle.generic': '工具调用',
         'chat.toolArgs': '参数',
         'chat.toolOutput': '输出',
         'chat.toolRunning': '运行中',
@@ -625,8 +714,6 @@ window.__ModuleLoader__.load({
         'chat.attachOpen': '查看大图',
         'chat.attachClear': '全部清除',
         'chat.attachDrop': '松开即可添加图片',
-        'chat.bindMissing': '当前会话历史没绑定上；消息仍会送到 Host，Bot 也会照常运行。',
-        'chat.bindRetry': '重试绑定',
         'chat.historyRefresh': '刷新历史',
         'chat.liveRetry': '实时流正在重连…',
         'chat.imageCount': '{count} 张图片',
@@ -754,11 +841,65 @@ window.__ModuleLoader__.load({
         'routine.pause': '暂停',
         'routine.resume': '恢复',
         'routine.name': '名称',
+        'routine.namePlaceholder': '例如：每日 14:10 截图',
+        'routine.runsPlaceholder': '不限',
         'routine.cron': 'Cron（5 段）',
         'routine.prompt': '指令',
+        'routine.promptLabel': '任务要求 / 指令',
         'routine.promptPlaceholder': '例程触发时这个 Bot 要做什么？',
         'routine.hint': 'Host 自己计算 cron，重启后也会唤醒 Bot。例如：0 9 * * 1-5。',
         'routine.create': '创建例程',
+        'routine.delete': '删除',
+        'routine.deleteConfirm': '确认删除',
+        'routine.createBtn': '创建并启用',
+        'routine.creating': '创建中…',
+        'routine.badgeActive': '启用中',
+        'routine.badgePaused': '已暂停',
+        'routine.badgeDone': '已完成',
+        'routine.schedule': '执行时间',
+        'routine.repeat': '重复方式',
+        'routine.freqDaily': '每天',
+        'routine.freqWeekly': '每周',
+        'routine.freqOnce': '指定日期',
+        'routine.freqCron': 'Cron',
+        'routine.date': '日期',
+        'routine.time': '执行时间',
+        'routine.weekdays': '星期',
+        'routine.runs': '运行次数',
+        'routine.runsHint': '留空 = 不限次数',
+        'routine.runsUsed': '已运行 {n} 次',
+        'routine.runsOf': '已运行 {n}/{max} 次',
+        'routine.previewNext': '下次',
+        'routine.previewNone': '没有可计算的下次运行',
+        'routine.summaryDaily': '每天 {time}',
+        'routine.summaryWeekly': '每周 {days} {time}',
+        'routine.summaryMonthly': '每月 {dom} 日 {time}',
+        'routine.once': '单次',
+        'routine.everyMinutes': '每 {n} 分钟',
+        'routine.everyHours': '每 {n} 小时',
+        'routine.everyDays': '每 {n} 天',
+        'routine.errName': '请填写任务名称。',
+        'routine.errPrompt': '请填写任务要求或指令。',
+        'routine.errDays': '请至少选择一天。',
+        'routine.errTime': '请选择执行时间（时:分）。',
+        'routine.errDate': '请选择有效日期。',
+        'routine.errPast': '这个时间已经过去了，请选择将来的时间。',
+        'routine.errRuns': '运行次数需为大于 0 的整数，留空表示不限次数。',
+        'routine.errCron': 'Cron 需要 5 段，例如 0 9 * * 1-5。',
+        'routine.wd0': '周日',
+        'routine.wd1': '周一',
+        'routine.wd2': '周二',
+        'routine.wd3': '周三',
+        'routine.wd4': '周四',
+        'routine.wd5': '周五',
+        'routine.wd6': '周六',
+        'routine.wds0': '日',
+        'routine.wds1': '一',
+        'routine.wds2': '二',
+        'routine.wds3': '三',
+        'routine.wds4': '四',
+        'routine.wds5': '五',
+        'routine.wds6': '六',
         'group.running': '并行调度中…',
         'group.speaking': '{name} 执行中…',
         'group.speakingMulti': '{n} 个 Bot 并行协作中…',
@@ -903,6 +1044,11 @@ window.__ModuleLoader__.load({
         'memory.prefetch': '发言前自动召回记忆 (prefetch)',
         'memory.sync': '回合结束后自动写入记忆 (syncTurn)',
         'memory.syncRooms': '同步群聊有效发言到记忆库',
+        'memory.autoReflection': '后台自动整理记忆、总结经验并自我优化',
+        'memory.reflectionOnTurnEnd': '每次对话轮次结束后自动复盘',
+        'memory.reflectionThreshold': '上下文复盘阈值（tokens，0 = 关闭）',
+        'memory.reflectionRooms': '同时复盘群聊轮次',
+        'memory.reflectionHint': '一次性后台复盘不会出现在聊天记录中；仅沉淀长期偏好、决策、工作流和已验证经验，失败后会随下一轮自动重试。',
         'memory.saveSettings': '保存策略',
         'memory.saved': '已保存。',
         'memory.providers': '已安装的记忆库插件',
@@ -1615,27 +1761,12 @@ window.__ModuleLoader__.load({
         font-size: 12px; color: var(--dsw-alias-brand-primary); pointer-events: none;
         background: color-mix(in srgb, var(--dsw-alias-bg-base) 72%, transparent); border-radius: inherit; }
       .bm-compose { position: relative; }
-      .bm-bind-note { display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 6px 10px;
-        font-size: 11.5px; line-height: 17px; color: var(--dsw-alias-label-secondary);
-        border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md);
-        background: var(--dsw-alias-bg-layer-1); }
-      .bm-bind-note span { flex: 1; min-width: 0; }
-      /* a Host-folded transcript: same rhythm as a live one, no streaming affordances */
-      .bm-history { display: flex; flex-direction: column; gap: 10px; }
-      .bm-history-note { display: flex; align-items: center; gap: 8px; font-size: 11px;
-        color: var(--dsw-alias-label-tertiary); }
-      .bm-history-note[data-error='true'] { color: var(--dsw-alias-label-danger, #c0392b); }
       .bm-tool-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
       .bm-tool-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px;
         font-size: 10.5px; line-height: 16px; color: var(--dsw-alias-label-secondary);
         border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 999px;
         background: var(--dsw-alias-bg-layer-1); }
       .bm-msg-badge { margin-left: 6px; font-size: 10.5px; opacity: 0.7; }
-      .bm-host-reply { align-self: stretch; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md);
-        background: var(--dsw-alias-bg-layer-1); padding: 6px 10px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
-      .bm-host-reply summary { cursor: pointer; color: var(--dsw-alias-label-tertiary); font-size: 11.5px; }
-      .bm-host-reply-body { margin-top: 8px; max-height: 220px; overflow: auto; color: var(--dsw-alias-label-primary); }
-      .bm-host-reply-body .bm-md { font-size: 12.5px; line-height: 19px; }
       .bm-compose textarea { flex: 1; resize: none; min-height: 34px; max-height: 160px; font: inherit; font-size: 13px;
         line-height: 20px; padding: 7px 10px; box-sizing: border-box; color: var(--dsw-alias-label-primary);
         background: var(--dsw-alias-bg-layer-1); border: 0.5px solid var(--dsw-alias-border-l2);
@@ -1668,7 +1799,8 @@ window.__ModuleLoader__.load({
       .bm-routine { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: var(--dsw-radius-md);
         border: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); }
       .bm-routine-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
-      .bm-routine-name { font-size: 12px; line-height: 16px; font-weight: 600; }
+      .bm-routine-name { font-size: 12px; line-height: 16px; font-weight: 600;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .bm-routine-meta { font-size: 10px; line-height: 14px; color: var(--dsw-alias-label-tertiary); }
       .bm-routine-prompt { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary);
         overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -1962,6 +2094,48 @@ window.__ModuleLoader__.load({
       .bm-rail-empty-title { font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); margin-top: 4px; }
       .bm-rail-empty-desc { font-size: 11.5px; line-height: 17px; color: var(--dsw-alias-label-tertiary); max-width: 220px; }
 
+      /* ---- Rail routine cards: stacked, never a squeezed text column ---- */
+      .bm-right-rail .bm-routine-list { flex: 0 0 auto; min-width: 0; min-height: 0; padding-right: 2px; }
+      .bm-rcard { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: var(--dsw-radius-md);
+        border: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); min-width: 0; }
+      .bm-rcard[data-off='true'] { opacity: 0.74; }
+      .bm-rcard-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+      .bm-rcard-name { flex: 1 1 auto; min-width: 0; font-size: 12px; line-height: 16px; font-weight: 600;
+        color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-rcard-badge { flex: none; font-size: 9.5px; line-height: 14px; padding: 0 6px; border-radius: 999px;
+        border: 0.5px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
+      .bm-rcard-badge[data-state='active'] { color: #16a34a;
+        border-color: color-mix(in srgb, #16a34a 45%, transparent); background: color-mix(in srgb, #16a34a 10%, transparent); }
+      .bm-rcard-badge[data-state='paused'] { color: #d97706;
+        border-color: color-mix(in srgb, #d97706 45%, transparent); background: color-mix(in srgb, #d97706 10%, transparent); }
+      .bm-rcard-when { font-size: 11px; line-height: 16px; font-weight: 500; color: var(--dsw-alias-label-secondary);
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-rcard-extra { color: var(--dsw-alias-label-tertiary); font-weight: 400; }
+      .bm-rcard-prompt { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-tertiary);
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+      .bm-rcard-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+      .bm-rcard-acts .bm-btn { flex: none; }
+
+      /* ---- Routine composer (name / instruction / schedule / run count) ---- */
+      .bm-rc-form { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: var(--dsw-radius-md);
+        border: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); min-width: 0; }
+      .bm-rc-form .bm-label { gap: 3px; font-size: 10.5px; line-height: 15px; color: var(--dsw-alias-label-tertiary); }
+      .bm-rc-form .bm-input { font-size: 12px; line-height: 18px; padding: 5px 8px; }
+      .bm-rc-row { display: flex; gap: 6px; flex-wrap: wrap; }
+      .bm-rc-row > .bm-label { flex: 1 1 96px; min-width: 0; }
+      .bm-rc-seg { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; }
+      .bm-rc-seg button { flex: 1 1 auto; max-width: 120px; }
+      .bm-rc-wds { display: flex; gap: 3px; flex-wrap: wrap; }
+      .bm-rc-wd { appearance: none; border: 0.5px solid var(--dsw-alias-border-l2); background: transparent;
+        font: inherit; font-size: 10.5px; line-height: 15px; padding: 2px 0; width: 26px; border-radius: 5px;
+        color: var(--dsw-alias-label-secondary); cursor: pointer; }
+      .bm-rc-wd[data-active='true'] { background: var(--dsw-alias-button-ghost-active-fill);
+        border-color: var(--dsw-alias-border-selected); color: var(--dsw-alias-label-primary); }
+      .bm-rc-preview { font-size: 10.5px; line-height: 15px; color: var(--dsw-alias-label-tertiary); }
+      .bm-rc-preview[data-tone='bad'] { color: var(--dsw-alias-label-error); }
+      .bm-rc-actions { display: flex; justify-content: flex-end; gap: 6px; }
+      .bm-rc-actions .bm-btn { flex: none; }
+
       /* ---- Human Takeover Card & Modal ---- */
       .bm-help-card { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: 10px;
         border: 1px solid color-mix(in srgb, #f59e0b 65%, transparent);
@@ -2041,6 +2215,87 @@ window.__ModuleLoader__.load({
       .bm-avatar-depth input[type='range'] { width: 110px; }
       .bm-avatar-json-box { border-top: 0.5px solid var(--dsw-alias-border-l3); padding-top: 8px;
         display: flex; flex-direction: column; gap: 6px; }
+      /* DM transcript: the DSH chat flow — one 748px column, flat process rows,
+         no per-turn avatar or card chrome, and a single blue running line. */
+      .bm-chat-dm .bm-log { padding: 16px 20px 24px; gap: 0; }
+      .bm-chat-dm .bm-flow { width: 100%; max-width: 748px; margin: 0 auto; display: flex;
+        flex-direction: column; min-width: 0; }
+      .bm-chat-dm .bm-flow > * + * { margin-top: 4px; }
+      .bm-chat-dm .bm-flow > .bm-msg + .bm-turn,
+      .bm-chat-dm .bm-flow > .bm-turn + .bm-msg,
+      .bm-chat-dm .bm-flow > .bm-turn + .bm-turn { margin-top: 12px; }
+      .bm-chat-dm .bm-msg { max-width: min(82%, 560px); align-self: flex-end; font-size: var(--dsh-content-font-size, 14px);
+        line-height: calc(23px + var(--dsh-content-font-delta, 0px)); padding: 10px 16px; border: 0;
+        border-radius: 20px; border-bottom-right-radius: 20px; background: var(--dsw-specific-bubble);
+        color: var(--dsw-alias-label-primary); white-space: pre-wrap; word-break: break-word; }
+      .bm-chat-dm .bm-msg-badge { margin-left: 8px; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+      .bm-chat-dm .bm-turn { display: flex; flex-direction: column; gap: 4px; max-width: none; width: 100%; }
+      .bm-chat-dm .bm-assistant-text { font-size: var(--dsh-content-font-size, 14px);
+        line-height: calc(24px + var(--dsh-content-font-delta, 0px)); color: var(--dsw-alias-label-primary); }
+      .bm-chat-dm .bm-assistant-text + .bm-assistant-text { margin-top: 8px; }
+      .bm-chat-dm .bm-row + .bm-assistant-text,
+      .bm-chat-dm .bm-assistant-text + .bm-row { margin-top: 8px; }
+      .bm-chat-dm .bm-md-p { white-space: pre-wrap; }
+
+      .bm-chat-dm .bm-row { display: flex; flex-direction: column; min-width: 0; }
+      .bm-chat-dm .bm-row-head { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0;
+        padding: 0; border: 0; background: none; font: inherit; font-size: var(--dsh-content-font-size-secondary, 13px);
+        line-height: calc(24px + var(--dsh-content-font-delta, 0px)); color: var(--dsw-alias-label-tertiary);
+        text-align: left; cursor: pointer; transition: color .1s ease; }
+      .bm-chat-dm .bm-row-head:hover { color: var(--dsw-alias-label-secondary); }
+      .bm-chat-dm .bm-row-icon { flex: none; width: calc(16px + var(--dsh-content-font-delta, 0px));
+        height: calc(16px + var(--dsh-content-font-delta, 0px)); display: inline-flex;
+        align-items: center; justify-content: center; color: inherit; }
+      .bm-chat-dm .bm-row-icon svg { width: 14px; height: 14px; }
+      .bm-chat-dm .bm-row-icon .bm-spin { width: 12px; height: 12px; }
+      .bm-chat-dm .bm-row-title { flex: none; }
+      .bm-chat-dm .bm-row-sep { flex: none; width: 2px; height: 2px; margin: 0 8px; border-radius: 1px;
+        background: var(--dsw-alias-label-caption); }
+      .bm-chat-dm .bm-row-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+        white-space: nowrap; font-size: var(--dsh-content-font-size-secondary, 13px);
+        line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px)); }
+      .bm-chat-dm .bm-row-summary[data-path='true'] { text-decoration: underline dotted;
+        text-decoration-color: var(--dsw-alias-label-caption); text-underline-offset: 3px; }
+      .bm-chat-dm .bm-row-summary[data-streaming='true'] { mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+      .bm-chat-dm .bm-row-summary[data-streaming='true'] {
+        background-image: linear-gradient(90deg, var(--dsw-alias-label-tertiary) 0%,
+          var(--dsw-alias-label-primary) 40%, var(--dsw-alias-label-tertiary) 80%);
+        background-size: 220% 100%; -webkit-background-clip: text; background-clip: text;
+        color: transparent; -webkit-text-fill-color: transparent;
+        animation: bm-shimmer 1.8s linear infinite; }
+      .bm-chat-dm .bm-row-chevron { flex: none; margin-left: 6px; font-size: 14px; line-height: 1; opacity: 0;
+        transition: opacity .12s ease, transform .12s ease; }
+      .bm-chat-dm .bm-row-head:hover .bm-row-chevron,
+      .bm-chat-dm .bm-row-chevron[data-open='true'] { opacity: .6; }
+      .bm-chat-dm .bm-row-chevron[data-open='true'] { transform: rotate(90deg); }
+      .bm-chat-dm .bm-row[data-state='error'] .bm-row-head { color: var(--dsw-alias-state-error-primary); }
+      .bm-chat-dm .bm-row[data-running='true'] .bm-row-icon { color: var(--dsw-alias-label-secondary);
+        animation: bm-pulse 1.4s ease-in-out infinite; }
+      .bm-chat-dm .bm-think-body { padding: 2px 0 4px calc(22px + var(--dsh-content-font-delta, 0px));
+        color: var(--dsw-alias-label-secondary); font-size: var(--dsh-content-font-size-secondary, 13px);
+        line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px)); min-width: 0; }
+      .bm-chat-dm .bm-think-body .bm-md-p { white-space: pre-wrap; }
+      .bm-chat-dm .bm-tool-body { margin: 4px 0 6px 4px; padding: 10px 12px;
+        border: 0.5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg);
+        background: var(--dsw-alias-markdown-code-block); color: var(--dsw-alias-label-primary);
+        max-height: 280px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+      .bm-chat-dm .bm-tool-label { font-size: 10px; line-height: 14px; letter-spacing: .04em;
+        text-transform: uppercase; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
+      .bm-chat-dm .bm-tool-block pre { margin: 0; font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+        font-size: 12px; line-height: 18px; white-space: pre-wrap; word-break: break-word; }
+      .bm-chat-dm .bm-tool-empty { font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+      .bm-chat-dm .bm-run { display: flex; align-items: center; gap: 6px;
+        height: calc(28px + var(--dsh-content-font-delta, 0px)); margin-top: 4px;
+        color: var(--dsw-alias-label-deep-diving);
+        font-size: calc(var(--dsh-content-font-size, 14px) - 2px);
+        line-height: calc(22px + var(--dsh-content-font-delta, 0px)); }
+      .bm-chat-dm .bm-run-icon { flex: none; display: inline-flex; width: 14px; height: 14px; }
+      .bm-chat-dm .bm-run-text { font-variant-numeric: tabular-nums; min-width: 0; }
+      .bm-chat-dm .bm-run-dots { letter-spacing: 2px; animation: bm-pulse 1.6s ease-in-out infinite; }
+      .bm-chat-dm .bm-feed-note { font-size: 11.5px; line-height: 17px; color: var(--dsw-alias-label-tertiary); }
+      .bm-chat-dm .bm-chat-empty { margin: 40px auto; }
+      .bm-chat-dm .bm-turn-error { max-width: none; }
+      .bm-chat-dm .bm-turn-notice { font-size: 11.5px; color: var(--dsw-alias-label-tertiary); }
       ${REMOTE_CSS}
     `
 
@@ -3377,9 +3632,6 @@ window.__ModuleLoader__.load({
         function RoutineSection(props) {
           const t = useT()
           const [open, setOpen] = useState(false)
-          const [name, setName] = useState('')
-          const [cron, setCron] = useState('0 9 * * 1-5')
-          const [prompt, setPrompt] = useState('')
           const [error, setError] = useState('')
           const [busy, setBusy] = useState(false)
           const routines = props.routines || []
@@ -3390,33 +3642,26 @@ window.__ModuleLoader__.load({
               .catch((failure) => setError(failure && failure.message ? failure.message : String(failure)))
               .finally(() => setBusy(false))
           }
-          const submit = async (event) => {
-            event.preventDefault()
-            if (busy) return
-            setBusy(true)
+          const create = async (draft) => {
             setError('')
-            try {
-              await props.onCommand('routine.save', {
-                botId: props.bot.id,
-                name: name.trim() || `${props.bot.name} routine`,
-                cron: cron.trim(),
-                schedule: cron.trim(),
-                prompt: prompt.trim(),
-                enabled: true,
-              })
-              setName('')
-              setPrompt('')
-              setOpen(false)
-            } catch (failure) {
-              setError(failure && failure.message ? failure.message : String(failure))
-            } finally { setBusy(false) }
+            await props.onCommand('routine.save', {
+              botId: props.bot.id,
+              name: draft.name,
+              prompt: draft.prompt,
+              schedule: draft.schedule,
+              tz: draft.tz,
+              policy: { repeat: draft.repeat },
+              enabled: true,
+            })
+            setOpen(false)
           }
+          const preview = async (schedule) => props.onCommand('routine.preview', { schedule, tz: routineZone })
           const row = (routine) => h('div', { key: routine.id, className: 'bm-routine' },
             h('div', { className: 'bm-routine-text' },
               h('div', { className: 'bm-routine-name' },
                 `${routine.origin?.kind === 'bot' ? '🤖 ' : ''}${routine.name}`),
               h('div', { className: 'bm-routine-meta' },
-                `${routine.cron}${routine.lastStatus ? ` · ${routine.lastStatus}` : ''}${routine.nextAt ? ` · ${t('routine.next')} ${new Date(routine.nextAt).toLocaleString()}` : ''}${routine.pausedReason ? ` · ${routine.pausedReason}` : ''}`),
+                `${routineSummary(routine, t)}${routine.lastStatus ? ` · ${routine.lastStatus}` : ''}${routine.nextAt ? ` · ${t('routine.next')} ${routineStamp(routine.nextAt)}` : ''}${routine.pausedReason ? ` · ${routine.pausedReason}` : ''}`),
               h('div', { className: 'bm-routine-prompt' }, routine.prompt)),
             h('div', { className: 'bm-routine-actions' },
               h('button', {
@@ -3430,36 +3675,21 @@ window.__ModuleLoader__.load({
               h('button', {
                 className: 'bm-btn small danger', disabled: busy,
                 onClick: () => act('routine.delete', { routineId: routine.id }),
-              }, t('card.delete'))))
-          const form = open ? h('form', { className: 'bm-routine-form', onSubmit: submit },
-            h('div', { className: 'bm-row' },
-              h('label', { className: 'bm-label' }, t('routine.name'),
-                h('input', {
-                  className: 'bm-input', value: name, placeholder: `${props.bot.name} routine`,
-                  onChange: event => setName(event.target.value),
-                })),
-              h('label', { className: 'bm-label' }, t('routine.cron'),
-                h('input', {
-                  className: 'bm-input', value: cron, placeholder: '0 9 * * 1-5',
-                  onChange: event => setCron(event.target.value),
-                }))),
-            h('label', { className: 'bm-label' }, t('routine.prompt'),
-              h('textarea', {
-                className: 'bm-input', rows: 3, value: prompt,
-                placeholder: t('routine.promptPlaceholder'),
-                onChange: event => setPrompt(event.target.value),
-              })),
-            h('p', { className: 'bm-form-hint' }, t('routine.hint')),
-            error ? h('div', { className: 'bm-error' }, error) : null,
-            h('div', { className: 'bm-form-actions' },
-              h('button', {
-                type: 'submit', className: 'bm-btn primary',
-                disabled: busy || prompt.trim() === '',
-              }, t('routine.create')))) : null
+              }, t('routine.delete'))))
+          const form = open
+            ? h(RoutineComposer, {
+              bot: props.bot,
+              autoFocus: true,
+              onSubmit: create,
+              onPreview: preview,
+              onCancel: () => setOpen(false),
+            })
+            : null
           return h('section', { className: 'bm-block' },
             h('div', { className: 'bm-block-head' },
               h('h3', null, t('detail.routines')),
               h('button', { className: 'bm-section-add', onClick: () => setOpen(value => !value) }, t('routine.new'))),
+            error ? h('div', { className: 'bm-error' }, error) : null,
             routines.length === 0 ? h('p', { className: 'bm-muted' }, t('routine.none')) : null,
             routines.length > 0 ? h('div', { className: 'bm-routine-list' }, routines.map(row)) : null,
             form)
@@ -3635,8 +3865,10 @@ window.__ModuleLoader__.load({
             const data = event.data || {}
             if (event.type === 'user/message') {
               if (!data.source || data.source.kind !== 'user') continue
-              const text = blocksText(data.content)
-              if (text !== '') turns.push({ kind: 'user', key: `u${event.seq}`, text })
+              const parts = Array.isArray(data.content) ? data.content : []
+              const images = parts.filter(part => part && part.type === 'image').length
+              const text = blocksText(parts.filter(part => !part || part.type !== 'image'))
+              if (text !== '' || images > 0) turns.push({ kind: 'user', key: `u${event.seq}`, text, images })
             } else if (event.type === 'assistant/message') {
               resetLive()
               const blocks = normalizeAssistantBlocks((data.message || {}).content)
@@ -4226,6 +4458,11 @@ window.__ModuleLoader__.load({
           if (name === 'web_fetch') {
             return h('svg', common, h('circle', { cx: 8, cy: 8, r: 5.8 }), h('path', { d: 'M2.4 8h11.2M8 2.2c2.8 3.4 2.8 8.2 0 11.6M8 2.2c-2.8 3.4-2.8 8.2 0 11.6' }))
           }
+          if (name === 'reasoning' || name === 'think') {
+            return h('svg', common,
+              h('circle', { cx: 8, cy: 8, r: 5.6 }),
+              h('path', { d: 'M8 4.6v6.8M4.6 8h6.8M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8' }))
+          }
           if (name === 'skill' || name === 'bot_team' || name === 'message_agent') {
             return h('svg', common, h('path', { d: 'M8 1.8l1.7 3.6 3.9.5-2.9 2.7.8 3.9L8 10.6l-3.5 1.9.8-3.9L2.4 5.9l3.9-.5z' }))
           }
@@ -4248,71 +4485,106 @@ window.__ModuleLoader__.load({
           return raw
         }
 
+        const TOOL_TITLE_KEYS = {
+          bash: 'bash', sh: 'bash', shell: 'bash', zsh: 'bash', run: 'bash', exec: 'bash', pwsh: 'bash', powershell: 'bash',
+          read: 'read', readfile: 'read', read_file: 'read',
+          write: 'write', writefile: 'write', write_file: 'write',
+          edit: 'edit', apply_patch: 'edit', applypatch: 'edit', patch: 'edit',
+          read_image: 'readImage', readimage: 'readImage', view_image: 'readImage',
+          grep: 'grep', search: 'grep', ripgrep: 'grep',
+          glob: 'glob', find: 'glob', ls: 'glob',
+          web_search: 'webSearch', websearch: 'webSearch',
+          web_fetch: 'webFetch', webfetch: 'webFetch',
+          skill: 'skill',
+          message_agent: 'message', send_message: 'message',
+          bot_team: 'botTeam', room_finish_task: 'botTeam',
+        }
+
+        /** The row title DSH shows for a tool: a Chinese/English verb, never the raw id. */
+        function toolTitle(t, name) {
+          const key = TOOL_TITLE_KEYS[String(name || '').toLowerCase()] || 'generic'
+          return t(`chat.toolTitle.${key}`)
+        }
+
+        const looksLikePath = (value) => /^(?:~\/|\/|\.{1,2}\/|[A-Za-z]:[\\/])/.test(String(value || '').trim())
+
+        /** First meaningful line of a reasoning block, without Markdown emphasis. */
+        function reasoningSummary(text) {
+          const line = String(text || '').split(/\r?\n/).map(part => part.trim()).find(part => part !== '') || ''
+          return line.replaceAll('**', '').replace(/^[-*>#\s]+/, '').slice(0, 200)
+        }
+
         function ToolCallRow(props) {
           const t = useT()
           const call = props.call || {}
           const [open, setOpen] = useState(false)
           const status = call.status || 'preparing'
+          const name = call.name || props.name || 'tool'
           const summary = toolSummary(call)
           const output = String(call.output || '')
+          const busy = status === 'running' || status === 'preparing'
           const expandable = status !== 'preparing' && (String(call.arguments || '') !== '' || output !== '')
-          return h('div', { className: 'bm-tool', 'data-state': status },
+          return h('div', { className: 'bm-row bm-row-tool', 'data-state': status },
             h('button', {
-              type: 'button', className: 'bm-tool-head', onClick: () => expandable && setOpen(value => !value),
+              type: 'button', className: 'bm-row-head', onClick: () => expandable && setOpen(value => !value),
               'aria-expanded': expandable ? open : undefined,
             },
-              h('span', { className: 'bm-tool-icon' }, h(ToolGlyph, { name: call.name || props.name })),
-              h('span', { className: 'bm-tool-name' }, call.name || props.name || 'tool'),
-              summary !== '' ? h('span', { className: 'bm-tool-summary' }, summary) : null,
-              status === 'running' || status === 'preparing'
-                ? h('span', { className: 'bm-spin', 'aria-label': t('chat.toolRunning') })
-                : h('span', { className: 'bm-tool-state' },
-                  t(status === 'error' ? 'chat.toolError' : 'chat.toolDone')),
-              expandable ? h('span', { className: 'bm-tool-chevron', 'data-open': open }, '›') : null),
-            open && expandable ? h('div', { className: 'bm-tool-body' },
-              String(call.arguments || '') !== ''
-                ? h('div', { className: 'bm-tool-section' },
-                  h('div', { className: 'bm-tool-label' }, t('chat.toolArgs')),
-                  h('pre', null, String(call.arguments)))
+              h('span', { className: 'bm-row-icon' }, busy ? h('span', { className: 'bm-spin' }) : h(ToolGlyph, { name })),
+              h('span', { className: 'bm-row-title' }, toolTitle(t, name)),
+              summary !== ''
+                ? h('span', { className: 'bm-row-sep', 'aria-hidden': true })
                 : null,
-              h('div', { className: 'bm-tool-section' },
-                h('div', { className: 'bm-tool-label' }, t('chat.toolOutput')),
-                output === '' ? h('div', { className: 'bm-tool-empty' }, t('chat.emptyTool')) : h('pre', null, output))) : null)
+              summary !== ''
+                ? h('span', {
+                  className: 'bm-row-summary',
+                  'data-path': looksLikePath(summary) ? 'true' : undefined,
+                }, summary)
+                : null,
+              expandable ? h('span', { className: 'bm-row-chevron', 'data-open': open, 'aria-hidden': true }, '›') : null),
+            open && expandable
+              ? h('div', { className: 'bm-tool-body' },
+                String(call.arguments || '') !== ''
+                  ? h('div', { className: 'bm-tool-block' },
+                    h('div', { className: 'bm-tool-label' }, t('chat.toolArgs')),
+                    h('pre', null, String(call.arguments)))
+                  : null,
+                h('div', { className: 'bm-tool-block' },
+                  h('div', { className: 'bm-tool-label' }, t('chat.toolOutput')),
+                  output === '' ? h('div', { className: 'bm-tool-empty' }, t('chat.emptyTool')) : h('pre', null, output)))
+              : null)
         }
 
         function ReasoningRow(props) {
           const t = useT()
           const [open, setOpen] = useState(false)
           const text = String(props.text || '')
-          const summary = (text.split(/\r?\n/).find(line => line.trim() !== '') || '').replaceAll('**', '').slice(0, 140)
-          return h('div', { className: 'bm-reason', 'data-running': props.running === true },
-            h('button', { type: 'button', className: 'bm-reason-head', onClick: () => setOpen(value => !value) },
-              h('span', { className: 'bm-reason-icon', 'data-running': props.running === true }, h(ToolGlyph, { name: 'reasoning' })),
-              h('span', { className: 'bm-reason-title' }, t('chat.reasoning')),
+          const summary = reasoningSummary(text)
+          return h('div', { className: 'bm-row bm-row-think', 'data-running': props.running === true ? 'true' : undefined },
+            h('button', {
+              type: 'button', className: 'bm-row-head', onClick: () => setOpen(value => !value),
+              'aria-expanded': open ? true : undefined,
+            },
+              h('span', { className: 'bm-row-icon' }, h(ToolGlyph, { name: 'reasoning' })),
+              h('span', { className: 'bm-row-title' }, t('chat.thinking')),
               summary !== '' && !open
-                ? h('span', { className: 'bm-reason-summary', 'data-shimmer': props.running === true }, summary)
+                ? h('span', { className: 'bm-row-sep', 'aria-hidden': true })
                 : null,
-              h('span', { className: 'bm-tool-chevron', 'data-open': open }, '›')),
-            open ? h('div', { className: 'bm-reason-body' }, h(MarkdownText, { text })) : null)
+              summary !== '' && !open
+                ? h('span', { className: 'bm-row-summary', 'data-streaming': props.running === true ? 'true' : undefined }, summary)
+                : null,
+              h('span', { className: 'bm-row-chevron', 'data-open': open, 'aria-hidden': true }, '›')),
+            open ? h('div', { className: 'bm-think-body' }, h(MarkdownText, { text })) : null)
         }
 
         function AssistantTurn(props) {
-          const t = useT()
-          return h('div', { className: 'bm-turn', 'data-streaming': props.turn.streaming === true },
-            h('div', { className: 'bm-turn-who' },
-              h(BotAvatarBadge, { bot: props.bot, size: 'xs' }),
-              h('span', { className: 'bm-turn-name' }, props.bot.name)),
-            h('div', { className: 'bm-turn-body' },
-              props.turn.blocks.map((block, index) => block.kind === 'reasoning'
-                ? h(ReasoningRow, { key: `r${index}`, text: block.text, running: props.turn.streaming === true && index === props.turn.blocks.length - 1 })
-                : block.kind === 'tool'
-                  ? h(ToolCallRow, { key: `t${index}`, call: block.call, name: block.name })
-                  : h('div', { key: `x${index}`, className: 'bm-assistant-text' },
-                    h(MarkdownText, { text: block.text }),
-                    props.turn.streaming === true && index === props.turn.blocks.length - 1
-                      ? h('span', { className: 'bm-cursor' })
-                      : null))))
+          return h('div', { className: 'bm-turn', 'data-streaming': props.turn.streaming === true ? 'true' : undefined },
+            props.turn.blocks.map((block, index) => block.kind === 'reasoning'
+              ? h(ReasoningRow, { key: `r${index}`, text: block.text, running: props.turn.streaming === true && index === props.turn.blocks.length - 1 })
+              : block.kind === 'tool'
+                ? h(ToolCallRow, { key: `t${index}`, call: block.call, name: block.name })
+                : h('div', { key: `x${index}`, className: 'bm-assistant-text' }, h(MarkdownText, { text: block.text }))))
         }
+
         function ChatPane(props) {
           const t = useT()
           const [tab, setTab] = useState('chat')
@@ -4321,8 +4593,11 @@ window.__ModuleLoader__.load({
           const [busy, setBusy] = useState(false)
           const [images, setImages] = useState([])
           const [dragOver, setDragOver] = useState(false)
-          const [retainKey, setRetainKey] = useState(0)
           const [echoed, setEchoed] = useState([])
+          const [feed, setFeed] = useState([])
+          const [feedReady, setFeedReady] = useState(false)
+          const [feedError, setFeedError] = useState('')
+          const [elapsed, setElapsed] = useState(0)
           const imagesRef = useRef([])
           imagesRef.current = images
           const attachRef = useRef(null)
@@ -4387,7 +4662,6 @@ window.__ModuleLoader__.load({
             })
             setError('')
           }
-
           const uploadImage = async (file) => {
             const response = await fetch('/botmode/api/image', {
               method: 'POST',
@@ -4406,45 +4680,202 @@ window.__ModuleLoader__.load({
             return payload.attachment
           }
           const logRef = useRef(null)
-          // Sending never depends on this binding: the Host owns the turn FIFO.
-          // A failed binding only hides the local transcript, so keep the reason
-          // around and offer one explicit re-attempt.
-          const retained = useMemo(() => {
-            try {
-              return { reference: sessions.retain(props.sessionId, { source: 'botmode.chat' }), error: '' }
-            } catch (failure) {
-              return { reference: null, error: (failure && failure.message) || String(failure) }
-            }
-          }, [props.sessionId, retainKey])
-          const reference = retained.reference
-          const retainError = retained.error
-          useEffect(() => () => { if (reference) reference.release() }, [reference])
-          const binding = reference ? reference.binding : null
-          const session = binding ? binding.session : null
-          const subscribeSession = useMemo(
-            () => (session ? (listener => session.subscribe(listener)) : NOOP_SUBSCRIBE),
-            [session],
-          )
-          const getSessionSnap = useMemo(
-            () => (session ? (() => session.getSnapshot()) : GET_ERROR_SESSION_SNAP),
-            [session],
-          )
-          const subscribeEvents = useMemo(
-            () => (binding ? (listener => binding.eventSource.subscribe(listener)) : NOOP_SUBSCRIBE),
-            [binding],
-          )
-          const getEventsSnap = useMemo(
-            () => (binding ? (() => binding.eventSource.getSnapshot()) : GET_EMPTY_EVENT_SNAP),
-            [binding],
-          )
-          const snapshot = useSyncExternalStore(subscribeSession, getSessionSnap)
-          const events = useSyncExternalStore(subscribeEvents, getEventsSnap)
-          const turns = useMemo(() => buildTranscript(events.entries), [events])
           const stickRef = useRef(true)
+          const liveRef = useRef({ source: null, cursor: -1, last: 0, chunks: [], chunksTotal: 0, focusAt: 0 })
+          useEffect(() => {
+            const node = logRef.current
+            if (!node) return
+            node.scrollTop = node.scrollHeight
+          }, [])
+          const running = Boolean(props.bot.running)
+          // The Host owns this Bot Session, so the pane reads a Host-relayed event
+          // log instead of the Client Session service: one HTTP snapshot on mount,
+          // then the SSE feed for durable events and streamed chunks.
+          const applyFeed = useCallback((list, cursor) => {
+            liveRef.current.last = Date.now()
+            if (Number.isInteger(cursor)) liveRef.current.cursor = cursor
+            setFeed(list)
+            setFeedReady(true)
+            setFeedError('')
+          }, [])
+          const appendFeed = useCallback((entry) => {
+            liveRef.current.last = Date.now()
+            const seq = entry && entry.event && Number.isInteger(entry.event.seq) ? entry.event.seq : -1
+            if (seq >= 0) {
+              if (seq <= liveRef.current.cursor) return
+              liveRef.current.cursor = seq
+            }
+            setFeed(current => (current.length > 4000 ? current.slice(-3000).concat(entry) : current.concat(entry)))
+          }, [])
+          const refreshFeed = useCallback(async (silent) => {
+            try {
+              const response = await fetch(`/botmode/api/events?botId=${encodeURIComponent(props.bot.id)}&limit=1400`, {
+                credentials: 'include',
+                cache: 'no-store',
+              })
+              let payload = null
+              try { payload = await response.json() } catch (_error) { payload = null }
+              if (!response.ok || !payload || payload.ok !== true) {
+                throw new Error((payload && payload.error) || `History answered ${response.status}`)
+              }
+              if (payload.sessionId === '') {
+                liveRef.current.last = Date.now()
+                setFeedReady(true)
+                return
+              }
+              applyFeed(Array.isArray(payload.entries) ? payload.entries : [], payload.cursor)
+            } catch (failure) {
+              liveRef.current.last = Date.now()
+              if (!silent) setFeedError((failure && failure.message) || String(failure))
+            }
+          }, [props.bot.id, applyFeed])
+          const connectLive = useCallback(() => {
+            const current = liveRef.current.source
+            if (current) {
+              try { current.close() } catch (_error) { /* already closed */ }
+              liveRef.current.source = null
+            }
+            liveRef.current.chunks = []
+            if (typeof window.EventSource !== 'function') return
+            let source
+            try {
+              source = new window.EventSource(`/botmode/api/live?botId=${encodeURIComponent(props.bot.id)}`)
+            } catch (_error) {
+              return
+            }
+            liveRef.current.source = source
+            const touch = () => { liveRef.current.last = Date.now() }
+            const readFrame = (message) => {
+              try { return JSON.parse(message.data) } catch (_error) { return null }
+            }
+            source.addEventListener('hello', () => {
+              touch()
+              setFeedError('')
+            })
+            source.addEventListener('ping', touch)
+            source.addEventListener('snapshot-begin', () => {
+              touch()
+              liveRef.current.chunks = []
+              liveRef.current.chunksTotal = 0
+            })
+            source.addEventListener('snapshot-chunk', (message) => {
+              touch()
+              const payload = readFrame(message)
+              if (!payload || !Array.isArray(payload.entries)) return
+              for (const entry of payload.entries) liveRef.current.chunks.push(entry)
+              if (Number.isInteger(payload.total)) liveRef.current.chunksTotal = payload.total
+            })
+            source.addEventListener('snapshot-end', (message) => {
+              touch()
+              const payload = readFrame(message)
+              const list = liveRef.current.chunks.slice()
+              liveRef.current.chunks = []
+              const cursor = payload && Number.isInteger(payload.cursor) ? payload.cursor : -1
+              // A stream opened before the Session existed answers with an empty
+              // snapshot; keep whatever the HTTP snapshot already showed instead
+              // of blanking the transcript for that moment.
+              if (list.length === 0 && cursor < 0) return
+              applyFeed(list, cursor)
+            })
+            // Older Hosts send the whole log in one frame; accept both.
+            source.addEventListener('snapshot', (message) => {
+              touch()
+              const payload = readFrame(message)
+              if (!payload || !Array.isArray(payload.entries)) return
+              if (payload.entries.length === 0 && !Number.isInteger(payload.cursor)) return
+              applyFeed(payload.entries, payload.cursor)
+            })
+            const append = (message) => {
+              const entry = readFrame(message)
+              if (!entry || !entry.event) return
+              appendFeed(entry)
+            }
+            source.addEventListener('durable', append)
+            source.addEventListener('frame', append)
+            source.addEventListener('error', () => {
+              if (liveRef.current.source !== source) return
+              setFeedError(t('chat.liveRetry'))
+            })
+          }, [props.bot.id, applyFeed, appendFeed, t])
+          useEffect(() => {
+            setFeed([])
+            setFeedReady(false)
+            setFeedError('')
+            liveRef.current = { source: null, cursor: -1, last: 0, chunks: [], chunksTotal: 0, focusAt: 0 }
+            void refreshFeed(true)
+            connectLive()
+            return () => {
+              const source = liveRef.current.source
+              if (source) {
+                try { source.close() } catch (_error) { /* already closed */ }
+                liveRef.current.source = null
+              }
+            }
+          }, [refreshFeed, connectLive])
+          // Keep the transcript honest without any manual refresh: reconnect a
+          // dead stream, poll the snapshot while tokens arrive, and re-read when
+          // the tab is looked at again.
+          useEffect(() => {
+            const tick = () => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+              const source = liveRef.current.source
+              const now = Date.now()
+              if (!source || source.readyState === 2) {
+                connectLive()
+                void refreshFeed(true)
+                return
+              }
+              if (running && now - liveRef.current.last > 3000) void refreshFeed(true)
+            }
+            const id = window.setInterval(tick, 2000)
+            const onVisible = () => {
+              if (document.visibilityState !== 'visible') return
+              const source = liveRef.current.source
+              if (!source || source.readyState === 2) connectLive()
+              void refreshFeed(true)
+            }
+            const onFocus = () => {
+              if (Date.now() - liveRef.current.focusAt < 4000) return
+              liveRef.current.focusAt = Date.now()
+              void refreshFeed(true)
+            }
+            document.addEventListener('visibilitychange', onVisible)
+            window.addEventListener('focus', onFocus)
+            return () => {
+              window.clearInterval(id)
+              document.removeEventListener('visibilitychange', onVisible)
+              window.removeEventListener('focus', onFocus)
+            }
+          }, [running, connectLive, refreshFeed])
+          // The Bot page already polls its state; a changed reply or turn stamp is
+          // the cheapest possible "something settled" signal for the transcript.
+          useEffect(() => {
+            if (!feedReady) return
+            void refreshFeed(true)
+          }, [props.bot.lastTurnAt, props.bot.lastReply])
+          const wasRunning = useRef(running)
+          useEffect(() => {
+            if (wasRunning.current === running) return
+            wasRunning.current = running
+            void refreshFeed(true)
+            if (!running) {
+              const id = window.setTimeout(() => { void refreshFeed(true) }, 500)
+              return () => window.clearTimeout(id)
+            }
+          }, [running, refreshFeed])
+          useEffect(() => {
+            if (!running) { setElapsed(0); return }
+            const started = Date.parse(props.bot.lastTurnAt) || Date.now()
+            const update = () => setElapsed(Math.max(0, Math.floor((Date.now() - started) / 1000)))
+            update()
+            const id = window.setInterval(update, 1000)
+            return () => window.clearInterval(id)
+          }, [running, props.bot.lastTurnAt])
+          const turns = useMemo(() => buildTranscript(feed), [feed])
           useEffect(() => {
             const node = logRef.current
             if (node && stickRef.current) node.scrollTop = node.scrollHeight
-          }, [events.revision, snapshot.running])
+          }, [feed, snapshotTurns, running])
           useEffect(() => {
             if (props.onSeen) props.onSeen()
           }, [props.sessionId])
@@ -4454,83 +4885,13 @@ window.__ModuleLoader__.load({
             if (!last) return
             const text = last.blocks.filter(block => block.kind === 'text').map(block => block.text).join('\n')
             if (text !== '') props.onActivity(text)
-          }, [events.revision])
-          // Without a bound transcript the Host stays the only live source: mirror
-          // its running flag and echo this turn's text so the turn is still visible.
-          const running = session ? Boolean(snapshot.running) : Boolean(props.bot.running)
-          useEffect(() => { if (session) setEchoed([]) }, [session])
-          // A Bot Session lives under the Bot's own directory, so the Client's
-          // Session list never carries it and `sessions.retain()` refuses it.
-          // The Host owns the events, so it folds that log for this pane instead.
-          // The Host relays this Bot's Session over SSE: a snapshot of the log, then
-          // durable events and the model's streamed chunks as they happen. The
-          // transcript builder is the same one the bound live view uses.
-          const [entries, setEntries] = useState([])
-          const [historyLoaded, setHistoryLoaded] = useState(false)
-          const [historyError, setHistoryError] = useState('')
-          const sourceRef = useRef(null)
-          const openLive = useCallback(() => {
-            if (sourceRef.current) {
-              sourceRef.current.close()
-              sourceRef.current = null
-            }
-            if (typeof window.EventSource !== 'function') {
-              setHistoryError('this browser has no EventSource')
-              return
-            }
-            const source = new window.EventSource(`/botmode/api/live?botId=${encodeURIComponent(props.bot.id)}`)
-            sourceRef.current = source
-            source.addEventListener('snapshot', (message) => {
-              try {
-                const payload = JSON.parse(message.data)
-                if (!payload || !Array.isArray(payload.entries)) return
-                setHistoryError('')
-                setHistoryLoaded(true)
-                setEntries(payload.entries)
-              } catch (_error) {
-                // A malformed frame keeps the last good snapshot on screen.
-              }
-            })
-            const append = (message) => {
-              try {
-                const entry = JSON.parse(message.data)
-                if (!entry || !entry.event) return
-                setEntries(current => (current.length > 4000 ? current.slice(-3000).concat(entry) : current.concat(entry)))
-              } catch (_error) {
-                // Ignore one broken frame rather than dropping the transcript.
-              }
-            }
-            source.addEventListener('durable', append)
-            source.addEventListener('frame', append)
-            source.addEventListener('error', () => {
-              // EventSource retries by itself; say so instead of showing empty.
-              if (sourceRef.current === source) setHistoryError(t('chat.liveRetry'))
-            })
-          }, [props.bot.id, t])
-          useEffect(() => {
-            setEntries([])
-            setHistoryLoaded(false)
-            setHistoryError('')
-            openLive()
-            return () => {
-              if (sourceRef.current) {
-                sourceRef.current.close()
-                sourceRef.current = null
-              }
-            }
-          }, [openLive])
-          const historyTurns = useMemo(() => (session === null ? buildTranscript(entries) : []), [entries, session])
-          // Keep the pane pinned while tokens arrive.
-          useEffect(() => {
-            const node = logRef.current
-            if (node && stickRef.current) node.scrollTop = node.scrollHeight
-          }, [entries])
+          }, [feed])
           // The log already holds what was just echoed; drop those repeats.
           useEffect(() => {
-            if (historyTurns.length === 0) return
-            const recent = new Set(historyTurns.filter(turn => turn.kind === 'user').slice(-16).map(turn => turn.text))
+            if (turns.length === 0) return
+            const recent = new Set(turns.filter(turn => turn.kind === 'user').slice(-16).map(turn => turn.text))
             setEchoed(current => (current.length === 0 ? current : current.filter(item => !recent.has(item.text))))
-          }, [historyTurns])
+          }, [turns])
           const send = async (event) => {
             if (event && typeof event.preventDefault === 'function') event.preventDefault()
             const value = text.trim()
@@ -4551,32 +4912,22 @@ window.__ModuleLoader__.load({
               releaseImages(images)
               setImages([])
               setText('')
-              if (session === null && value !== '') setEchoed(current => [...current, { id: newId(), text: value, at: Date.now() }])
+              if (value !== '') setEchoed(current => [...current, { id: newId(), text: value, at: Date.now() }])
               if (inputRef.current) inputRef.current.focus()
+              void refreshFeed(true)
+              window.setTimeout(() => { void refreshFeed(true) }, 900)
             } catch (failure) {
               setError(failure && failure.message ? failure.message : String(failure))
             } finally {
               setBusy(false)
             }
           }
-          const rotateApp = async () => {
-            setError('')
-            setBusy(t('remote.rotating'))
-            try {
-              const next = await hostCommand('remote.rotateApp')
-              setData(next)
-              if (next && next.rotated) flash(t('remote.rotatedApp'))
-              else if (next && next.error === 'app-bridge-disabled') setError(t('remote.appDisabled'))
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
           const stop = async () => {
             try { await hostCommand('bot.stop', { botId: props.bot.id }) } catch (_failure) { /* the turn may already be settling */ }
           }
+          const elapsedText = elapsed < 60
+            ? `${elapsed}s`
+            : `${Math.floor(elapsed / 60)}分${String(elapsed % 60).padStart(2, '0')}秒`
           const head = h('header', { className: 'bm-chat-head' },
             h(BotAvatarBadge, { bot: props.bot, size: 'sm' }),
             h('div', { className: 'bm-chat-title' },
@@ -4603,9 +4954,9 @@ window.__ModuleLoader__.load({
               }, props.railOpen ? '◫' : '◨')
               : null)
           if (tab === 'detail') {
-            return h('div', { className: 'bm-chat' }, head, h('div', { className: 'bm-detail-col' }, props.detail))
+            return h('div', { className: 'bm-chat bm-chat-dm' }, head, h('div', { className: 'bm-detail-col' }, props.detail))
           }
-          return h('div', { className: 'bm-chat' },
+          return h('div', { className: 'bm-chat bm-chat-dm' },
             head,
             h('div', {
               className: 'bm-log', ref: logRef,
@@ -4614,52 +4965,30 @@ window.__ModuleLoader__.load({
                 stickRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48
               },
             },
-              turns.length === 0 && echoed.length === 0 && historyTurns.length === 0 && !running && (session !== null || historyLoaded)
-                ? h('div', { className: 'bm-chat-empty' }, t('chat.empty', { name: props.bot.name }))
-                : null,
-              session && snapshot.hasMore
-                ? h('button', { className: 'bm-btn small', style: { alignSelf: 'center' }, onClick: () => { if (session) void session.loadOlder() } }, t('chat.older'))
-                : null,
-              turns.map(turn => turn.kind === 'user'
-                ? h('div', { key: turn.key, className: 'bm-msg bm-msg-user' }, turn.text)
-                : turn.kind === 'error'
-                  ? h('div', { key: turn.key, className: 'bm-turn-error' }, turn.text)
-                  : turn.kind === 'notice'
-                    ? h('div', { key: turn.key, className: 'bm-turn-notice' }, t('chat.stopped'))
-                    : h(AssistantTurn, { key: turn.key, turn, bot: props.bot })),
-              session === null && historyTurns.length > 0
-                ? h('div', { className: 'bm-history' },
-                  historyTurns.map(turn => turn.kind === 'user'
-                    ? h('div', { key: turn.key, className: 'bm-msg bm-msg-user' },
-                      turn.text,
-                      turn.images > 0
-                        ? h('span', { className: 'bm-msg-badge' }, t('chat.imageCount', { count: turn.images }))
-                        : null)
-                    : turn.kind === 'error'
-                      ? h('div', { key: turn.key, className: 'bm-turn-error' }, turn.text)
-                      : turn.kind === 'notice'
-                        ? h('div', { key: turn.key, className: 'bm-turn-notice' }, t('chat.stopped'))
-                        : h(AssistantTurn, { key: turn.key, turn, bot: props.bot })))
-                : null,
-              session === null
-                ? echoed.filter(item => !historyTurns.some(turn => turn.kind === 'user' && turn.text === item.text))
-                  .map(item => h('div', { key: item.id, className: 'bm-msg bm-msg-user' }, item.text))
-                : null,
-              session === null && historyTurns.length > 0
-                ? h('div', { className: 'bm-history-note', 'data-error': historyError !== '' ? 'true' : undefined },
-                  h('button', { type: 'button', className: 'bm-btn small', onClick: () => openLive() }, t('chat.historyRefresh')),
-                  historyError !== ''
-                    ? h('span', null, historyError)
-                    : null)
-                : null,
-              session === null && props.bot.lastReply && historyTurns.length === 0
-                ? h('details', { className: 'bm-host-reply' },
-                  h('summary', null, t('chat.hostReply')),
-                  h('div', { className: 'bm-host-reply-body' }, h(MarkdownText, { text: props.bot.lastReply })))
-                : null,
-              running && turns.every(turn => turn.kind !== 'assistant' || turn.streaming !== true)
-                ? h('div', { className: 'bm-tail' }, h('span', { className: 'bm-spin' }), h('span', { className: 'bm-tail-text' }, t('chat.tail')))
-                : null),
+              h('div', { className: 'bm-flow' },
+                turns.length === 0 && echoed.length === 0 && !running && feedReady
+                  ? h('div', { className: 'bm-chat-empty' }, t('chat.empty', { name: props.bot.name }))
+                  : null,
+                turns.map(turn => turn.kind === 'user'
+                  ? h('div', { key: turn.key, className: 'bm-msg bm-msg-user' }, turn.text,
+                    turn.images > 0 ? h('span', { className: 'bm-msg-badge' }, t('chat.imageCount', { count: turn.images })) : null)
+                  : turn.kind === 'error'
+                    ? h('div', { key: turn.key, className: 'bm-turn-error' }, turn.text)
+                    : turn.kind === 'notice'
+                      ? h('div', { key: turn.key, className: 'bm-turn-notice' }, t('chat.stopped'))
+                      : h(AssistantTurn, { key: turn.key, turn, bot: props.bot })),
+                echoed.filter(item => !turns.some(turn => turn.kind === 'user' && turn.text === item.text))
+                  .map(item => h('div', { key: item.id, className: 'bm-msg bm-msg-user' }, item.text)),
+                running
+                  ? h('div', { className: 'bm-run', role: 'status' },
+                    h('span', { className: 'bm-run-icon' }, h('span', { className: 'bm-spin' })),
+                    h('span', { className: 'bm-run-text' }, t('chat.runningFor', { time: elapsedText })),
+                    h('span', { className: 'bm-run-dots', 'aria-hidden': true }, '···'))
+                  : null,
+                feedError !== '' && !running
+                  ? h('div', { className: 'bm-feed-note' }, feedError)
+                  : null))
+            ,
             error ? h('div', { className: 'bm-error bm-chat-error' }, error) : null,
             h('form', {
               className: 'bm-compose bm-compose-col',
@@ -5564,6 +5893,10 @@ window.__ModuleLoader__.load({
             prefetchEnabled: true,
             syncEnabled: true,
             syncGroupRooms: true,
+            autoReflectionEnabled: true,
+            reflectionOnTurnEnd: true,
+            reflectionContextTokenThreshold: 120000,
+            reflectionGroupRooms: false,
             health: null,
             providers: [],
             catalog: [],
@@ -5573,6 +5906,10 @@ window.__ModuleLoader__.load({
           const [prefetchEnabled, setPrefetchEnabled] = useState(memory.prefetchEnabled !== false)
           const [syncEnabled, setSyncEnabled] = useState(memory.syncEnabled !== false)
           const [syncGroupRooms, setSyncGroupRooms] = useState(memory.syncGroupRooms !== false)
+          const [autoReflectionEnabled, setAutoReflectionEnabled] = useState(memory.autoReflectionEnabled !== false)
+          const [reflectionOnTurnEnd, setReflectionOnTurnEnd] = useState(memory.reflectionOnTurnEnd !== false)
+          const [reflectionThreshold, setReflectionThreshold] = useState(Number(memory.reflectionContextTokenThreshold ?? 120000))
+          const [reflectionGroupRooms, setReflectionGroupRooms] = useState(memory.reflectionGroupRooms === true)
           const [expandedId, setExpandedId] = useState('')
           const [cfgDrafts, setCfgDrafts] = useState({})
           const [installSource, setInstallSource] = useState('')
@@ -5589,7 +5926,11 @@ window.__ModuleLoader__.load({
             setPrefetchEnabled(memory.prefetchEnabled !== false)
             setSyncEnabled(memory.syncEnabled !== false)
             setSyncGroupRooms(memory.syncGroupRooms !== false)
-          }, [memory.teamId, memory.userId, memory.prefetchEnabled, memory.syncEnabled, memory.syncGroupRooms])
+            setAutoReflectionEnabled(memory.autoReflectionEnabled !== false)
+            setReflectionOnTurnEnd(memory.reflectionOnTurnEnd !== false)
+            setReflectionThreshold(Number(memory.reflectionContextTokenThreshold ?? 120000))
+            setReflectionGroupRooms(memory.reflectionGroupRooms === true)
+          }, [memory.teamId, memory.userId, memory.prefetchEnabled, memory.syncEnabled, memory.syncGroupRooms, memory.autoReflectionEnabled, memory.reflectionOnTurnEnd, memory.reflectionContextTokenThreshold, memory.reflectionGroupRooms])
 
           const runAction = async (fn, successMsg = '') => {
             setBusy(true)
@@ -5690,6 +6031,26 @@ window.__ModuleLoader__.load({
                 h('label', null,
                   h('input', { type: 'checkbox', checked: syncGroupRooms, onChange: e => setSyncGroupRooms(e.target.checked) }),
                   t('memory.syncRooms'))),
+              h('div', { className: 'bm-mem-checks' },
+                h('label', null,
+                  h('input', { type: 'checkbox', checked: autoReflectionEnabled, onChange: e => setAutoReflectionEnabled(e.target.checked) }),
+                  t('memory.autoReflection')),
+                h('label', null,
+                  h('input', { type: 'checkbox', checked: reflectionOnTurnEnd, disabled: !autoReflectionEnabled, onChange: e => setReflectionOnTurnEnd(e.target.checked) }),
+                  t('memory.reflectionOnTurnEnd')),
+                h('label', null,
+                  h('input', { type: 'checkbox', checked: reflectionGroupRooms, disabled: !autoReflectionEnabled, onChange: e => setReflectionGroupRooms(e.target.checked) }),
+                  t('memory.reflectionRooms'))),
+              h('label', { className: 'bm-label' }, t('memory.reflectionThreshold'),
+                h('input', {
+                  className: 'bm-input', type: 'number', min: 0, step: 10000,
+                  value: reflectionThreshold, disabled: !autoReflectionEnabled,
+                  onChange: e => setReflectionThreshold(Math.max(0, Number(e.target.value) || 0)),
+                })),
+              h('p', { className: 'bm-form-hint' }, t('memory.reflectionHint')),
+              memory.reflection && (memory.reflection.running > 0 || memory.reflection.queued > 0 || memory.reflection.retrying > 0)
+                ? h('p', { className: 'bm-muted' }, `Reflection: ${memory.reflection.running || 0} running · ${memory.reflection.queued || 0} queued · ${memory.reflection.retrying || 0} retrying`)
+                : null,
               h('div', { className: 'bm-form-actions' },
                 h('button', {
                   type: 'button', className: 'bm-btn primary small', disabled: busy,
@@ -5699,6 +6060,10 @@ window.__ModuleLoader__.load({
                     prefetchEnabled,
                     syncEnabled,
                     syncGroupRooms,
+                    autoReflectionEnabled,
+                    reflectionOnTurnEnd,
+                    reflectionContextTokenThreshold: reflectionThreshold,
+                    reflectionGroupRooms,
                   }), t('memory.saved')),
                 }, t('memory.saveSettings')))),
 
@@ -6260,7 +6625,7 @@ window.__ModuleLoader__.load({
             responseFormat: { enabled: true, extendedMarkdown: true, diagramsAndMath: true, artifacts: true, structuredCards: true, multimodal: true },
             groupChat: { defaultTokenLimit: 0, defaultIdleRoundLimit: 5, enableSoftLock: true, enableErrorProbe: true, autoProgressReview: true, showActivityStrip: false },
             governance: { requireApprovalForBotCrud: true, defaultDailyTokenLimit: 0, protectExternalWrites: false },
-            notifications: { enabled: false, desktopNotifications: true, webhookUrl: '', format: 'generic', secret: '', onApproval: true, onScreenHelp: true, onRoomComplete: true, onBudgetExceeded: true, onRoutineError: true },
+            notifications: { enabled: false, desktopNotifications: true, webhookUrl: '', format: 'generic', secret: '', onApproval: true, onScreenHelp: true, onRoomComplete: true, onBudgetExceeded: true, onRoutineError: true, onRoutineComplete: true },
           }
 
           const [botId, setBotId] = useState(props.initialBotId || (bots[0] && bots[0].id) || '')
@@ -6293,7 +6658,7 @@ window.__ModuleLoader__.load({
           const [rf, setRf] = useState(appSettings.responseFormat)
           const [gc, setGc] = useState(appSettings.groupChat)
           const [gov, setGov] = useState(appSettings.governance || { requireApprovalForBotCrud: true, defaultDailyTokenLimit: 0, protectExternalWrites: false })
-          const [notif, setNotif] = useState(appSettings.notifications || { enabled: false, desktopNotifications: true, webhookUrl: '', format: 'generic', secret: '', onApproval: true, onScreenHelp: true, onRoomComplete: true, onBudgetExceeded: true, onRoutineError: true })
+          const [notif, setNotif] = useState(appSettings.notifications || { enabled: false, desktopNotifications: true, webhookUrl: '', format: 'generic', secret: '', onApproval: true, onScreenHelp: true, onRoomComplete: true, onBudgetExceeded: true, onRoutineError: true, onRoutineComplete: true })
 
           // MCP form state
           const [mcpForm, setMcpForm] = useState({ name: '', transport: 'stdio', command: '', argsText: '', url: '', envText: '', disabled: false })
@@ -6747,6 +7112,7 @@ window.__ModuleLoader__.load({
                       ['onRoomComplete', 'Room Complete'],
                       ['onBudgetExceeded', 'Budget Exceeded'],
                       ['onRoutineError', 'Routine Error'],
+                      ['onRoutineComplete', 'Routine Completion'],
                     ].map(([k, lbl]) => h('button', {
                       key: k, type: 'button', className: 'bm-pick', 'data-on': notif[k] !== false,
                       onClick: () => setNotif({ ...notif, [k]: notif[k] === false }),
@@ -7970,6 +8336,272 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', className: 'bm-btn primary', disabled: busy, onClick: () => void shrinkAndRelease() }, t('screen.helpRelease')))))
         }
 
+        /* ---- Routine schedule helpers -------------------------------------------------------
+           The rail card and the create form share these so nobody has to type cron by hand:
+           the form speaks "every day / weekly / one date / run count" and these turn that into
+           the Host's schedule object, a readable summary, and a next-run preview. */
+        const routinePad2 = (value) => String(value).padStart(2, '0')
+
+        const routineZone = (() => {
+          try {
+            return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
+          } catch (_error) {
+            return 'Asia/Shanghai'
+          }
+        })()
+
+        const routineStamp = (value) => {
+          const date = value instanceof Date ? value : new Date(value)
+          if (!Number.isFinite(date.getTime())) return ''
+          const now = new Date()
+          const clock = `${routinePad2(date.getHours())}:${routinePad2(date.getMinutes())}`
+          const day = `${routinePad2(date.getMonth() + 1)}-${routinePad2(date.getDate())}`
+          return date.getFullYear() === now.getFullYear() ? `${day} ${clock}` : `${date.getFullYear()}-${day} ${clock}`
+        }
+
+        const routineCronFields = (cron) => {
+          const fields = String(cron || '').trim().split(/\s+/)
+          return fields.length === 5 ? fields : null
+        }
+
+        const routineClockOf = (cron) => {
+          const fields = routineCronFields(cron)
+          if (!fields) return ''
+          const [minute, hour] = fields
+          if (!/^\d{1,2}$/.test(minute) || !/^\d{1,2}$/.test(hour)) return ''
+          return `${routinePad2(Number(hour))}:${routinePad2(Number(minute))}`
+        }
+
+        const routineWeekdayList = (field) => {
+          const list = []
+          for (const chunk of String(field || '').split(',')) {
+            const range = /^(\d)-(\d)$/.exec(chunk.trim())
+            if (range) {
+              for (let day = Number(range[1]); day <= Number(range[2]); day += 1) list.push(day)
+              continue
+            }
+            if (/^\d$/.test(chunk.trim())) list.push(Number(chunk))
+          }
+          return [...new Set(list)].sort((left, right) => left - right)
+        }
+
+        const routineWeekdayText = (field, t) => routineWeekdayList(field)
+          .map(day => t(`routine.wd${day}`))
+          .join(' ')
+
+        /** Readable summary of a stored routine: "每天 14:10", "每周 周一 周三 09:00", "单次 12-01 14:10". */
+        const routineSummary = (routine, t) => {
+          const schedule = routine && routine.schedule && typeof routine.schedule === 'object' ? routine.schedule : {}
+          const kind = schedule.kind || (routine && routine.cron ? 'cron' : '')
+          if (kind === 'at' && schedule.at) return `${t('routine.once')} · ${routineStamp(schedule.at)}`
+          if (kind === 'every' && Number(schedule.everyMs) > 0) {
+            const minutes = Math.max(1, Math.round(Number(schedule.everyMs) / 60_000))
+            if (minutes % 1440 === 0) return t('routine.everyDays', { n: minutes / 1440 })
+            if (minutes % 60 === 0) return t('routine.everyHours', { n: minutes / 60 })
+            return t('routine.everyMinutes', { n: minutes })
+          }
+          const cron = (kind === 'cron' ? schedule.cron : '') || (routine && routine.cron) || ''
+          const fields = routineCronFields(cron)
+          const clock = routineClockOf(cron)
+          if (!fields || clock === '') return cron || '—'
+          const [, , dom, , dow] = fields
+          if (dom === '*' && dow === '*') return t('routine.summaryDaily', { time: clock })
+          if (dom === '*' && dow !== '*') return t('routine.summaryWeekly', { days: routineWeekdayText(dow, t), time: clock })
+          if (dom !== '*' && dow === '*') return t('routine.summaryMonthly', { dom, time: clock })
+          return cron
+        }
+
+        const routineBadge = (routine, t) => {
+          if (routine.enabled) return { state: 'active', label: t('routine.badgeActive') }
+          if (routine.pausedReason === 'completed') return { state: 'done', label: t('routine.badgeDone') }
+          return { state: 'paused', label: t('routine.badgePaused') }
+        }
+
+        const routineTodayISO = () => {
+          const now = new Date()
+          return `${now.getFullYear()}-${routinePad2(now.getMonth() + 1)}-${routinePad2(now.getDate())}`
+        }
+
+        /**
+         * The manual routine form: name, instruction, schedule (每天 / 每周 / 指定日期 / cron) and an
+         * optional run count (blank = unlimited). `onSubmit` receives the exact Host payload —
+         * { name, prompt, schedule, tz, repeat } — and `onPreview` the next-run preview.
+         */
+        function RoutineComposer(props) {
+          const t = useT()
+          const initial = props.initial || null
+          const [name, setName] = useState(initial ? initial.name : '')
+          const [prompt, setPrompt] = useState(initial ? initial.prompt : '')
+          const [freq, setFreq] = useState('daily')
+          const [days, setDays] = useState([new Date().getDay()])
+          const [date, setDate] = useState(routineTodayISO())
+          const [time, setTime] = useState('09:00')
+          const [cronText, setCronText] = useState('0 9 * * 1-5')
+          const [runs, setRuns] = useState('')
+          const [preview, setPreview] = useState(null)
+          const [error, setError] = useState('')
+          const [busy, setBusy] = useState(false)
+
+          const draft = useMemo(() => {
+            const clock = /^(\d{1,2}):(\d{2})$/.exec(time)
+            const hour = clock ? Number(clock[1]) : NaN
+            const minute = clock ? Number(clock[2]) : NaN
+            const clockOk = Number.isFinite(hour) && Number.isFinite(minute) && hour <= 23 && minute <= 59
+            let schedule = null
+            let problem = ''
+            if (freq === 'cron') {
+              if (!routineCronFields(cronText)) problem = t('routine.errCron')
+              else schedule = { kind: 'cron', cron: String(cronText).trim().replace(/\s+/g, ' '), tz: routineZone }
+            } else if (freq === 'once') {
+              const when = new Date(`${date}T${routinePad2(hour)}:${routinePad2(minute)}:00`)
+              if (!clockOk) problem = t('routine.errTime')
+              else if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(when.getTime())) problem = t('routine.errDate')
+              else if (when.getTime() <= Date.now()) problem = t('routine.errPast')
+              else schedule = { kind: 'at', at: `${date} ${routinePad2(hour)}:${routinePad2(minute)}`, tz: routineZone }
+            } else if (!clockOk) {
+              problem = t('routine.errTime')
+            } else if (freq === 'weekly' && days.length === 0) {
+              problem = t('routine.errDays')
+            } else {
+              const sorted = [...days].sort((left, right) => left - right)
+              schedule = {
+                kind: 'cron',
+                cron: freq === 'weekly' ? `${minute} ${hour} * * ${sorted.join(',')}` : `${minute} ${hour} * * *`,
+                tz: routineZone,
+              }
+            }
+            const trimmed = String(runs).trim()
+            const count = trimmed === '' ? null : Number(trimmed)
+            const countOk = count === null || (Number.isFinite(count) && count >= 1 && Math.trunc(count) === count)
+            if (!countOk) problem = problem || t('routine.errRuns')
+            return {
+              schedule: problem === '' ? schedule : null,
+              problem,
+              repeat: freq === 'once' ? null : (countOk ? count : null),
+            }
+          }, [freq, days, date, time, cronText, runs, t])
+
+          const previewKey = draft.schedule ? JSON.stringify(draft.schedule) : ''
+          useEffect(() => {
+            if (!previewKey || typeof props.onPreview !== 'function') {
+              setPreview(null)
+              return undefined
+            }
+            let alive = true
+            const timer = window.setTimeout(() => {
+              Promise.resolve()
+                .then(() => props.onPreview(JSON.parse(previewKey)))
+                .then((result) => { if (alive) setPreview(result || null) })
+                .catch(() => { if (alive) setPreview(null) })
+            }, 250)
+            return () => {
+              alive = false
+              window.clearTimeout(timer)
+            }
+          }, [previewKey])
+
+          const submit = async (event) => {
+            event.preventDefault()
+            if (busy) return
+            if (!name.trim()) { setError(t('routine.errName')); return }
+            if (!prompt.trim()) { setError(t('routine.errPrompt')); return }
+            if (draft.problem) { setError(draft.problem); return }
+            setBusy(true)
+            setError('')
+            try {
+              await props.onSubmit({
+                name: name.trim(),
+                prompt: prompt.trim(),
+                schedule: draft.schedule,
+                tz: routineZone,
+                repeat: draft.repeat,
+              })
+              setName('')
+              setPrompt('')
+              setRuns('')
+            } catch (failure) {
+              setError(failure && failure.message ? failure.message : String(failure))
+            } finally {
+              setBusy(false)
+            }
+          }
+
+          const freqOptions = [
+            ['daily', t('routine.freqDaily')],
+            ['weekly', t('routine.freqWeekly')],
+            ['once', t('routine.freqOnce')],
+            ['cron', t('routine.freqCron')],
+          ]
+          const nextRuns = preview && Array.isArray(preview.nextRuns)
+            ? preview.nextRuns.slice(0, 2).map(routineStamp).filter(Boolean)
+            : []
+          const note = draft.problem !== ''
+            ? draft.problem
+            : (nextRuns.length > 0 ? `${t('routine.previewNext')} ${nextRuns.join(' · ')}` : t('routine.previewNone'))
+          return h('form', { className: 'bm-rc-form', onSubmit: submit },
+            h('label', { className: 'bm-label' }, t('routine.name'),
+              h('input', {
+                className: 'bm-input', value: name, autoFocus: props.autoFocus === true,
+                placeholder: t('routine.namePlaceholder'), onChange: event => setName(event.target.value),
+              })),
+            h('label', { className: 'bm-label' }, t('routine.promptLabel'),
+              h('textarea', {
+                className: 'bm-input', rows: 3, value: prompt,
+                placeholder: t('routine.promptPlaceholder'), onChange: event => setPrompt(event.target.value),
+              })),
+            h('div', { className: 'bm-label' }, t('routine.repeat'),
+              h('div', { className: 'bm-seg bm-rc-seg' },
+                freqOptions.map(([value, label]) => h('button', {
+                  key: value, type: 'button', 'data-active': freq === value, onClick: () => setFreq(value),
+                }, label)))),
+            freq === 'weekly'
+              ? h('div', { className: 'bm-rc-wds' },
+                [1, 2, 3, 4, 5, 6, 0].map(day => h('button', {
+                  key: day,
+                  type: 'button',
+                  className: 'bm-rc-wd',
+                  'data-active': days.includes(day),
+                  title: t(`routine.wd${day}`),
+                  onClick: () => setDays(list => (list.includes(day)
+                    ? list.filter(item => item !== day)
+                    : [...list, day].sort((left, right) => left - right))),
+                }, t(`routine.wds${day}`))))
+              : null,
+            freq === 'cron'
+              ? h('label', { className: 'bm-label' }, t('routine.cron'),
+                h('input', {
+                  className: 'bm-input', value: cronText, placeholder: '0 9 * * 1-5',
+                  onChange: event => setCronText(event.target.value),
+                }))
+              : h('div', { className: 'bm-rc-row' },
+                freq === 'once'
+                  ? h('label', { className: 'bm-label' }, t('routine.date'),
+                    h('input', {
+                      className: 'bm-input', type: 'date', value: date, min: routineTodayISO(),
+                      onChange: event => setDate(event.target.value),
+                    }))
+                  : null,
+                h('label', { className: 'bm-label' }, t('routine.time'),
+                  h('input', {
+                    className: 'bm-input', type: 'time', value: time,
+                    onChange: event => setTime(event.target.value),
+                  }))),
+            h('label', { className: 'bm-label' }, `${t('routine.runs')} · ${t('routine.runsHint')}`,
+              h('input', {
+                className: 'bm-input', type: 'number', min: 1, step: 1, value: runs,
+                placeholder: t('routine.runsPlaceholder'), disabled: freq === 'once',
+                onChange: event => setRuns(String(event.target.value).replace(/[^\d]/g, '')),
+              })),
+            h('p', { className: 'bm-rc-preview', 'data-tone': draft.problem !== '' ? 'bad' : undefined }, note),
+            error ? h('div', { className: 'bm-error' }, error) : null,
+            h('div', { className: 'bm-rc-actions' },
+              h('button', { type: 'button', className: 'bm-btn small', onClick: props.onCancel }, t('form.cancel')),
+              h('button', {
+                type: 'submit', className: 'bm-btn small primary',
+                disabled: busy || !name.trim() || !prompt.trim(),
+              }, busy ? t('routine.creating') : t('routine.createBtn'))))
+        }
+
         function RightScreenPanel(props) {
           const t = useT()
           const { bot, screen, screenGateway, systemInfo, gatewayAvailable, routines, onCommand, onOpenTakeover, onRefreshHost, onOpenSystemSettings } = props
@@ -7979,9 +8611,7 @@ window.__ModuleLoader__.load({
           const [err, setErr] = useState('')
           const [files, setFiles] = useState([])
           const [creatingRoutine, setCreatingRoutine] = useState(false)
-          const [rName, setRName] = useState('')
-          const [rCron, setRCron] = useState('*/30 * * * *')
-          const [rPrompt, setRPrompt] = useState('')
+          const [confirmingDelete, setConfirmingDelete] = useState('')
           const fileInputRef = useRef(null)
 
           const screenState = (screen && screen.state) || 'STOPPED'
@@ -8069,29 +8699,21 @@ window.__ModuleLoader__.load({
             ? `/botmode/api/screen/preview?botId=${encodeURIComponent(bot.id)}&cached=1&onlyCached=1&t=${screenRev}`
             : ''
 
-          const saveNewRoutine = async (event) => {
-            event.preventDefault()
-            if (!rName.trim() || !rPrompt.trim()) return
-            setBusy(true)
+          const saveNewRoutine = async (draft) => {
             setErr('')
-            try {
-              await onCommand('routine.save', {
-                botId: bot.id,
-                name: rName.trim(),
-                cron: rCron.trim() || '*/30 * * * *',
-                schedule: rCron.trim() || '*/30 * * * *',
-                prompt: rPrompt.trim(),
-                enabled: true,
-              })
-              setCreatingRoutine(false)
-              setRName('')
-              setRPrompt('')
-            } catch (e) {
-              setErr(e && e.message ? e.message : String(e))
-            } finally {
-              setBusy(false)
-            }
+            await onCommand('routine.save', {
+              botId: bot.id,
+              name: draft.name,
+              prompt: draft.prompt,
+              schedule: draft.schedule,
+              tz: draft.tz,
+              policy: { repeat: draft.repeat },
+              enabled: true,
+            })
+            setCreatingRoutine(false)
           }
+
+          const previewRoutine = async (schedule) => onCommand('routine.preview', { schedule, tz: routineZone })
 
           const uploadScreenFile = async (file) => {
             if (!file || !bot) return
@@ -8258,13 +8880,13 @@ window.__ModuleLoader__.load({
                       onClick: () => setCreatingRoutine(v => !v),
                     }, creatingRoutine ? '×' : '+')),
                   creatingRoutine
-                    ? h('form', { className: 'bm-routine-form', onSubmit: saveNewRoutine },
-                      h('input', { className: 'bm-input', value: rName, placeholder: t('routine.name'), onChange: e => setRName(e.target.value), autoFocus: true }),
-                      h('input', { className: 'bm-input', value: rCron, placeholder: '*/30 * * * *', onChange: e => setRCron(e.target.value) }),
-                      h('textarea', { className: 'bm-input', rows: 3, value: rPrompt, placeholder: t('routine.prompt'), onChange: e => setRPrompt(e.target.value) }),
-                      h('div', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
-                        h('button', { type: 'button', className: 'bm-btn small', onClick: () => setCreatingRoutine(false) }, t('form.cancel')),
-                        h('button', { type: 'submit', className: 'bm-btn small primary', disabled: busy }, t('form.save'))))
+                    ? h(RoutineComposer, {
+                      bot,
+                      autoFocus: true,
+                      onSubmit: saveNewRoutine,
+                      onPreview: previewRoutine,
+                      onCancel: () => setCreatingRoutine(false),
+                    })
                     : null,
                   routines.length === 0 && !creatingRoutine
                     ? h('div', { className: 'bm-rail-empty' },
@@ -8276,15 +8898,53 @@ window.__ModuleLoader__.load({
                         onClick: () => setCreatingRoutine(true),
                       }, t('screen.routinesNew')))
                     : h('div', { className: 'bm-routine-list' },
-                      routines.map(rt => h('div', { key: rt.id, className: 'bm-routine' },
-                        h('div', { className: 'bm-routine-text' },
-                          h('span', { className: 'bm-routine-name' }, `${rt.origin?.kind === 'bot' ? '🤖 ' : ''}${rt.name}`),
-                          h('span', { className: 'bm-routine-meta' }, `${rt.cron}${rt.lastStatus ? ` · ${rt.lastStatus}` : ''}${rt.enabled ? '' : ` (${rt.pausedReason || 'paused'})`}`),
-                          h('span', { className: 'bm-routine-prompt' }, rt.prompt)),
-                        h('div', { className: 'bm-routine-actions' },
-                          h('button', { type: 'button', className: 'bm-btn small', onClick: () => void onCommand('routine.run', { routineId: rt.id }) }, t('routine.run')),
-                          h('button', { type: 'button', className: 'bm-btn small', onClick: () => void onCommand('routine.toggle', { routineId: rt.id, enabled: !rt.enabled }) }, rt.enabled ? t('routine.pause') : t('routine.resume')),
-                          h('button', { type: 'button', className: 'bm-btn small danger', onClick: () => void onCommand('routine.delete', { routineId: rt.id }) }, t('routine.delete')))))))
+                      routines.map((rt) => {
+                        const badge = routineBadge(rt, t)
+                        const once = rt.schedule && rt.schedule.kind === 'at'
+                        const meta = [
+                          rt.enabled && rt.nextAt && !once ? `${t('routine.next')} ${routineStamp(rt.nextAt)}` : '',
+                          rt.policy && rt.policy.repeat
+                            ? t('routine.runsOf', { n: rt.runCount || 0, max: rt.policy.repeat })
+                            : (rt.runCount ? t('routine.runsUsed', { n: rt.runCount }) : ''),
+                          !rt.enabled && rt.pausedReason && rt.pausedReason !== 'completed' ? rt.pausedReason : '',
+                        ].filter(Boolean).join(' · ')
+                        return h('div', { key: rt.id, className: 'bm-rcard', 'data-off': !rt.enabled },
+                          h('div', { className: 'bm-rcard-head' },
+                            h('span', { className: 'bm-rcard-name', title: rt.name },
+                              `${rt.origin && rt.origin.kind === 'bot' ? '🤖 ' : ''}${rt.name}`),
+                            h('span', { className: 'bm-rcard-badge', 'data-state': badge.state }, badge.label)),
+                          h('div', {
+                            className: 'bm-rcard-when',
+                            title: meta === '' ? routineSummary(rt, t) : `${routineSummary(rt, t)} · ${meta}`,
+                          },
+                            routineSummary(rt, t),
+                            meta !== '' ? h('span', { className: 'bm-rcard-extra' }, ` · ${meta}`) : null),
+                          h('div', { className: 'bm-rcard-prompt' }, rt.prompt),
+                          h('div', { className: 'bm-rcard-acts' },
+                            h('button', {
+                              type: 'button', className: 'bm-btn small',
+                              onClick: () => void onCommand('routine.run', { routineId: rt.id }),
+                            }, t('routine.run')),
+                            h('button', {
+                              type: 'button', className: 'bm-btn small',
+                              onClick: () => void onCommand('routine.toggle', { routineId: rt.id, enabled: !rt.enabled }),
+                            }, rt.enabled ? t('routine.pause') : t('routine.resume')),
+                            confirmingDelete === rt.id
+                              ? h('button', {
+                                type: 'button', className: 'bm-btn small primary',
+                                onClick: () => { void onCommand('routine.delete', { routineId: rt.id }); setConfirmingDelete('') },
+                              }, t('routine.deleteConfirm'))
+                              : h('button', {
+                                type: 'button', className: 'bm-btn small danger',
+                                onClick: () => setConfirmingDelete(rt.id),
+                              }, t('routine.delete')),
+                            confirmingDelete === rt.id
+                              ? h('button', {
+                                type: 'button', className: 'bm-btn small',
+                                onClick: () => setConfirmingDelete(''),
+                              }, t('form.cancel'))
+                              : null))
+                      })))
                 : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
                   h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' } },
                     h('span', { className: 'bm-muted' }, t('screen.files')),

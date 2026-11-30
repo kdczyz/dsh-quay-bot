@@ -181,6 +181,7 @@ try {
                 apiHandler = route.handler
                 return () => {}
               },
+              registerUpgrade() { return () => {} },
             },
             connection: { requestRejection: () => undefined },
           })
@@ -398,6 +399,7 @@ try {
         onRoomComplete: true,
         onBudgetExceeded: true,
         onRoutineError: true,
+        onRoutineComplete: true,
       }
     })
 
@@ -500,6 +502,21 @@ try {
     assert.equal(receivedOutbounds[0].body.kind, 'approval')
     assert.ok(String(receivedOutbounds[0].headers['x-botmode-signature'] || '').startsWith('sha256='))
 
+    const completionRes = await notifications.notify({
+      kind: 'routine_complete',
+      title: 'Routine completed',
+      summary: 'Result ready',
+      botName: 'AlertBot',
+    })
+    assert.equal(completionRes.ok, true)
+    assert.equal(receivedOutbounds.length, 2)
+    assert.equal(receivedOutbounds[1].body.kind, 'routine_complete')
+
+    await store.mutate((s) => { s.settings.notifications.onRoutineComplete = false })
+    const disabledCompletion = await notifications.notify({ kind: 'routine_complete', title: 'Muted' })
+    assert.equal(disabledCompletion.skipped, true)
+    assert.equal(receivedOutbounds.length, 2, 'disabled routine completion notifications must stay silent')
+
     // Verify all 5 IM payload formats
     for (const fmt of ['generic', 'feishu', 'wecom', 'dingtalk', 'slack']) {
       const { body } = formatOutboundPayload(fmt, { kind: 'room_complete', title: 'Done', summary: 'All green', botName: 'AlertBot' })
@@ -518,5 +535,5 @@ try {
   else process.env.DSH_HOME = prevDshHome
   if (prevAgentsHome === undefined) delete process.env.AGENTS_HOME
   else process.env.AGENTS_HOME = prevAgentsHome
-  await rm(tempHome, { recursive: true, force: true })
+  await rm(tempHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }

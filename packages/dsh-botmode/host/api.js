@@ -861,15 +861,27 @@ export class BotApi {
         sendJson(res, 200, { ok: true, sessionId, cursor, turns })
         return
       }
+      if (route === 'events' && req.method === 'GET') {
+        const botId = stringOr(url.searchParams.get('botId') || url.searchParams.get('bot_id')).trim()
+        const roomId = stringOr(url.searchParams.get('roomId') || url.searchParams.get('room_id')).trim()
+        const rawLimit = url.searchParams.get('limit')
+        const limit = rawLimit !== null && rawLimit.trim() !== '' ? clampInt(rawLimit, 1, 5000, 1400) : 1400
+        await this.store.load()
+        const sessionId = this.sessionIdFor({ botId, roomId })
+        if (sessionId === '') {
+          sendJson(res, 200, { ok: true, sessionId: '', cursor: -1, entries: [] })
+          return
+        }
+        const events = await readSessionEvents(this.ctx, sessionId)
+        const entries = projectEntries(events, limit)
+        const cursor = events.reduce((max, event) => (event && Number.isInteger(event.seq) && event.seq > max ? event.seq : max), -1)
+        sendJson(res, 200, { ok: true, sessionId, cursor, entries })
+        return
+      }
       if (route === 'live' && req.method === 'GET') {
         const botId = stringOr(url.searchParams.get('botId') || url.searchParams.get('bot_id')).trim()
         const roomId = stringOr(url.searchParams.get('roomId') || url.searchParams.get('room_id')).trim()
         await this.store.load()
-        const sessionId = this.sessionIdFor({ botId, roomId })
-        if (sessionId === '') {
-          sendJson(res, 200, { ok: false, error: 'this Bot has no Session yet' })
-          return
-        }
         res.writeHead(200, {
           'content-type': 'text/event-stream; charset=utf-8',
           'cache-control': 'no-store, no-transform',
@@ -878,34 +890,85 @@ export class BotApi {
         })
         if (typeof res.flushHeaders === 'function') res.flushHeaders()
         let closed = false
+        // One small frame immediately: a proxy that buffers the (large) transcript
+        // still has to pass this through, so the page knows the stream is alive.
+        try { res.write(`event: hello\ndata: ${JSON.stringify({ at: Date.now() })}\n\n`) } catch (_error) { closed = true }
         const write = (name, payload) => {
           if (closed) return
           try { res.write(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`) } catch (_error) { closed = true }
         }
         let detach = () => {}
+        let poll = null
         const finish = () => {
           if (closed) return
           closed = true
+          if (poll !== null) clearInterval(poll)
           try { detach() } catch (_error) { /* listeners already gone */ }
           try { res.end() } catch (_error) { /* socket already closed */ }
         }
+        const PENDING_CAP = 20000
         const pending = []
         let buffering = true
-        detach = attachLive(this.ctx, sessionId, {
-          onEvent: (entry) => { if (closed) return; if (buffering) pending.push(entry); else write('durable', entry) },
-          onFrame: (entry) => { if (closed) return; if (buffering) pending.push(entry); else write('frame', entry) },
-        })
-        const events = await readSessionEvents(this.ctx, sessionId)
-        const entries = projectEntries(events, 1400)
-        const cursor = events.reduce((max, event) => (event && Number.isInteger(event.seq) && event.seq > max ? event.seq : max), -1)
-        write('snapshot', { sessionId, cursor, entries })
-        for (const entry of pending.splice(0, pending.length)) {
-          const seq = entry && entry.event && Number.isInteger(entry.event.seq) ? entry.event.seq : -1
-          if (seq >= 0 && seq <= cursor) continue
-          write(entry.type === 'transient' ? 'frame' : 'durable', entry)
+        const listen = (sessionId) => {
+          detach()
+          detach = attachLive(this.ctx, sessionId, {
+            onEvent: (entry) => { if (closed) return; if (buffering) { if (pending.length < PENDING_CAP) pending.push(entry) } else write('durable', entry) },
+            onFrame: (entry) => { if (closed) return; if (buffering) { if (pending.length < PENDING_CAP) pending.push(entry) } else write('frame', entry) },
+          })
         }
-        buffering = false
-        const heartbeat = setInterval(() => write('ping', { at: Date.now() }), 15000)
+        // Snapshot in bounded chunks: a single multi-hundred-KB frame is exactly
+        // what makes a buffered proxy look like "history never loads".
+        const sendSnapshot = async (sessionId) => {
+          const events = await readSessionEvents(this.ctx, sessionId)
+          const entries = projectEntries(events, 1400)
+          const cursor = events.reduce((max, event) => (event && Number.isInteger(event.seq) && event.seq > max ? event.seq : max), -1)
+          const CHUNK = 120
+          const total = Math.max(1, Math.ceil(entries.length / CHUNK))
+          write('snapshot-begin', { sessionId, cursor, count: entries.length })
+          for (let index = 0; index < total; index += 1) {
+            write('snapshot-chunk', { index, total, entries: entries.slice(index * CHUNK, (index + 1) * CHUNK) })
+          }
+          write('snapshot-end', { sessionId, cursor, count: entries.length })
+          const flush = pending.splice(0, pending.length)
+          for (const entry of flush) {
+            const seq = entry && entry.event && Number.isInteger(entry.event.seq) ? entry.event.seq : -1
+            if (seq >= 0 && seq <= cursor) continue
+            write(entry.type === 'transient' ? 'frame' : 'durable', entry)
+          }
+          buffering = false
+          return { cursor, entries }
+        }
+        const start = async () => {
+          const sessionId = this.sessionIdFor({ botId, roomId })
+          if (sessionId === '') {
+            // No Session yet: hold the stream open and watch for the first turn
+            // instead of answering a non-streaming error the page must guess at.
+            write('snapshot-begin', { sessionId: '', cursor: -1, count: 0 })
+            write('snapshot-end', { sessionId: '', cursor: -1, count: 0 })
+            poll = setInterval(() => {
+              if (closed) { clearInterval(poll); poll = null; return }
+              const next = this.sessionIdFor({ botId, roomId })
+              if (next === '') return
+              clearInterval(poll)
+              poll = null
+              listen(next)
+              void sendSnapshot(next).catch(() => { buffering = false })
+            }, 2000)
+            if (poll && typeof poll.unref === 'function') poll.unref()
+            return
+          }
+          listen(sessionId)
+          await sendSnapshot(sessionId)
+        }
+        void start().catch((error) => {
+          write('feed-error', { error: error && error.message ? error.message : String(error) })
+          buffering = false
+        })
+        const heartbeat = setInterval(() => {
+          write('ping', { at: Date.now() })
+          // A Bot Session may be created after this stream opened; keep watching
+          // until the page goes away so the first snapshot is never missed.
+        }, 15000)
         if (heartbeat && typeof heartbeat.unref === 'function') heartbeat.unref()
         const onClose = () => { clearInterval(heartbeat); finish() }
         req.on?.('close', onClose)
@@ -1359,6 +1422,10 @@ export class BotApi {
         prefetchEnabled: payload?.prefetchEnabled,
         syncEnabled: payload?.syncEnabled,
         syncGroupRooms: payload?.syncGroupRooms,
+        autoReflectionEnabled: payload?.autoReflectionEnabled,
+        reflectionOnTurnEnd: payload?.reflectionOnTurnEnd,
+        reflectionContextTokenThreshold: payload?.reflectionContextTokenThreshold,
+        reflectionGroupRooms: payload?.reflectionGroupRooms,
         config: payload?.config,
       })
       case 'memory.test': return this.#requireMemory().test(stringOr(payload.providerId))

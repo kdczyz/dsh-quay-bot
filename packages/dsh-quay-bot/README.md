@@ -20,7 +20,8 @@ dsh plugin install dsh-quay-bot          # 在目标 profile 里
 - `message_agent` 异步队友消息（会话级 FIFO、跳数护栏 `MAX_AGENT_HOPS=4`、同链去重、回信降级、>16k 落盘、群聊隐藏会话禁止）
 - **Group Room（2–6 人）**：`auto`（并发协作 + `@` 接力）/ `everyone`（全员并发审阅）/ `lead`（Lead 派工与验收）；全异步 `BotActor` 总线 + `snapshotSeq` 水位线防漏看；3 种显式终态（`completed` / `settled` / `waiting_user`）；3 个病态探针（`idle_spin` / `paused_error` / `token_budget`）；共享任务板 `claim_subtask(taskId, paths)` + 文件软锁；前端按 `botId` 分轨流式渲染；人类中途发言走 Soft Steer 软插话
 - **Memory Hub**：`memory_tencentdb`（v3 HTTP Gateway `127.0.0.1:8420`，熔断后自动降级 Node 原生 SQLite FTS5）、`local_sqlite`、`builtin`，支持页面/命令一键下载安装第三方记忆库
-- Host 持久 Routines（cron + 冷会话唤醒）、审批与提问桥（`approval/request`、`user-questions/request`）
+- **自动记忆复盘**：每次 Bot 对话轮次完成后在后台提炼偏好、决策、工作流和失败经验；上下文达到阈值（默认 120,000 tokens）时增加近期上下文检查点。一次性模型调用不进入用户聊天记录，按 Bot 串行去重，失败随下一轮重试；可在记忆设置中调整开关和阈值
+- Host 持久 Routines（每天 / 每周 / 指定日期 / cron，可选运行次数，留空即无限；冷会话唤醒）、审批与提问桥（`approval/request`、`user-questions/request`）
 - **BotScreen 屏幕工具**：`screen_screenshot` / `screen_click` / `screen_type` / `screen_key` / `screen_scroll` / `screen_drag` / `screen_open_app` / `screen_windows` / `screen_request_help`，网关 `127.0.0.1:6200`
 
 ---

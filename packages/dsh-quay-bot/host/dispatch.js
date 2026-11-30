@@ -70,12 +70,17 @@ export class Dispatcher {
     this.logger = logger
     this.onAgent = onAgent
     this.memory = memory
+    this.memoryReflector = null
     this.onReplyArtifacts = null
     this.onBudgetExceeded = null
   }
 
   setMemoryManager(memory) {
     this.memory = memory
+  }
+
+  setMemoryReflector(reflector) {
+    this.memoryReflector = reflector ?? null
   }
 
   setArtifactHandler(handler) {
@@ -239,6 +244,47 @@ export class Dispatcher {
   async ensureSession(bot) {
     const agent = await this.#resolveAgent(bot, {})
     return agent.session.id
+  }
+
+  /**
+   * Post an already-computed Routine result into the owning Bot's primary chat.
+   * This is a durable notification, not another model turn.
+   */
+  async postRoutineResult(botId, text, { routineId = '', runId = '' } = {}) {
+    const bot = this.store.bot(botId)
+    if (!bot) throw new Error('unknown bot')
+    const body = String(text ?? '').trim()
+    if (body === '') return { ok: false, error: 'empty result' }
+
+    // Resolve only the Bot's canonical primary Session; the isolated execution Session remains untouched.
+    await this.ensureSession(bot)
+    const resolved = await this.ctx.get('sessionController').resolveAgent(bot.sessionId)
+    const session = resolved?.agent?.session
+    if (!session || typeof session.append !== 'function') throw new Error('primary session is unavailable')
+    const events = session.ownEvents()
+    const previousTurn = [...events].reverse().find(event => Number.isInteger(event?.data?.turn))
+    const turn = Number(previousTurn?.data?.turn ?? -1) + 1
+    const messageId = randomUUID()
+    session.append('assistant/message', {
+      turn,
+      step: 0,
+      message: {
+        id: messageId,
+        role: 'assistant',
+        content: [{ type: 'text', text: body }],
+        source: { kind: 'model', provider: 'botmode', model: 'routine-result' },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' })
+    await this.ctx.sessions.flush(session)
+    await this.store.mutate((state) => {
+      const stored = state.bots.find(item => item.id === bot.id)
+      if (!stored) return
+      stored.lastReply = body.slice(0, 4_000)
+      stored.lastTurnAt = new Date().toISOString()
+      stored.lastError = ''
+    })
+    return { ok: true, sessionId: session.id, messageId, routineId, runId }
   }
 
   /** Create or resume the Bot's isolated hidden Group Room Session and return its id. */
@@ -501,6 +547,23 @@ export class Dispatcher {
             source: options.source ?? 'chat',
             roomId: options.roomId ?? '',
           }).catch(() => undefined)
+        }
+      }
+
+      if (this.memoryReflector && options.skipMemoryReflection !== true) {
+        try {
+          this.memoryReflector.afterTurn({
+            botId: bot.id,
+            sessionId: session.id,
+            messageId: message.id,
+            userText: String(options.memoryUserText ?? rawPrompt),
+            assistantText: reply,
+            metrics,
+            source: options.source ?? 'chat',
+            roomId: options.roomId ?? '',
+          })
+        } catch (error) {
+          this.logger?.warn?.(`botmode: memory reflection scheduling for ${bot.name} failed: ${String(error)}`)
         }
       }
 

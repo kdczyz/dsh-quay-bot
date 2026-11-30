@@ -25,6 +25,7 @@ import { Routines } from './host/routines.js'
 import { BotApi, PREFIX } from './host/api.js'
 import { Approvals } from './host/approvals.js'
 import { MemoryManager } from './host/memory/manager.js'
+import { MemoryReflector } from './host/memory/reflection.js'
 import { BotMcpRegistry } from './host/mcp.js'
 import { NotificationHub, WebhookManager } from './host/channels.js'
 import { personaBlock, seedInitialMemoryHub, syncBotFiles, syncTeamFiles } from './host/persona.js'
@@ -116,11 +117,14 @@ export function apply(ctx) {
     (agent, bot, meta) => configureAgent(agent, bot, meta),
     memory,
   )
+  const memoryReflector = new MemoryReflector({ ctx, store, memory, logger })
+  dispatcher.setMemoryReflector(memoryReflector)
+  memory.setReflectionStatusProvider(() => memoryReflector.publicSummary())
   const approvals = new Approvals(store, logger)
   const screen = new ScreenBridge({ approvals, logger, logDir: store.root })
   const rooms = new Rooms(store, dispatcher, logger, approvals)
-  const routines = new Routines(ctx, store, dispatcher, logger, { rooms })
   const notifications = new NotificationHub({ store, logger })
+  const routines = new Routines(ctx, store, dispatcher, logger, { rooms, notifications })
   const webhooks = new WebhookManager({ store, dispatcher, rooms, logger })
   const api = new BotApi({
     ctx,
@@ -231,6 +235,7 @@ export function apply(ctx) {
 
   ctx.effect(() => routines.start(), 'botmode: persistent routines')
   ctx.effect(() => () => approvals.clear(), 'botmode: approval cleanup')
+  ctx.effect(() => async () => { await memoryReflector.shutdown() }, 'botmode: memory reflection shutdown')
   ctx.effect(() => () => { void memory.shutdown() }, 'botmode: memory hub shutdown')
   ctx.effect(() => () => mcp.dispose(), 'botmode: mcp registry shutdown')
   ctx.effect(() => installPurgeHungGuard(), 'botmode: purge hung-prompt isolation')
@@ -786,7 +791,7 @@ export function apply(ctx) {
             tz: { type: 'string', description: 'Optional IANA time zone (e.g. "Asia/Shanghai").' },
             policy: {
               type: 'object',
-              description: 'Optional execution policy: { session?: "fresh"|"named"|"primary", overlap?: "skip"|"queue"|"terminate", misfire?: "run_once"|"skip", deliver?: "announce"|"none"|"room:<id>", repeat?: number, deleteAfterRun?: boolean }.',
+              description: 'Optional execution policy: { session?: "fresh"|"named", overlap?: "skip"|"queue"|"terminate", misfire?: "run_once"|"skip", deliver?: "announce"|"none"|"room:<id>", repeat?: number, deleteAfterRun?: boolean }.',
             },
             limit: { type: 'integer', description: 'Max history entries for action="history" (default 10, max 50).' },
           },

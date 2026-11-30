@@ -1,7 +1,8 @@
 /**
  * Delivery of Routine results and failure alerts.
  *
- * - `announce` (default): a durable notice in `state.routineNotices` (the Bot's inbox shown by the UI).
+ * - `announce` (default): a durable notice, a message in the owning Bot's primary chat, and an
+ *   external `routine_complete` notification when that channel is configured.
  * - `none`: nothing beyond the Run record.
  * - `room:<id>`: the Bot posts the result into that Group Room (it must still be a member).
  *
@@ -23,9 +24,11 @@ export const isSilentReply = (text) => {
 const oneLine = (value, limit) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, limit)
 
 export class Deliverer {
-  constructor({ store, rooms, logger }) {
+  constructor({ store, rooms, dispatcher, notifications, logger }) {
     this.store = store
     this.rooms = rooms
+    this.dispatcher = dispatcher
+    this.notifications = notifications
     this.logger = logger
   }
 
@@ -49,6 +52,47 @@ export class Deliverer {
     })
   }
 
+  async #externalCompletion(routine, run, text) {
+    if (typeof this.notifications?.notify !== 'function') return { delivered: 'none' }
+    try {
+      const result = await this.notifications.notify({
+        kind: 'routine_complete',
+        level: 'info',
+        title: `Routine completed: ${routine.name}`,
+        summary: String(text ?? '').slice(0, 8000),
+        botName: this.store.bot(routine.botId)?.name ?? '',
+        meta: {
+          botId: routine.botId,
+          routineId: routine.id,
+          runId: run.runId,
+          sessionId: run.sessionId ?? '',
+        },
+      })
+      return { delivered: result?.ok === false ? 'failed' : 'external' }
+    } catch (error) {
+      this.logger?.warn?.(`botmode: routine ${routine.id} external completion delivery failed: ${String(error)}`)
+      return { delivered: 'failed' }
+    }
+  }
+
+  async #primaryCompletion(routine, run, text) {
+    // A primary-session Routine already produced its reply in the destination; never duplicate it.
+    if (routine.policy?.session === 'primary') return { delivered: 'primary-existing' }
+    if (typeof this.dispatcher?.postRoutineResult !== 'function') return { delivered: 'none' }
+    try {
+      await this.dispatcher.postRoutineResult(routine.botId, [
+        `定时任务完成：${routine.name}`,
+        '',
+        String(text ?? ''),
+      ].join('\n'), { routineId: routine.id, runId: run.runId })
+      return { delivered: 'primary' }
+    } catch (error) {
+      // The durable inbox remains available when a cold primary Session cannot be restored.
+      this.logger?.warn?.(`botmode: routine ${routine.id} primary completion delivery failed: ${String(error)}`)
+      return { delivered: 'failed' }
+    }
+  }
+
   /** @param event - `{ routine, run, outcome, alert, paused }` after the Run has settled. */
   async deliver({ routine, run, outcome, alert = false, paused = false }) {
     const mode = routine.policy?.deliver ?? 'announce'
@@ -61,8 +105,7 @@ export class Deliverer {
       return { delivered: 'announce' }
     }
     if (outcome.silent) return { delivered: 'none' }
-    const text = String(outcome.text ?? '').trim()
-    if (text === '') return { delivered: 'none' }
+    const text = String(outcome.text ?? '').trim() || `Scheduled task "${routine.name}" completed successfully.`
 
     if (mode.startsWith('room:')) {
       const roomId = mode.slice('room:'.length)
@@ -76,14 +119,17 @@ export class Deliverer {
             text: `[${routine.name}] ${text}`.slice(0, 8000),
             kind: 'message',
           })
+          await this.#externalCompletion(routine, run, text)
           return { delivered: mode }
         } catch (error) {
           this.logger?.warn?.(`botmode: routine ${routine.id} room delivery failed: ${String(error)}`)
         }
       }
-      // Fall through to the inbox when the room is gone or the Bot left it.
+      // Fall through to the owning Bot's primary chat and inbox when the room is unavailable.
     }
     await this.#notice(routine, run, 'result', routine.name, text)
-    return { delivered: 'announce' }
+    const primary = await this.#primaryCompletion(routine, run, text)
+    const external = await this.#externalCompletion(routine, run, text)
+    return { delivered: 'announce', primary: primary.delivered, external: external.delivered }
   }
 }

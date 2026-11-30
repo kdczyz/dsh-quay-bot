@@ -32,6 +32,10 @@ export class BuiltinMemoryProvider extends MemoryProvider {
     if (!botDir || clean === '') return { ok: false, error: 'Cannot save memory without bot directory and content.' }
     const path = join(botDir, 'MEMORY.md')
     const current = await readTextFile(path, '')
+    const duplicated = current.split('\n').some(line => (
+      line.replace(/^- \[\d{4}-\d{2}-\d{2}\]\s*/, '').trim() === clean
+    ))
+    if (duplicated) return { ok: true, mode: 'builtin', deduplicated: true }
     const next = `${current.trimEnd()}\n- [${new Date().toISOString().slice(0, 10)}] ${clean}\n`
     await writeTextFile(path, next)
     return { ok: true, mode: 'builtin' }

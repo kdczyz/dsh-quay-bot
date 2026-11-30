@@ -14,6 +14,7 @@ import { Routines } from '../host/routines.js'
 import { nextCronTime } from '../host/cron.js'
 import { normalizeSchedule, nextRun, nextRuns, staggerMs } from '../host/scheduler/schedule.js'
 import { RunLog } from '../host/scheduler/runs.js'
+import { normalizeRoutine } from '../host/scheduler/model.js'
 import { SchedulerLock } from '../host/scheduler/scheduler.js'
 
 const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms))
@@ -69,6 +70,17 @@ const root = await mkdtemp(join(tmpdir(), 'botmode-routines-test-'))
   const at = normalizeSchedule('at 2026-12-01 09:30', { now, tz: 'Asia/Shanghai' })
   assert.equal(at.kind, 'at')
   assert.equal(at.at, '2026-12-01T01:30:00.000Z')
+
+  const legacy = normalizeRoutine({ id: 'routine_legacy', botId: 'bot_a', cron: '0 9 * * *', prompt: 'legacy' })
+  assert.equal(legacy.policy.session, 'fresh', 'legacy records must move to a background Session')
+  const oldPrimary = normalizeRoutine({
+    id: 'routine_old_primary',
+    botId: 'bot_a',
+    schedule: { kind: 'cron', cron: '0 9 * * *', tz: 'UTC' },
+    policy: { session: 'primary' },
+    prompt: 'old primary',
+  })
+  assert.equal(oldPrimary.policy.session, 'fresh', 'stored primary preference must migrate to background execution')
 }
 
 // --- 3. RunLog crash recovery & compaction ------------------------------------------------------
@@ -131,6 +143,11 @@ const root = await mkdtemp(join(tmpdir(), 'botmode-routines-test-'))
         id: sessionId,
         header: { id: sessionId, cwd },
         ownEvents: () => events,
+        append(type, data) {
+          const event = { seq: ++seqCounter, type, data }
+          events.push(event)
+          return event
+        },
       },
       ctx: {
         get: () => undefined,
@@ -148,6 +165,7 @@ const root = await mkdtemp(join(tmpdir(), 'botmode-routines-test-'))
       followup: (msg) => {
         idle = false
         cancelled = false
+        events.push({ seq: ++seqCounter, type: 'user/message', data: msg })
         void Promise.resolve(nextHandler({ sessionId, msg, cancelled: () => cancelled })).then((res) => {
           if (cancelled) return
           if (res?.error) {
@@ -197,7 +215,11 @@ const root = await mkdtemp(join(tmpdir(), 'botmode-routines-test-'))
   const rooms = {
     appendAtomic: async (roomId, payload) => { appendedRoomMsgs.push({ roomId, payload }); return { seq: 1 } },
   }
-  const routines = new Routines(ctx, store, dispatcher, logger, { rooms })
+  const outboundCompletions = []
+  const notifications = {
+    async notify(event) { outboundCompletions.push(event); return { ok: true } },
+  }
+  const routines = new Routines(ctx, store, dispatcher, logger, { rooms, notifications })
 
   // 5a. Bot self-CRUD, isolation, read-only user task, safety scan, quota, recursion guard
   const callerA = { bot: store.bot('bot_a'), kind: 'primary', sessionId: 'sess_primary_a' }
@@ -221,6 +243,34 @@ const root = await mkdtemp(join(tmpdir(), 'botmode-routines-test-'))
   assert.equal(bReadA.ok, false)
   assert.equal(bReadA.code, 'not_found')
 
+  const bList = await routines.toolCall(callerB, { action: 'list' })
+  assert.equal(bList.ok, true)
+  assert.equal(bList.tasks.some(task => task.id === c1.task.id), false, 'list must contain only the caller Bot\'s tasks')
+  for (const action of ['update', 'pause', 'resume', 'run', 'remove', 'history']) {
+    const cross = await routines.toolCall(callerB, {
+      action,
+      id: c1.task.id,
+      ...(action === 'update' ? { name: 'cross-bot-write' } : {}),
+    })
+    assert.equal(cross.ok, false, `${action} must reject another Bot's task`)
+    assert.equal(cross.code, 'not_found', `${action} must not disclose another Bot's task`)
+  }
+  assert.equal(store.routine(c1.task.id).name, 'Check logs')
+  assert.equal(store.routine(c1.task.id).enabled, true)
+
+  const forgedCreate = await routines.toolCall(callerB, {
+    action: 'create',
+    botId: 'bot_a',
+    name: 'Owned by Beta',
+    prompt: 'report to Beta',
+    schedule: 'every 10m',
+  })
+  assert.equal(forgedCreate.ok, true)
+  const aAfterForged = await routines.toolCall(callerA, { action: 'list' })
+  const bAfterForged = await routines.toolCall(callerB, { action: 'list' })
+  assert.equal(aAfterForged.tasks.some(task => task.id === forgedCreate.task.id), false)
+  assert.equal(bAfterForged.tasks.some(task => task.id === forgedCreate.task.id), true, 'create must ignore a forged botId and use the caller identity')
+
   // Interval too short (< 5 min default)
   const tooFast = await routines.toolCall(callerA, {
     action: 'create', name: 'Spam', prompt: 'ping', schedule: 'every 1m',
@@ -237,6 +287,7 @@ const root = await mkdtemp(join(tmpdir(), 'botmode-routines-test-'))
 
   // User-created task is read-only (+ run) for Bot
   const userTask = await routines.save('', { botId: 'bot_a', name: 'User Task', cron: '0 9 * * *', prompt: 'Morning brief' })
+  assert.equal(userTask.policy.session, 'fresh', 'UI-created routines must execute in a hidden background Session')
   const botEditUser = await routines.toolCall(callerA, { action: 'update', id: userTask.id, name: 'Hijacked' })
   assert.equal(botEditUser.ok, false)
   assert.equal(botEditUser.code, 'read_only')
@@ -262,9 +313,20 @@ const root = await mkdtemp(join(tmpdir(), 'botmode-routines-test-'))
   assert.equal(hist1.runs[0].status, 'ok')
   assert.equal(hist1.runs[0].replyPreview, '3 warnings found')
   assert.ok(hist1.runs[0].sessionId.startsWith('sess_iso_'))
-  assert.equal(store.bot('bot_a').lastReply ?? '', '', 'isolated routine must not overwrite primary chat lastReply')
+  const primaryResultMessages = () => agents.get('sess_primary_a').session.ownEvents()
+    .filter(event => event.type === 'assistant/message')
+    .map(event => (event.data?.message?.content ?? []).map(part => part.text ?? '').join('\n'))
+    .filter(text => text.includes('3 warnings found'))
+  assert.equal(primaryResultMessages().length, 1, 'fresh routine result must be posted to the owning Bot primary chat')
+  assert.match(store.bot('bot_a').lastReply ?? '', /3 warnings found/, 'primary preview must show the completed routine result')
   assert.equal(store.state.routineNotices.length, 1)
   assert.equal(store.state.routineNotices[0].kind, 'result')
+  assert.equal(outboundCompletions.length, 1)
+  assert.equal(outboundCompletions[0].kind, 'routine_complete')
+  assert.equal(outboundCompletions[0].botName, 'Alpha')
+  assert.equal(outboundCompletions[0].meta.botId, 'bot_a')
+  assert.equal(outboundCompletions[0].meta.routineId, c1.task.id)
+  assert.match(outboundCompletions[0].summary, /3 warnings found/)
 
   // 5c. [SILENT] suppresses notice delivery, still records Run & counts toward budget
   nextHandler = async () => ({ reply: '[SILENT]' })
@@ -273,6 +335,8 @@ const root = await mkdtemp(join(tmpdir(), 'botmode-routines-test-'))
   const hist2 = await routines.toolCall(callerA, { action: 'history', id: c1.task.id })
   assert.equal(hist2.runs[0].silent, true)
   assert.equal(store.state.routineNotices.length, 1)
+  assert.equal(outboundCompletions.length, 1, '[SILENT] must not emit external completion messages')
+  assert.equal(primaryResultMessages().length, 1, '[SILENT] must not add a primary-chat message')
 
   // 5d. Room delivery
   const roomTask = await routines.toolCall(callerA, {
@@ -289,6 +353,40 @@ const root = await mkdtemp(join(tmpdir(), 'botmode-routines-test-'))
   assert.equal(appendedRoomMsgs.length, 1)
   assert.equal(appendedRoomMsgs[0].roomId, 'room_1')
   assert.match(appendedRoomMsgs[0].payload.text, /room update/)
+
+  // Even a legacy `primary` preference is normalized to background execution; only its result is visible.
+  nextHandler = async () => ({ reply: 'primary result already visible' })
+  const primaryTask = await routines.service.create({ kind: 'user' }, {
+    botId: 'bot_a',
+    name: 'Primary Delivery',
+    schedule: 'every 10m',
+    prompt: 'work in primary',
+    policy: { session: 'primary' },
+  })
+  assert.equal(primaryTask.policy.session, 'fresh')
+  await routines.runNow(primaryTask.id)
+  await routines.executor.drain()
+  const primaryEvents = agents.get('sess_primary_a').session.ownEvents()
+  const primaryTexts = primaryEvents
+    .filter(event => event.type === 'assistant/message')
+    .map(event => (event.data?.message?.content ?? []).map(part => part.text ?? '').join('\n'))
+  assert.equal(primaryTexts.filter(text => text.includes('primary result already visible')).length, 1)
+  const injectedInstructions = primaryEvents
+    .filter(event => event.type === 'user/message')
+    .map(event => (event.data?.content ?? []).map(part => part.text ?? '').join('\n'))
+  assert.equal(injectedInstructions.some(text => text.includes('work in primary')), false, 'scheduled instructions must not appear in the primary chat')
+  assert.equal(outboundCompletions.at(-1).meta.routineId, primaryTask.id)
+
+  // Empty successful output still produces an explicit completion message by default.
+  nextHandler = async () => ({ reply: '' })
+  await routines.runNow(c1.task.id)
+  await routines.executor.drain()
+  const emptyResultMessages = agents.get('sess_primary_a').session.ownEvents()
+    .filter(event => event.type === 'assistant/message')
+    .map(event => (event.data?.message?.content ?? []).map(part => part.text ?? '').join('\n'))
+    .filter(text => text.includes('completed successfully'))
+  assert.equal(emptyResultMessages.length, 1)
+  assert.equal(outboundCompletions.at(-1).summary, `Scheduled task "${c1.task.name}" completed successfully.`)
 
   // 5e. Overlap=skip & Overlap=queue
   let releaseSlow

@@ -17,7 +17,8 @@ DeepSeek Harness 的 Bot 团队模式插件（Host + Web Client 双半区，v0.6
   - 默认内置 `memory_tencentdb`（对接 v3 HTTP Gateway `127.0.0.1:8420`，支持 L0–L3 并行预取与异步写入、熔断保护，网关未启动时自动回退至 Node 22 原生 SQLite FTS5）
   - 同时内置 `local_sqlite`（纯本地零依赖 SQLite FTS5）与 `builtin`（仅 `MEMORY.md`）
   - 支持在页面或 `/botmode memory install` 一键下载、安装、配置、热切换与卸载其他记忆库插件
-- Host 持久 Routines：cron 解析 + 冷会话唤醒，定时器在 `ctx.effect()` 内
+  - **自动记忆复盘**：每次 Bot 对话轮次完成后在后台提炼偏好、决策、工作流和失败经验；上下文达到阈值（默认 120,000 tokens）时增加近期上下文检查点。一次性模型调用不进入用户聊天记录，按 Bot 串行去重，失败随下一轮重试；可在记忆设置中调整开关和阈值
+- Host 持久 Routines：每天 / 每周 / 指定日期 / cron 四种排程 + 可选运行次数（留空即无限）+ 冷会话唤醒，定时器在 `ctx.effect()` 内
 - Bot 审批与提问桥：`approval/request`（once / session / always / deny）与 `user-questions/request`（`ask_user_question`）同时覆盖私聊与隐藏群聊会话
 
 安装（桌面端）：

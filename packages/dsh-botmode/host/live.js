@@ -13,6 +13,8 @@
  * Nothing is invented here: an idle Session simply emits nothing.
  */
 
+import { readSessionLogFromDisk } from './session-log.js'
+
 const KEPT = new Set(['user/message', 'assistant/message', 'tool/call', 'tool/result', 'turn/end'])
 
 /** Does this Session id belong to the event we are about to relay? */
@@ -143,10 +145,10 @@ export const readSessionEvents = async (ctx, sessionId) => {
     try {
       const snapshot = await query.load(sessionId)
       const events = snapshot && typeof snapshot === 'object' ? snapshot.events : undefined
-      if (Array.isArray(events)) return events
+      if (Array.isArray(events) && events.length > 0) return events
     } catch (_error) {
-      return []
+      // A cold Bot Session can miss the query listing after a Host restart.
     }
   }
-  return []
+  return readSessionLogFromDisk(sessionId)
 }

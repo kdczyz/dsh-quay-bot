@@ -34,7 +34,7 @@ export class Routines {
     this.dispatcher = dispatcher
     this.logger = logger
     this.runs = new RunLog(join(store.root, 'routine-runs'), logger)
-    this.deliverer = new Deliverer({ store, rooms: deps.rooms, logger })
+    this.deliverer = new Deliverer({ store, rooms: deps.rooms, dispatcher, notifications: deps.notifications, logger })
     this.service = new TaskService({
       store,
       runs: this.runs,
@@ -84,9 +84,8 @@ export class Routines {
       policy: draft.policy,
     }
     if (routineId && routineId !== '') return this.service.update(USER, routineId, input)
-    // Until the UI shows run history and the inbox, tasks created through the legacy form keep
-    // posting into the Bot's chat (visible); Bot-authored tasks default to isolated `fresh` sessions.
-    if (input.policy === undefined) input.policy = { session: 'primary' }
+    // UI-created tasks also run in an isolated background Session. Only their completion result is delivered.
+    if (input.policy === undefined) input.policy = { session: 'fresh' }
     return this.service.create(USER, input)
   }
 

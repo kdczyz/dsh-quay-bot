@@ -44,6 +44,8 @@ from .config import (
     TILE_SIZE,
     get_stream_interval_ms,
     runtime_quality_levels,
+    runtime_quality_scale,
+    get_runtime_quality_mode,
 )
 from .driver import RawFrame
 from .state import State
@@ -401,13 +403,43 @@ def _build_full(img: Image.Image, seq: int, ts_ms: int) -> dict:
 
 
 def _preview_bytes(img: Image.Image) -> bytes:
-    """320 宽预览图（轮询降级模式用）。直接 resize，不做整帧 copy。"""
+    """预览图（轮询降级模式用）。分辨率/JPEG 质量跟随画质档位。
+
+    旧实现永远压成 320 宽 q60：App 一旦回退到整帧轮询，画质三档完全看不出差别。
+    现在 high=960w q80 / balanced=720w q65 / low=480w q45。
+    """
+    mode = get_runtime_quality_mode()
+    target_w, q = {"high": (960, 80), "balanced": (720, 65), "low": (480, 45)}.get(mode, (960, 80))
     w, h = img.size
-    if w > 320:
-        img = img.resize((320, max(1, round(h * 320 / w))), Image.BILINEAR)
+    if w > target_w:
+        img = img.resize((target_w, max(1, round(h * target_w / w))), Image.BILINEAR)
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=60, optimize=False)
+    img.save(buf, format="JPEG", quality=q, optimize=False)
     return buf.getvalue()
+
+
+def _scale_raw(raw, scale: float):
+    """按画质档位把抓到的整帧缩到目标分辨率，返回新的 RawFrame（BGRX/32bpp）。
+
+    缩放放在 diff 之前：脏格检测、编码、传输都按缩小后的尺寸走，CPU 与带宽一起降。
+    """
+    from .driver import RawFrame
+
+    nw = max(2, int(raw.width * scale) // 2 * 2)
+    nh = max(2, int(raw.height * scale) // 2 * 2)
+    img = raw.to_image().resize((nw, nh), Image.BILINEAR)
+    if _np is None:
+        b, g, r = img.split()
+        data = Image.merge("RGB", (b, g, r)).tobytes("raw", "BGRX")
+    else:
+        rgb = _np.asarray(img)
+        bgrx = _np.empty((nh, nw, 4), dtype=_np.uint8)
+        bgrx[:, :, 0] = rgb[:, :, 2]
+        bgrx[:, :, 1] = rgb[:, :, 1]
+        bgrx[:, :, 2] = rgb[:, :, 0]
+        bgrx[:, :, 3] = 255
+        data = bgrx.tobytes()
+    return RawFrame(data=data, width=nw, height=nh, stride=nw * 4, bpp=32)
 
 
 def public_packet(pkt: dict) -> dict:
@@ -476,6 +508,7 @@ class TileStreamHub:
         self._seq: int = 0
         #: 兜底自愈：距上次强制整帧的毫秒时间戳（0 = 还没发过）
         self._last_keyframe_ms: int = 0
+        self._stream_scale: float = 1.0
         self._nudge = asyncio.Event()
 
     @property
@@ -611,6 +644,20 @@ class TileStreamHub:
                 except Exception:  # noqa: BLE001
                     await asyncio.sleep(interval)
                     continue
+
+                # 画质档位 → 推流分辨率。切档会改变帧尺寸，必须强制整帧让客户端重建画布
+                scale = runtime_quality_scale()
+                if scale != self._stream_scale:
+                    self._stream_scale = scale
+                    self._prev_raw = None
+                    for s0 in self._subscribers:
+                        s0.needs_keyframe = True
+                if scale < 0.999:
+                    try:
+                        curr_raw = await asyncio.to_thread(_scale_raw, curr_raw, scale)
+                    except Exception:  # noqa: BLE001
+                        await asyncio.sleep(interval)
+                        continue
 
                 subs = list(self._subscribers)
                 if not subs:

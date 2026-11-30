@@ -149,6 +149,15 @@ def get_runtime_quality_mode() -> str:
     return _runtime_quality_mode
 
 
+def runtime_quality_scale() -> float:
+    """画质档位对应的推流分辨率缩放：high 原分辨率 / balanced 0.75 / low 0.5。
+
+    只改编码质量（88/80/62）实测三档带宽差不到 10%，肉眼几乎无差别；
+    加分级缩放后带宽约 1 : 0.5 : 0.25，清晰度差异可直接感知。
+    """
+    return {"high": 1.0, "balanced": 0.75, "low": 0.5}.get(get_runtime_quality_mode(), 1.0)
+
+
 def runtime_quality_levels():
     """返回当前档位的 (keyframe, delta_webp, delta_jpeg) 质量值。"""
     return QUALITY_MODES[_runtime_quality_mode]

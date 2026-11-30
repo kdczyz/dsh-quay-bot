@@ -16,6 +16,35 @@ const BREAKER_COOLDOWN_MS = 60_000
 const HEALTH_PROBE_CACHE_MS = 10_000
 const MAX_INFLIGHT_SYNCS = 6
 
+const normalizeMemoryKey = (item) => `${String(item?.type ?? '')}\u0000${String(item?.content ?? '').replace(/\s+/g, ' ').trim()}`
+const normalizeConversationKey = (item) => `${String(item?.role ?? '')}\u0000${String(item?.content ?? '').replace(/\s+/g, ' ').trim()}`
+const normalizeSceneKey = (item) => String(item?.path ?? '').replace(/^\/+/, '').trim()
+
+/** Gateway first, then local-only entries; content/type de-duplicated. */
+const mergeUniqueBy = (primary, secondary, cap, keyOf) => {
+  const out = []
+  const seen = new Set()
+  for (const item of [...(primary ?? []), ...(secondary ?? [])]) {
+    if (!item) continue
+    const key = keyOf(item)
+    if (key === '' || seen.has(key)) continue
+    seen.add(key)
+    out.push(item)
+    if (out.length >= cap) break
+  }
+  return out
+}
+
+/** Keep the richer core block; concatenate only when the two sides differ. */
+const mergeCoreText = (gatewayText, localText) => {
+  const base = String(gatewayText ?? '').trim()
+  const extra = String(localText ?? '').trim()
+  if (extra === '') return base
+  if (base === '' || base.includes(extra)) return base
+  if (extra.includes(base)) return extra
+  return `${base}\n\n${extra}`
+}
+
 const resolveHost = (config) => {
   const fromEnv = String(process.env.MEMORY_TENCENTDB_GATEWAY_HOST ?? '').trim()
   if (fromEnv !== '') return fromEnv
@@ -131,8 +160,13 @@ export class MemoryTencentdbProvider extends MemoryProvider {
 
   async initialize(_context) {
     await this.#probeGateway(true)
-    if (!this.#gatewayOnline && this.#fallbackEnabled) {
-      await this.#fallback.open()
+    if (this.#fallbackEnabled) {
+      // The local SQLite mirror is always opened: it is no longer only an
+      // outage fallback, but the read-through store that guarantees writes
+      // remain searchable even when the Gateway is up yet has no data.
+      await this.#fallback.open().catch((error) => {
+        this.host?.logger?.warn?.(`botmode: memory_tencentdb local mirror unavailable: ${String(error)}`)
+      })
     }
   }
 
@@ -144,12 +178,16 @@ export class MemoryTencentdbProvider extends MemoryProvider {
   async health() {
     const online = await this.#probeGateway(true)
     if (online) {
+      const stats = this.#fallbackEnabled ? await this.#fallback.stats().catch(() => ({})) : undefined
       return {
         ok: true,
         mode: 'gateway',
         baseUrl: this.baseUrl,
         gateway: this.#lastHealthDetail,
-        detail: `Connected to memory-tencentdb Gateway (${this.baseUrl})`,
+        ...(this.#fallbackEnabled ? { stats, readThrough: 'local-sqlite' } : {}),
+        detail: this.#fallbackEnabled
+          ? `Connected to memory-tencentdb Gateway (${this.baseUrl}); local SQLite mirror is read through for empty Gateway results`
+          : `Connected to memory-tencentdb Gateway (${this.baseUrl})`,
       }
     }
     if (this.#fallbackEnabled) {
@@ -187,6 +225,22 @@ export class MemoryTencentdbProvider extends MemoryProvider {
     if (text === '') return { text: '', count: 0 }
     const limit = this.#recallLimit
 
+    let gatewayUsed = false
+    let l1Items = []
+    let coreText = ''
+    let l2Entries = []
+
+    // Start the local read through in parallel with the Gateway probe/calls:
+    // prefetch is on the critical path of each turn, so a cold SQLite open must
+    // not add its latency after a slow Gateway response.
+    const localRecallPromise = this.#fallbackEnabled
+      ? Promise.all([
+          this.#fallback.searchAtomic({ teamId, agentId, userId, query: text, limit }),
+          this.#fallback.readCore({ teamId, agentId, userId }),
+          this.#fallback.listScenes({ teamId, agentId, userId }),
+        ])
+      : null
+
     if (!this.#isBreakerOpen() && (this.#gatewayOnline || await this.#probeGateway(false))) {
       try {
         const [l1Res, l3Res, l2Res] = await Promise.allSettled([
@@ -197,24 +251,46 @@ export class MemoryTencentdbProvider extends MemoryProvider {
         const allFailed = l1Res.status === 'rejected' && l3Res.status === 'rejected' && l2Res.status === 'rejected'
         if (allFailed) throw l1Res.reason
         this.#recordSuccess()
+        gatewayUsed = true
 
-        const l1Items = l1Res.status === 'fulfilled' ? (l1Res.value?.data?.items ?? []) : []
-        const coreText = l3Res.status === 'fulfilled' ? String(l3Res.value?.data?.content ?? '').trim() : ''
-        const l2Entries = l2Res.status === 'fulfilled' ? (l2Res.value?.data?.entries ?? []) : []
-        return this.#formatRecall({ l1Items, coreText, l2Entries, source: 'gateway' })
+        l1Items = l1Res.status === 'fulfilled' ? (l1Res.value?.data?.items ?? []) : []
+        coreText = l3Res.status === 'fulfilled' ? String(l3Res.value?.data?.content ?? '').trim() : ''
+        l2Entries = l2Res.status === 'fulfilled' ? (l2Res.value?.data?.entries ?? []) : []
       } catch (error) {
         this.#recordFailure(error)
         if (!this.#fallbackEnabled) return { text: '', count: 0 }
       }
     }
 
-    if (!this.#fallbackEnabled) return { text: '', count: 0 }
-    const [l1Items, coreText, l2Entries] = await Promise.all([
-      this.#fallback.searchAtomic({ teamId, agentId, userId, query: text, limit }),
-      this.#fallback.readCore({ teamId, agentId, userId }),
-      this.#fallback.listScenes({ teamId, agentId, userId }),
-    ])
-    return this.#formatRecall({ l1Items, coreText, l2Entries, source: 'fallback-local' })
+    if (!this.#fallbackEnabled) {
+      return gatewayUsed
+        ? this.#formatRecall({ l1Items, coreText, l2Entries, source: 'gateway' })
+        : { text: '', count: 0 }
+    }
+
+    // Read-through: even a healthy Gateway can return 200 with empty data
+    // (e.g. never populated for this tenant). Always merge the local mirror so
+    // memories written locally are recallable; gateway results win on duplicates.
+    let usedFallback = false
+    try {
+      const [localL1, localCore, localScenes] = await localRecallPromise
+      const beforeL1 = l1Items.length
+      l1Items = mergeUniqueBy(l1Items, localL1, limit, normalizeMemoryKey)
+      if (l1Items.length > beforeL1) usedFallback = true
+
+      const mergedCore = mergeCoreText(coreText, localCore)
+      if (mergedCore !== coreText) usedFallback = true
+      coreText = mergedCore
+
+      const beforeScenes = l2Entries.length
+      l2Entries = mergeUniqueBy(l2Entries, localScenes, 30, normalizeSceneKey)
+      if (l2Entries.length > beforeScenes) usedFallback = true
+    } catch (error) {
+      this.host?.logger?.warn?.(`botmode: memory_tencentdb local recall merge failed: ${String(error)}`)
+    }
+
+    const source = gatewayUsed ? (usedFallback ? 'gateway+fallback' : 'gateway') : 'fallback-local'
+    return this.#formatRecall({ l1Items, coreText, l2Entries, source })
   }
 
   #formatRecall({ l1Items, coreText, l2Entries, source }) {
@@ -253,17 +329,27 @@ export class MemoryTencentdbProvider extends MemoryProvider {
     }
 
     const task = (async () => {
+      let gatewaySynced = false
       if (!this.#isBreakerOpen() && (this.#gatewayOnline || await this.#probeGateway(false))) {
         try {
           await this.#client.conversationAdd({ messages, sessionId, teamId, agentId, userId })
           this.#recordSuccess()
-          return
+          gatewaySynced = true
         } catch (error) {
           this.#recordFailure(error)
         }
       }
+      // Always mirror to local SQLite, not only when the Gateway is down. The
+      // Gateway may be reachable but never index this tenant, and a later
+      // read-through must still be able to find the turn.
       if (this.#fallbackEnabled) {
-        await this.#fallback.addConversation({ teamId, agentId, userId, sessionId, messages, source })
+        try {
+          await this.#fallback.addConversation({ teamId, agentId, userId, sessionId, messages, source })
+        } catch (error) {
+          this.host?.logger?.warn?.(`botmode: memory_tencentdb local mirror write failed: ${String(error)}`)
+        }
+      } else if (!gatewaySynced) {
+        this.host?.logger?.warn?.('botmode: memory_tencentdb turn was not persisted: Gateway unavailable and local mirror disabled')
       }
     })().catch((error) => {
       this.host?.logger?.warn?.(`botmode: memory_tencentdb syncTurn failed: ${String(error)}`)
@@ -315,30 +401,48 @@ export class MemoryTencentdbProvider extends MemoryProvider {
     if (q === '') return { ok: false, error: 'Missing required parameter: query', items: [] }
     const cap = Math.max(1, Math.min(20, Number(limit) || this.#recallLimit))
 
+    let gatewayUsed = false
+    let items = []
     if (!this.#isBreakerOpen() && (this.#gatewayOnline || await this.#probeGateway(false))) {
       try {
         const result = await this.#client.atomicSearch({ query: q, limit: cap, typeFilter, teamId, agentId, userId })
         this.#recordSuccess()
-        const items = result?.data?.items ?? []
-        return {
-          ok: true,
-          mode: 'gateway',
-          items,
-          text: items.length === 0
-            ? 'No memories found for this query.'
-            : items.map(m => `- [${m.type || '?'}] ${m.content || ''}`).join('\n'),
-        }
+        gatewayUsed = true
+        items = result?.data?.items ?? []
       } catch (error) {
         this.#recordFailure(error)
         if (!this.#fallbackEnabled) return { ok: false, error: String(error), items: [] }
       }
     }
 
-    if (!this.#fallbackEnabled) return { ok: false, error: 'memory_tencentdb Gateway is unavailable.', items: [] }
-    const items = await this.#fallback.searchAtomic({ teamId, agentId, userId, query: q, limit: cap, typeFilter })
+    if (!this.#fallbackEnabled) {
+      if (!gatewayUsed) return { ok: false, error: 'memory_tencentdb Gateway is unavailable.', items: [] }
+      return {
+        ok: true,
+        mode: 'gateway',
+        items,
+        text: items.length === 0
+          ? 'No memories found for this query.'
+          : items.map(m => `- [${m.type || '?'}] ${m.content || ''}`).join('\n'),
+      }
+    }
+
+    // A 200-with-empty-items Gateway is not a failure, but it is also not
+    // proof that no memory exists: local writes must stay searchable.
+    let usedFallback = false
+    try {
+      const before = items.length
+      const localItems = await this.#fallback.searchAtomic({ teamId, agentId, userId, query: q, limit: cap, typeFilter })
+      items = mergeUniqueBy(items, localItems, cap, normalizeMemoryKey)
+      usedFallback = items.length > before
+    } catch (error) {
+      this.host?.logger?.warn?.(`botmode: memory_tencentdb local search merge failed: ${String(error)}`)
+    }
+
+    const mode = gatewayUsed ? (usedFallback ? 'gateway+fallback' : 'gateway') : 'fallback-local'
     return {
       ok: true,
-      mode: 'fallback-local',
+      mode,
       items,
       text: items.length === 0
         ? 'No memories found for this query.'
@@ -351,30 +455,46 @@ export class MemoryTencentdbProvider extends MemoryProvider {
     if (q === '') return { ok: false, error: 'Missing required parameter: query', items: [] }
     const cap = Math.max(1, Math.min(20, Number(limit) || this.#recallLimit))
 
+    let gatewayUsed = false
+    let items = []
     if (!this.#isBreakerOpen() && (this.#gatewayOnline || await this.#probeGateway(false))) {
       try {
         const result = await this.#client.conversationSearch({ query: q, limit: cap, sessionId, teamId, agentId, userId })
         this.#recordSuccess()
-        const items = result?.data?.items ?? []
-        return {
-          ok: true,
-          mode: 'gateway',
-          items,
-          text: items.length === 0
-            ? 'No conversations found for this query.'
-            : items.map(m => `[${m.role || '?'}] ${m.content || ''}`).join('\n'),
-        }
+        gatewayUsed = true
+        items = result?.data?.items ?? []
       } catch (error) {
         this.#recordFailure(error)
         if (!this.#fallbackEnabled) return { ok: false, error: String(error), items: [] }
       }
     }
 
-    if (!this.#fallbackEnabled) return { ok: false, error: 'memory_tencentdb Gateway is unavailable.', items: [] }
-    const items = await this.#fallback.searchConversations({ teamId, agentId, userId, query: q, limit: cap, sessionId })
+    if (!this.#fallbackEnabled) {
+      if (!gatewayUsed) return { ok: false, error: 'memory_tencentdb Gateway is unavailable.', items: [] }
+      return {
+        ok: true,
+        mode: 'gateway',
+        items,
+        text: items.length === 0
+          ? 'No conversations found for this query.'
+          : items.map(m => `[${m.role || '?'}] ${m.content || ''}`).join('\n'),
+      }
+    }
+
+    let usedFallback = false
+    try {
+      const before = items.length
+      const localItems = await this.#fallback.searchConversations({ teamId, agentId, userId, query: q, limit: cap, sessionId })
+      items = mergeUniqueBy(items, localItems, cap, normalizeConversationKey)
+      usedFallback = items.length > before
+    } catch (error) {
+      this.host?.logger?.warn?.(`botmode: memory_tencentdb local conversation merge failed: ${String(error)}`)
+    }
+
+    const mode = gatewayUsed ? (usedFallback ? 'gateway+fallback' : 'gateway') : 'fallback-local'
     return {
       ok: true,
-      mode: 'fallback-local',
+      mode,
       items,
       text: items.length === 0
         ? 'No conversations found for this query.'
@@ -386,28 +506,43 @@ export class MemoryTencentdbProvider extends MemoryProvider {
     const raw = String(sceneId ?? '').trim()
     if (raw === '') {
       // List available scenes when sceneId is omitted
+      let gatewayUsed = false
+      let entries = []
       if (!this.#isBreakerOpen() && (this.#gatewayOnline || await this.#probeGateway(false))) {
         try {
           const result = await this.#client.scenarioLs({ teamId, agentId, userId })
           this.#recordSuccess()
-          const entries = result?.data?.entries ?? []
-          return {
-            ok: true,
-            mode: 'gateway',
-            entries,
-            text: entries.length === 0
-              ? 'No scenes available.'
-              : entries.map(e => `- ${String(e.path || '').replace(/\.md$/, '')}`).join('\n'),
-          }
+          gatewayUsed = true
+          entries = result?.data?.entries ?? []
         } catch (error) {
           this.#recordFailure(error)
         }
       }
-      if (!this.#fallbackEnabled) return { ok: false, error: 'memory_tencentdb Gateway is unavailable.' }
-      const entries = await this.#fallback.listScenes({ teamId, agentId, userId })
+      if (!this.#fallbackEnabled) {
+        if (!gatewayUsed) return { ok: false, error: 'memory_tencentdb Gateway is unavailable.' }
+        return {
+          ok: true,
+          mode: 'gateway',
+          entries,
+          text: entries.length === 0
+            ? 'No scenes available.'
+            : entries.map(e => `- ${String(e.path || '').replace(/\.md$/, '')}`).join('\n'),
+        }
+      }
+
+      let usedFallback = false
+      try {
+        const before = entries.length
+        const localEntries = await this.#fallback.listScenes({ teamId, agentId, userId })
+        entries = mergeUniqueBy(entries, localEntries, 30, normalizeSceneKey)
+        usedFallback = entries.length > before
+      } catch (error) {
+        this.host?.logger?.warn?.(`botmode: memory_tencentdb local scene list merge failed: ${String(error)}`)
+      }
+      const mode = gatewayUsed ? (usedFallback ? 'gateway+fallback' : 'gateway') : 'fallback-local'
       return {
         ok: true,
-        mode: 'fallback-local',
+        mode,
         entries,
         text: entries.length === 0
           ? 'No scenes available.'
@@ -416,27 +551,46 @@ export class MemoryTencentdbProvider extends MemoryProvider {
     }
 
     const path = raw.endsWith('.md') ? raw : `${raw}.md`
+    let gatewayUsed = false
+    let content = ''
     if (!this.#isBreakerOpen() && (this.#gatewayOnline || await this.#probeGateway(false))) {
       try {
         const result = await this.#client.scenarioRead({ path, teamId, agentId, userId })
         this.#recordSuccess()
-        const content = String(result?.data?.content ?? '')
-        return {
-          ok: true,
-          mode: 'gateway',
-          text: content || `Scene '${raw}' is empty or not found.`,
-        }
+        gatewayUsed = true
+        content = String(result?.data?.content ?? '')
       } catch (error) {
         this.#recordFailure(error)
         if (!this.#fallbackEnabled) return { ok: false, error: String(error) }
       }
     }
 
-    if (!this.#fallbackEnabled) return { ok: false, error: 'memory_tencentdb Gateway is unavailable.' }
-    const content = await this.#fallback.readScene({ teamId, agentId, userId, path })
+    if (!this.#fallbackEnabled) {
+      if (!gatewayUsed) return { ok: false, error: 'memory_tencentdb Gateway is unavailable.' }
+      return {
+        ok: true,
+        mode: 'gateway',
+        text: content || `Scene '${raw}' is empty or not found.`,
+      }
+    }
+
+    // An empty Gateway scene is supplemented by the local mirror. If both
+    // sides have content, the Gateway copy is authoritative (no duplication).
+    let usedFallback = false
+    try {
+      const localContent = await this.#fallback.readScene({ teamId, agentId, userId, path })
+      if (content.trim() === '' && String(localContent ?? '').trim() !== '') {
+        content = String(localContent)
+        usedFallback = true
+      }
+    } catch (error) {
+      this.host?.logger?.warn?.(`botmode: memory_tencentdb local scene read failed: ${String(error)}`)
+    }
+
+    const mode = gatewayUsed ? (usedFallback ? 'gateway+fallback' : 'gateway') : 'fallback-local'
     return {
       ok: true,
-      mode: 'fallback-local',
+      mode,
       text: content || `Scene '${raw}' is empty or not found.`,
     }
   }

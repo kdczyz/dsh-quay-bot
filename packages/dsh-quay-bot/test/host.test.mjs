@@ -727,6 +727,69 @@ agents.set('s_ops', fakeAgent('s_ops'))
   await memory.saveMemoryForBot(store.bot('bot_alpha'), { content: 'Alpha 专属约束：使用端口 9091', type: 'preference', scene: 'infra' })
   await memory.saveMemoryForBot(store.bot('bot_ops'), { content: 'Ops 专属约束：禁止重启主库', type: 'preference' })
 
+  // Regression: a reachable Gateway that returns HTTP 200 with empty tenant
+  // data must NOT hide local memories. Reads must read through the local mirror.
+  {
+    const emptyRequests = []
+    const emptyGateway = createServer(async (req, res) => {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null
+      emptyRequests.push({ method: req.method, url: req.url, body })
+      res.setHeader('content-type', 'application/json')
+      if (req.url === '/health') {
+        res.end(JSON.stringify({ status: 'ok', version: '0.1.0', stores: { ftsAvailable: true } }))
+        return
+      }
+      if (req.url === '/v3/atomic/search') {
+        res.end(JSON.stringify({ code: 0, data: { items: [] } }))
+        return
+      }
+      if (req.url === '/v3/core/read') {
+        res.end(JSON.stringify({ code: 0, data: { content: '' } }))
+        return
+      }
+      if (req.url === '/v3/scenario/ls') {
+        res.end(JSON.stringify({ code: 0, data: { entries: [] } }))
+        return
+      }
+      if (req.url === '/v3/scenario/read') {
+        res.end(JSON.stringify({ code: 0, data: { content: '' } }))
+        return
+      }
+      if (req.url === '/v3/conversation/search') {
+        res.end(JSON.stringify({ code: 0, data: { items: [] } }))
+        return
+      }
+      res.statusCode = 404
+      res.end(JSON.stringify({ code: 404, message: 'not found' }))
+    })
+    await new Promise(resolve => emptyGateway.listen(0, '127.0.0.1', resolve))
+    const emptyPort = emptyGateway.address().port
+    await memory.configure({
+      providerId: 'memory_tencentdb',
+      teamId: 'team_prod',
+      userId: 'u_owner',
+      config: { gatewayHost: '127.0.0.1', gatewayPort: emptyPort, fallbackLocal: true, timeoutMs: 1000 },
+    })
+
+    const mergedHits = await memory.searchMemoryForBot(store.bot('bot_alpha'), { query: '端口 9091' })
+    assert.equal(mergedHits.ok, true)
+    assert.equal(mergedHits.mode, 'gateway+fallback', 'empty Gateway result must merge local SQLite')
+    assert.ok(mergedHits.text.includes('9091'), 'locally saved memory must be searchable while Gateway is online')
+    assert.ok(emptyRequests.some(r => r.url === '/v3/atomic/search'), 'Gateway must actually have been queried')
+
+    const convHits = await memory.searchConversationsForBot(store.bot('bot_alpha'), { query: 'GPU' })
+    assert.equal(convHits.ok, true)
+    assert.ok(convHits.text.includes('GPU'), 'turns mirrored to local SQLite must be searchable')
+
+    const recall = await memory.prefetchForBot(store.bot('bot_alpha'), '端口 9091 配置')
+    assert.ok(recall.count > 0, 'prefetch must include local-only memories')
+    assert.ok(recall.text.includes('9091'), 'prefetch read-through must surface local memory')
+
+    await new Promise(resolve => emptyGateway.close(resolve))
+  }
+
   const alphaHits = await memory.searchMemoryForBot(store.bot('bot_alpha'), { query: '端口 9091' })
   assert.equal(alphaHits.ok, true)
   assert.ok(alphaHits.text.includes('9091'))

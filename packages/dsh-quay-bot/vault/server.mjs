@@ -15,8 +15,8 @@
  * once the card expires.
  *
  * At rest: AES-256-GCM under a 32-byte master key at ~/.vault/master.key (0600).
- * The origin is only stored as an HMAC of the master key, so a stolen store
- * does not reveal which sites the user has accounts on.
+ * Origin HMAC is the lookup key; the display origin is separately AES-GCM
+ * encrypted so settings can show site/account metadata without a password.
  */
 import { createServer } from 'node:http'
 import {
@@ -126,6 +126,31 @@ function open(entry, plaintextLength) {
   return JSON.parse(body.toString('utf8'))
 }
 
+// Display metadata is encrypted too: only this process can decrypt the origin
+// for the settings list. Entries intentionally have no botId/roomId ownership;
+// every bot shares the same vault, and botId is only the injection target.
+function sealOrigin(entryId, hash, origin) {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', master, iv)
+  cipher.setAAD(Buffer.from(`${entryId}|${hash}|origin-v1`))
+  const ct = Buffer.concat([cipher.update(pad(Buffer.from(String(origin), 'utf8'))), cipher.final()])
+  return { originIv: b64(iv), originCt: b64(ct), originTag: b64(cipher.getAuthTag()) }
+}
+
+function openOrigin(entry) {
+  if (!entry.originIv || !entry.originCt || !entry.originTag) return ''
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', master, unb64(entry.originIv))
+    decipher.setAAD(Buffer.from(`${entry.id}|${entry.originHash}|origin-v1`))
+    decipher.setAuthTag(unb64(entry.originTag))
+    const out = Buffer.concat([decipher.update(unb64(entry.originCt)), decipher.final()])
+    const end = out.indexOf(0x00)
+    return out.subarray(0, end >= 0 ? end : out.length).toString('utf8')
+  } catch (_error) {
+    return ''
+  }
+}
+
 function pad(buf) {
   const block = 64
   const size = Math.max(block, Math.ceil((buf.length + 1) / block) * block)
@@ -143,14 +168,15 @@ function audit(action, extra = {}) {
 
 // ------------------------------------------------------------------ inject
 
-async function injectSecret(botId, secret) {
+async function injectSecret(botId, secret, pressEnter = false) {
   const target = `${BOTSCREEN}/api/screens/${encodeURIComponent(botId)}/human_input`
   let response
   try {
     response = await fetch(target, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'secret_type', text: secret }),
+      body: JSON.stringify({ kind: 'secret_type', text: secret, press_enter: Boolean(pressEnter) }),
+      signal: AbortSignal.timeout(30000),
     })
   } catch (error) {
     return { ok: false, error: 'botscreen_unreachable', detail: String(error && error.message) }
@@ -273,24 +299,30 @@ async function handleEntry(body) {
 
   cards.delete(cardId) // single use
   const hash = originHash(card.origin)
-  const entryId = `ve_${randomBytes(9).toString('hex')}`
-  const sealed = seal(entryId, hash, pad(Buffer.from(JSON.stringify({ username, password: secret }), 'utf8')))
   const existing = state.entries.find(item => item.originHash === hash)
   if (existing) {
+    // AAD contains the entry id: resealing an update under a fresh id would
+    // make the existing record undecryptable. Keep the stable id instead.
+    const sealed = seal(existing.id, hash, pad(Buffer.from(JSON.stringify({ username, password: secret }), 'utf8')))
+    Object.assign(existing, sealOrigin(existing.id, hash, card.origin))
     existing.username = username
     existing.iv = sealed.iv
     existing.ct = sealed.ct
     existing.tag = sealed.tag
+    existing.originKind = card.originKind
     existing.updatedAt = new Date().toISOString()
     delete existing.originHint
     audit('entry_update', { originHash: hash, entryId: existing.id })
     await saveState()
     return [200, { ok: true, entryId: existing.id, fingerprint: fingerprint(card.origin, username), username, card: { origin: card.origin, originKind: card.originKind, botId: card.botId || '', roomId: card.roomId || '' } }]
   }
+  const entryId = `ve_${randomBytes(9).toString('hex')}`
+  const sealed = seal(entryId, hash, pad(Buffer.from(JSON.stringify({ username, password: secret }), 'utf8')))
   state.entries.push({
     id: entryId,
     originKind: card.originKind,
     originHash: hash,
+    ...sealOrigin(entryId, hash, card.origin),
     username,
     iv: sealed.iv,
     ct: sealed.ct,
@@ -319,17 +351,17 @@ async function handleFill(body) {
     await saveState()
     return [500, { ok: false, error: 'decrypt_failed' }]
   }
-  const result = await injectSecret(String(body.botId || ''), String(payload.password || ''))
+  const result = await injectSecret(String(body.botId || ''), String(payload.password || ''), Boolean(body.pressEnter))
   if (!result.ok) {
-    audit('fill_failed', { originHash: hash, entryId: entry.id, error: result.error })
+    audit('fill_failed', { originHash: hash, entryId: entry.id, botId: String(body.botId || ''), error: result.error })
     await saveState()
     return [502, result]
   }
   entry.lastUsedAt = new Date().toISOString()
   entry.useCount = (entry.useCount || 0) + 1
-  audit('fill', { originHash: hash, entryId: entry.id, actor: String(body.actor || 'bot') })
+  audit('fill', { originHash: hash, entryId: entry.id, actor: String(body.actor || 'bot'), botId: String(body.botId || '') })
   await saveState()
-  return [200, { ok: true, entryId: entry.id, fingerprint: fingerprint(origin, entry.username) }]
+  return [200, { ok: true, entryId: entry.id, fingerprint: fingerprint(origin, entry.username), scope: 'all_bots' }]
 }
 
 function handleStatus(query) {
@@ -337,7 +369,7 @@ function handleStatus(query) {
   if (origin === '') return [400, { ok: false, error: 'origin_required' }]
   const hash = originHash(origin)
   const entry = state.entries.find(item => item.originHash === hash)
-  return [200, { ok: true, present: Boolean(entry), username: entry ? entry.username : '' }]
+  return [200, { ok: true, present: Boolean(entry), username: entry ? entry.username : '', scope: 'all_bots' }]
 }
 
 async function handleDelete(body) {
@@ -353,14 +385,18 @@ async function handleDelete(body) {
 function handleList() {
   return [200, {
     ok: true,
+    scope: 'all_bots',
     entries: state.entries.map(item => ({
       entryId: item.id,
+      origin: openOrigin(item),
+      originAvailable: Boolean(item.originIv),
       username: item.username,
       originKind: item.originKind,
-      originHash: item.originHash,
       createdAt: item.createdAt,
+      updatedAt: item.updatedAt || '',
       lastUsedAt: item.lastUsedAt,
       useCount: item.useCount || 0,
+      // Deliberately no password, ciphertext, fingerprint or decrypt operation.
     })),
   }]
 }

@@ -21,8 +21,8 @@ export function buildVaultTools(resolveCallerBot) {
 
   tools.push({
     name: 'vault_card_create',
-    description: 'Send the user a password-card form so they can store a login in the encrypted vault. '
-      + 'Use when the user asks you to remember a password, or when you hit a login page you cannot pass. '
+    description: 'Send the user a password-card form so they can store a login in the encrypted vault shared by ALL bots. '
+      + 'Call vault_status first and use this only when it returns present=false. '
       + 'The user types only the account and the password; everything else (origin, title) comes from here. '
       + 'After calling, you MUST copy the `marker` value from the result into your reply verbatim — the App '
       + 'turns that marker into the form. Never ask the user to type a password into the chat.',
@@ -67,9 +67,10 @@ export function buildVaultTools(resolveCallerBot) {
 
   tools.push({
     name: 'vault_fill',
-    description: 'Ask the vault to type a stored account password into the window you are currently controlling '
-      + '(focused input). Use when a login prompt appears and the user has already stored credentials for it. '
-      + 'Returns only a status and a fingerprint — you never see the password and must not ask for it.',
+    description: 'Type the shared-vault password into the CURRENT bot virtual screen. Every bot can use every stored entry; there is no per-bot vault. '
+      + 'Before calling, focus the PASSWORD input with a click (do not use type_text for the password). '
+      + 'Set pressEnter=false for multi-step forms; otherwise it defaults to true. '
+      + 'On ok=true continue the original task immediately. Returns only status/fingerprint, never the password.',
     parameters: {
       type: 'object',
       properties: {
@@ -92,22 +93,24 @@ export function buildVaultTools(resolveCallerBot) {
         pressEnter: args.pressEnter !== false,
       })
       if (!res.ok) {
-        return JSON.stringify({
-          ok: false,
-          error: res.error || 'fill_failed',
-          hint: res.error === 'no_entry'
-            ? 'No stored credentials for this origin. Ask the user whether to store them (vault_card_create).'
-            : 'Do not retry blindly and never ask the user to paste the password here.',
-        })
+        const code = res.error || 'fill_failed'
+        const hint = code === 'no_entry'
+          ? 'No shared-vault entry matches this exact origin. Check the current login URL; offer vault_card_create only after confirming the user wants to save it.'
+          : code === 'inject_rejected'
+            ? 'The screen rejected secret_type. Ensure this bot virtual screen is running, click the password field, then retry once; if it still fails, ask the user to take over.'
+            : code === 'botscreen_unreachable'
+              ? 'The bot virtual screen is unavailable. Start it and retry once; do not ask for the password in chat.'
+              : 'Inspect the included detail, fix focus/screen state, and never ask the user to paste the password here.'
+        return JSON.stringify({ ok: false, error: code, status: res.status || 0, detail: res.detail || '', hint })
       }
-      return JSON.stringify({ ok: true, entryId: res.entryId, fingerprint: res.fingerprint, typed: true })
+      return JSON.stringify({ ok: true, entryId: res.entryId, fingerprint: res.fingerprint, typed: true, scope: 'all_bots' })
     },
   })
 
   tools.push({
     name: 'vault_status',
-    description: 'Check whether the vault already holds credentials for an origin, and the stored account name. '
-      + 'Never returns the password. Use before offering to store a login again.',
+    description: 'Check the vault shared by ALL bots for an exact origin and return only whether it exists plus the account name. '
+      + 'Use the full current login URL, not just the hostname. Never returns the password; call this before creating another card.',
     parameters: {
       type: 'object',
       properties: {
@@ -122,7 +125,7 @@ export function buildVaultTools(resolveCallerBot) {
       if (origin === '') return JSON.stringify({ ok: false, error: 'origin is required' })
       const res = await vault.status(origin)
       if (!res.ok) return JSON.stringify({ ok: false, error: res.error || 'vault_unavailable' })
-      return JSON.stringify({ ok: true, present: Boolean(res.present), username: res.username || '' })
+      return JSON.stringify({ ok: true, present: Boolean(res.present), username: res.username || '', scope: 'all_bots' })
     },
   })
 

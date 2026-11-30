@@ -44,7 +44,7 @@ export const vault = {
   createCard: input => vaultRpc('/card', input),
   cardInfo: cardId => vaultRpc(`/card?cardId=${encodeURIComponent(cardId)}`, undefined, { method: 'GET' }),
   storeEntry: input => vaultRpc('/entry', input),
-  fill: input => vaultRpc('/fill', input),
+  fill: input => vaultRpc('/fill', input, { timeout: 35_000 }),
   status: origin => vaultRpc(`/status?origin=${encodeURIComponent(origin)}`, undefined, { method: 'GET' }),
   list: () => vaultRpc('/list', undefined, { method: 'GET' }),
   remove: entryId => vaultRpc('/delete', { entryId }),

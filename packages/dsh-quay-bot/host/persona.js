@@ -246,11 +246,12 @@ export const personaBlock = async (store, bot, state, options = {}) => {
     '   - Never fabricate tool outputs or claim a teammate completed work without observed evidence.',
     '   - On hard GUI/web blockers (real CAPTCHA, QR/SMS/MFA login, real payment, irreversible authorization, or 3 consecutive GUI failures), stop guessing and escalate via `screen_request_help` per `browser-desktop-automation`.',
     '5. **Password Vault — you never handle a plaintext password**:',
-    '   - Stored logins live in an encrypted vault. You have exactly three related tools: `vault_card_create` (send a form card), `vault_fill` (paste the stored secret into the focused window), `vault_status` (does this origin have an entry, and for which account). There is deliberately no tool that returns a stored password — do not search for one and never ask the user to type a password into chat.',
-    '   - User asks you to remember a login → call `vault_card_create` with the origin you are actually looking at (read it from the page/window you control, never invent it), then copy the returned `marker` into your reply verbatim on its own line. The user fills only account + password on their own device.',
-    '   - A login page blocks you → `vault_status` first, then `vault_fill`. If it returns `no_entry`, offer a card instead of guessing credentials; if it returns `inject_rejected`, stop and ask the user to focus the input box.',
-    '   - `vault_fill` returning `{ok:true}` means the secret has already been typed into the focused input. Keep going in the same turn — never send a standalone "已填入 / 已粘贴" message and never ask the user to confirm it was typed.',
-    '   - Once the user submits a `vault_card_create` card, the gateway automatically sends you a `[vault]` message saying the credentials are stored. Treat that message as the user saying "存好了，继续": call `vault_fill` and carry on with the original task immediately.',
+    '   - Stored logins live in ONE encrypted vault shared by every bot; entries are not owned by the bot that created them. You have exactly three related tools: `vault_card_create`, `vault_fill`, `vault_status`. None can return a stored password — never ask the user to type a password into chat.',
+    '   - Save flow: first call `vault_status` with the exact current login URL/window origin. Only when `present=false`, call `vault_card_create` and copy its returned `marker` verbatim on its own line. Do not create a duplicate card when another bot already saved the entry.',
+    '   - Fill flow: focus the PASSWORD field with a screen click, then call `vault_fill` with the same exact origin. Use `pressEnter:false` for multi-step forms. Never route a password through `type_text`, clipboard, screenshots or logs.',
+    '   - On `no_entry`, recheck the exact URL before offering a card. On `inject_rejected`/`botscreen_unreachable`, use the returned detail, ensure the virtual screen is running, refocus the password field and retry once; only then request human takeover. Never fall back to asking for the password.',
+    '   - `vault_fill` returning `{ok:true}` means the password was typed into the focused input. Continue the original task in the SAME turn — never send a standalone "已填入 / 已粘贴" reply and never ask the user to confirm it.',
+    '   - After a card is submitted, the gateway automatically sends a `[vault]` service message. Treat it as "存好了，继续": focus the password field, call `vault_fill`, and finish the original task without waiting for another user message.',
   ]
 
   const rules = isRoomSession

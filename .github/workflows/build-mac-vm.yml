@@ -1,0 +1,101 @@
+name: Build macOS MicroVM Assets (Track 1B)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. vm-v1)"
+        required: true
+        default: "vm-v1"
+  push:
+    tags:
+      - "vm-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-botvm-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build universal2 dsh-botvm
+        run: |
+          chmod +x native/mac-vm/build-universal.sh
+          native/mac-vm/build-universal.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-botvm-darwin-universal
+          path: native/mac-vm/dist/dsh-botvm-darwin-universal.tar.gz
+
+  build-rootfs-linux:
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ext4 tools
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends e2fsprogs file
+      - name: Build Linux MicroVM image (${{ matrix.arch }})
+        run: |
+          chmod +x vm-image/build-vm-image.sh
+          ARCH=${{ matrix.arch }} vm-image/build-vm-image.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: botscreen-vm-linux-${{ matrix.arch }}
+          path: vm-image/dist/botscreen-vm-linux-${{ matrix.arch }}.tar.gz
+
+  publish-manifest:
+    needs: [build-botvm-macos, build-rootfs-linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate manifest.json
+        env:
+          TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const tag = process.env.TAG || "vm-v1";
+            const repo = process.env.REPO || "kdczyz/dsh-quay-bot";
+            const files = [
+              ["runner_universal", "dsh-botvm-darwin-universal.tar.gz"],
+              ["image_arm64", "botscreen-vm-linux-arm64.tar.gz"],
+              ["image_amd64", "botscreen-vm-linux-amd64.tar.gz"],
+            ];
+            const artifacts = {};
+            for (const [key, filename] of files) {
+              const buf = fs.readFileSync("dist/" + filename);
+              const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+              artifacts[key] = { filename, size: buf.length, sha256 };
+            }
+            const manifest = {
+              schemaVersion: 1,
+              releaseTag: tag,
+              repo,
+              generatedAt: new Date().toISOString(),
+              artifacts,
+            };
+            fs.writeFileSync("dist/manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+          cat dist/manifest.json
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/vm-v') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.release_tag || github.ref_name }}
+          files: |
+            dist/manifest.json
+            dist/dsh-botvm-darwin-universal.tar.gz
+            dist/botscreen-vm-linux-arm64.tar.gz
+            dist/botscreen-vm-linux-amd64.tar.gz

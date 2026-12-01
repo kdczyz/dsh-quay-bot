@@ -14,6 +14,8 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { MacVmManager, detectMacVmSupport } from '../host/mac-vm.js'
+import { buildMirrorChannels, detectPreferredRegion } from '../host/mac-vm-mirrors.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '..')
@@ -88,11 +90,51 @@ async function gatewayHealth() {
   }
 }
 
-const missingBins = REQUIRED_BINS.filter(bin => !which(bin))
-const py = pythonInfo()
 const health = await gatewayHealth()
 const nodeMajor = Number(process.versions.node.split('.')[0])
 const nodeOk = nodeMajor >= 22
+
+if (process.platform === 'darwin') {
+  const platformInfo = detectMacVmSupport()
+  const vm = new MacVmManager({ pluginRoot: ROOT, platformInfo })
+  const vmDiag = vm.diagnostics()
+  const channels = buildMirrorChannels()
+  const preferredRegion = detectPreferredRegion()
+  const serviceable = nodeOk && platformInfo.supported
+  const report = {
+    package: 'dsh-quay-bot',
+    root: ROOT,
+    backend: 'macos-vz-microvm',
+    platform: platformInfo,
+    node: { version: process.version, ok: nodeOk, need: '>=22.13' },
+    macVm: {
+      ...vmDiag,
+      preferredRegion,
+      mirrorChannels: channels.map(c => ({ name: c.name, region: c.region, baseUrl: c.baseUrl })),
+    },
+    gateway: health,
+    serviceable,
+  }
+  if (JSON_OUT) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
+    process.exit(serviceable ? 0 : 1)
+  }
+  const mark = ok => (ok ? '✓' : '✗')
+  if (!HINT_ONLY) {
+    console.log('dsh-quay-bot doctor (macOS Track 1B · Built-in MicroVM)\n')
+    console.log(`${mark(nodeOk)} node ${process.version} (need >= 22.13)`)
+    console.log(`${mark(platformInfo.supported)} macOS ${platformInfo.arch} (Darwin ${platformInfo.darwinMajor}, guest=${platformInfo.vmArch})${platformInfo.supported ? '' : ` · ${platformInfo.reason}`}`)
+    console.log(`${mark(vmDiag.runnerPresent)} dsh-botvm runner${vmDiag.runnerPresent ? '' : ' · will auto-download on first boot (CN + Global mirrors)'}`)
+    console.log(`${mark(vmDiag.imageCached)} Linux MicroVM image (${platformInfo.vmArch})${vmDiag.imageCached ? ' · cached' : ' · will auto-download on first boot (CN + Global mirrors)'}`)
+    console.log(`  mirrors (${preferredRegion} preferred): ${channels.map(c => `${c.name}[${c.region}]`).join(', ')}`)
+    console.log(`${mark(health.ok)} gateway ${health.url}${health.ok ? ` · api v${health.apiVersion}` : ''}`)
+    console.log(`${serviceable ? '\nready — installs directly in DSH with zero Docker/Python/TCC setup' : `\nnot ready — ${platformInfo.reason || 'upgrade Node.js'}`}\n`)
+  }
+  process.exit(serviceable ? 0 : 1)
+}
+
+const missingBins = REQUIRED_BINS.filter(bin => !which(bin))
+const py = pythonInfo()
 const pythonOk = Boolean(py.python)
 const depsOk = py.imports === 'ok'
 const binsOk = missingBins.length === 0

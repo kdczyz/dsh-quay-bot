@@ -18,6 +18,12 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { withFileLock } from './store.js'
+import {
+  MacVmManager,
+  collectMacHostMemory,
+  detectMacVmSupport,
+  findMacGatewayPidsOnPort,
+} from './mac-vm.js'
 
 const execFileAsync = promisify(execFile)
 const DEFAULT_GATEWAY = 'http://127.0.0.1:6200'
@@ -118,9 +124,15 @@ export function collectLocalHostSystem(diskPaths = ['/']) {
   }
 
   const memRaw = readLocalMemInfo()
-  const totalBytes = memRaw.MemTotal ? memRaw.MemTotal * 1024 : os.totalmem()
-  const availBytes = memRaw.MemAvailable ? memRaw.MemAvailable * 1024 : os.freemem()
-  const freeBytes = memRaw.MemFree ? memRaw.MemFree * 1024 : os.freemem()
+  let totalBytes = memRaw.MemTotal ? memRaw.MemTotal * 1024 : os.totalmem()
+  let availBytes = memRaw.MemAvailable ? memRaw.MemAvailable * 1024 : os.freemem()
+  let freeBytes = memRaw.MemFree ? memRaw.MemFree * 1024 : os.freemem()
+  if (os.platform() === 'darwin' && !memRaw.MemTotal) {
+    const macMem = collectMacHostMemory()
+    totalBytes = macMem.totalBytes
+    availBytes = macMem.availBytes
+    freeBytes = macMem.freeBytes
+  }
   const usedBytes = Math.max(0, totalBytes - availBytes)
   const memPct = totalBytes > 0 ? Math.round((usedBytes / totalBytes) * 1000) / 10 : 0
   const totalMb = Math.floor(totalBytes / MIB)
@@ -435,6 +447,9 @@ function readLogTail(logPath, maxBytes = 1200) {
 }
 
 function findLocalGatewayPidsOnPort(port, hintedPid = 0) {
+  if (os.platform() === 'darwin') {
+    return findMacGatewayPidsOnPort(port, hintedPid)
+  }
   const pids = new Set()
   const isBotscreenProc = (pid) => {
     try {
@@ -512,8 +527,10 @@ export class ScreenBridge {
   #bootPromise = null
   #lastError = ''
   #bootAttempted = false
+  #platformInfo = null
+  #macVm = null
 
-  constructor({ approvals, logger, gatewayUrl, adminToken, autoSpawn, botscreenRoot, pythonBin, logDir } = {}) {
+  constructor({ approvals, logger, gatewayUrl, adminToken, autoSpawn, botscreenRoot, pythonBin, logDir, platformInfo, macVm } = {}) {
     this.approvals = approvals || null
     this.logger = logger || null
     this.#defaultGatewayUrl = String(gatewayUrl || process.env.BOTSCREEN_GATEWAY || DEFAULT_GATEWAY).replace(/\/$/, '')
@@ -524,6 +541,8 @@ export class ScreenBridge {
     this.#pythonBin = String(pythonBin || '').trim()
     this.#logDir = String(logDir || '').trim()
     this.#explicitAutoSpawn = typeof autoSpawn === 'boolean' ? autoSpawn : undefined
+    this.#platformInfo = platformInfo || detectMacVmSupport()
+    this.#macVm = macVm || null
     // A different root/python combination may replace a previously probed executable.
     // Drop global interpreter probes for explicitly supplied environments so reinstalls
     // and embedded test fixtures re-evaluate their actual dependencies.
@@ -532,6 +551,23 @@ export class ScreenBridge {
     }
 
     this.#refreshAutoSpawn()
+  }
+
+  #isMacMode() {
+    return Boolean(this.#platformInfo?.isMac)
+  }
+
+  #getMacVm() {
+    if (!this.#macVm) {
+      this.#macVm = new MacVmManager({
+        pluginRoot: resolve(__dirname, '..'),
+        botscreenRoot: this.#botscreenRoot || resolve(__dirname, '..'),
+        logDir: this.#logDir,
+        logger: this.logger,
+        platformInfo: this.#platformInfo,
+      })
+    }
+    return this.#macVm
   }
 
   #refreshAutoSpawn() {
@@ -596,6 +632,9 @@ export class ScreenBridge {
 
   canAutoStart() {
     if (!this.#autoSpawn || !this.isLocalGateway()) return false
+    if (this.#isMacMode()) {
+      return this.#getMacVm().canAutoStart()
+    }
     return findBotscreenRuntime({
       botscreenRoot: this.#botscreenRoot,
       pythonBin: this.#pythonBin,
@@ -604,11 +643,27 @@ export class ScreenBridge {
   }
 
   diagnostics() {
-    return {
+    const { port } = this.#parsedGateway()
+    const base = {
       autoStartable: this.canAutoStart(),
       starting: Boolean(this.#bootPromise),
       error: this.#lastError,
+      platform: this.#platformInfo?.platform || os.platform(),
+      arch: this.#platformInfo?.arch || os.arch(),
+      backend: this.#isMacMode() ? 'macos-vz-microvm' : 'linux-xvfb',
     }
+    if (this.#isMacMode()) {
+      base.vm = this.#getMacVm().diagnostics(port || 6200)
+    }
+    return base
+  }
+
+  async stopLocalVm() {
+    if (!this.#isMacMode() || !this.#macVm) return { stopped: false, wasRunning: false }
+    const { port } = this.#parsedGateway()
+    const res = await this.#macVm.stopVm({ port: port || 6200 })
+    this.#gatewayAvailable = false
+    return res
   }
 
   async ensureGateway({ timeoutMs = 15_000 } = {}) {
@@ -659,6 +714,12 @@ export class ScreenBridge {
       this.#lastError = quick.error || 'BotScreen gateway unavailable'
       return { available: false, spawned: false, error: this.#lastError }
     }
+
+    // Track 1B (macOS): auto-provision & boot built-in Apple Virtualization.framework Linux MicroVM
+    if (this.#isMacMode()) {
+      return this.#ensureMacVmGateway({ timeoutMs })
+    }
+
     const runtime = findBotscreenRuntime({
       botscreenRoot: this.#botscreenRoot,
       pythonBin: this.#pythonBin,
@@ -774,6 +835,47 @@ export class ScreenBridge {
     }, { timeoutMs: Math.max(20_000, timeoutMs + 5_000), staleMs: 60_000 })
   }
 
+  async #ensureMacVmGateway({ timeoutMs }) {
+    const vm = this.#getMacVm()
+    if (!vm.canAutoStart()) {
+      this.#lastError = vm.platformInfo().reason || '当前 macOS 版本或架构不支持内置 MicroVM'
+      return { available: false, spawned: false, error: this.#lastError, backend: 'macos-vz-microvm' }
+    }
+
+    this.#bootAttempted = true
+    const { host, port } = this.#parsedGateway()
+    const logBase = this.#logDir || join(homedir(), '.dsh', 'botmode')
+    const bootLockPath = join(logBase, `botscreen-macvm-${port || 6200}.lock`)
+    return withFileLock(bootLockPath, async () => {
+      const recheck = await this.health()
+      if (recheck.available) {
+        this.#lastError = ''
+        return { available: true, spawned: false, backend: 'macos-vz-microvm' }
+      }
+      if (recheck.outdated) {
+        this.logger?.info?.(`botmode: replacing outdated local BotScreen gateway (v${recheck.foundVersion || 1}) at ${this.gatewayUrl}`)
+        const freed = await this.#evictOutdatedLocalGateway(host || '127.0.0.1', port || 6200, recheck.pid || 0)
+        if (!freed) {
+          this.#lastError = `端口 ${port || 6200} 被旧版网关占用且无法自动停止`
+          return { available: false, spawned: false, error: this.#lastError, backend: 'macos-vz-microvm' }
+        }
+      }
+      try {
+        const res = await vm.ensureRunning({
+          host: host || '127.0.0.1',
+          port: port || 6200,
+          healthProbe: () => this.health(),
+          bootTimeoutMs: Math.max(timeoutMs || 15_000, 45_000),
+        })
+        this.#lastError = ''
+        return { available: true, spawned: Boolean(res?.spawned), backend: 'macos-vz-microvm' }
+      } catch (err) {
+        this.#lastError = err instanceof Error ? err.message : String(err)
+        return { available: false, spawned: false, error: this.#lastError, backend: 'macos-vz-microvm' }
+      }
+    }, { timeoutMs: 600_000, staleMs: 600_000 })
+  }
+
   async warmUp() {
     if (!this.#autoSpawn || !this.isLocalGateway()) return { available: false, skipped: true }
     return this.ensureGateway({ timeoutMs: 12_000 })
@@ -801,6 +903,9 @@ export class ScreenBridge {
   }
 
   async #req(path, { method = 'GET', headers = {}, body, timeoutMs = 20_000 } = {}) {
+    if (this.#macVm && path !== '/healthz' && !path.startsWith('/api/screens?')) {
+      this.#macVm.touchActivity()
+    }
     const url = `${this.gatewayUrl}${path}`
     const res = await fetch(url, {
       method,
@@ -880,11 +985,14 @@ export class ScreenBridge {
         void this.ensureGateway()
       }
       if (!probe.available) {
+        const { port } = this.#parsedGateway()
         return {
           available: false,
           gatewayUrl: this.gatewayUrl,
           autoStartable: this.canAutoStart(),
           starting: Boolean(this.#bootPromise),
+          backend: this.#isMacMode() ? 'macos-vz-microvm' : 'linux-xvfb',
+          vmProvisioning: this.#isMacMode() ? this.#getMacVm().diagnostics(port || 6200).provisioning : null,
           screens: [],
           host: null,
           error: this.#lastError || probe.error || '',

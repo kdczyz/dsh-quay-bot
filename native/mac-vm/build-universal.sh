@@ -28,9 +28,15 @@ lipo -create -output "$UNI_BIN" "$ARM_BIN" "$X64_BIN"
 chmod +x "$UNI_BIN"
 
 echo "==> Signing with entitlements ($SIGN_IDENTITY)..."
-codesign --force --options runtime --sign "$SIGN_IDENTITY" \
-  --entitlements "$SCRIPT_DIR/entitlements.plist" \
-  "$UNI_BIN"
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+  codesign --force --sign - \
+    --entitlements "$SCRIPT_DIR/entitlements.plist" \
+    "$UNI_BIN"
+else
+  codesign --force --options runtime --sign "$SIGN_IDENTITY" \
+    --entitlements "$SCRIPT_DIR/entitlements.plist" \
+    "$UNI_BIN"
+fi
 
 echo "==> Verifying signature & entitlements..."
 codesign -d --entitlements :- "$UNI_BIN"

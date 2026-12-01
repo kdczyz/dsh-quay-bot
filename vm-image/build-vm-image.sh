@@ -52,18 +52,13 @@ cp "$INITRD_SRC" "$BUNDLE_DIR/initrd.img"
 # Strip /boot from inside rootfs to save ~80MB inside rootfs.img
 rm -rf "$ROOTFS_DIR/boot"/*
 
-# Build sparse ext4 rootfs image sized tightly with +384MB headroom
+# Build sparse ext4 rootfs image sized tightly with +384MB writable headroom
 USED_MB="$(du -sm "$ROOTFS_DIR" | awk '{print $1}')"
 IMG_MB=$((USED_MB + 384))
 echo "==> Creating ext4 rootfs (${IMG_MB} MiB sparse, used ~${USED_MB} MiB)..."
 truncate -s "${IMG_MB}M" "$BUNDLE_DIR/rootfs.img"
 mkfs.ext4 -q -F -d "$ROOTFS_DIR" -L "dsh-botvm" "$BUNDLE_DIR/rootfs.img"
 e2fsck -f -y "$BUNDLE_DIR/rootfs.img" >/dev/null 2>&1 || true
-resize2fs -M "$BUNDLE_DIR/rootfs.img" >/dev/null 2>&1 || true
-# Leave 256MB writable headroom for Chromium cache & temp runtime files
-FINAL_MB=$(( $(stat -c%s "$BUNDLE_DIR/rootfs.img") / 1024 / 1024 + 256 ))
-truncate -s "${FINAL_MB}M" "$BUNDLE_DIR/rootfs.img"
-resize2fs "$BUNDLE_DIR/rootfs.img" >/dev/null 2>&1 || true
 
 TAR_NAME="botscreen-vm-linux-${ARCH}.tar.gz"
 TAR_PATH="$OUT_DIR/$TAR_NAME"

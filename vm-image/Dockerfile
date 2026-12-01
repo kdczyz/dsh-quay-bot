@@ -6,19 +6,17 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Install kernel (for extracting vmlinuz + initrd), Xvfb + lightweight desktop shell,
 # Chromium browser, CJK/Emoji fonts, Python 3, and minimal network utilities.
-RUN apt-get update -qq && apt-get install -y --no-install-recommends \
-      linux-image-cloud-arm64 linux-image-cloud-amd64 2>/dev/null || true; \
-    ARCH="$(dpkg --print-architecture)"; \
+RUN ARCH="$(dpkg --print-architecture)"; \
     if [ "$ARCH" = "arm64" ]; then \
       KPKG="linux-image-arm64"; \
     else \
       KPKG="linux-image-amd64"; \
     fi; \
-    apt-get install -y --no-install-recommends \
+    apt-get update -qq && apt-get install -y --no-install-recommends \
       "$KPKG" initramfs-tools \
       iproute2 udhcpc ca-certificates procps kmod \
       python3 python3-venv \
-      xvfb xauth xdotool xclip openbox \
+      xvfb xauth xdotool xclip openbox libx11-6 libxext6 \
       xterm pcmanfm dbus-x11 feh \
       chromium \
       fonts-noto-cjk fonts-noto-color-emoji \

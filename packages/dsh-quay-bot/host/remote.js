@@ -20,7 +20,7 @@ import { qrDataUrl, qrSvg } from './qr.js'
 import { loadConfig } from '../remote/src/config.mjs'
 import { KeyRing, keyRingPath } from '../remote/src/keys.mjs'
 import { startSupervisor } from '../remote/src/supervisor.mjs'
-import { ensureCloudflaredBinary, findInstalledCloudflared } from '../remote/src/tunnel.mjs'
+import { ensureCloudflaredBinary, findInstalledCloudflared, probeCloudflaredReady } from '../remote/src/tunnel.mjs'
 import { createLogger as createRemoteLogger } from '../remote/src/util.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -637,30 +637,41 @@ export class RemoteGateway {
 
   /** 运行态 + 链接 + 二维码 + cloudflared 安装态。 */
   async status({ qr = true } = {}) {
-    const [runtime, rawLink, cloudflared] = await Promise.all([
+    const [runtime, savedTunnel, cloudflared] = await Promise.all([
       readJson(this.runtimePath),
-      readText(this.linkPath),
+      readJson(this.tunnelStatePath),
       this.detectCloudflared(),
     ])
     const running = Boolean(runtime && isAlive(runtime.pid))
     const tunnelMode = runtime?.tunnel?.mode ?? null
     const tunnelState = runtime?.tunnel?.state ?? null
     const tunnelManaged = Boolean(tunnelMode && tunnelMode !== 'none')
-    const tunnelReady = !tunnelManaged || (tunnelState === 'running' && Boolean(runtime?.tunnel?.url || runtime?.publicUrl))
-    // 进程运行中只认当前已就绪的隧道链接：绝不用旧 link.txt 或隧道 backoff/断线后残留的旧 publicUrl 冒充在线
-    const activeLink = running
-      ? (tunnelReady ? (runtime?.link || null) : null)
-      : (runtime?.link || rawLink || null)
-    const activeAppLink = running
-      ? (tunnelReady ? (runtime?.appLink ?? null) : null)
-      : (runtime?.appLink ?? null)
-    const activePublicUrl = running
-      ? (tunnelReady ? (runtime?.publicUrl ?? null) : null)
-      : (runtime?.publicUrl ?? null)
+    const tunnelPid = runtime?.tunnel?.pid ?? savedTunnel?.pid ?? null
+    const tunnelNeedsPidCheck = Boolean(tunnelManaged && tunnelMode !== 'funnel' && Number.isInteger(tunnelPid) && tunnelPid > 0)
+    const tunnelPidAlive = !tunnelNeedsPidCheck || isAlive(tunnelPid)
+    let tunnelReady = !tunnelManaged || (
+      tunnelState === 'running'
+      && Boolean(runtime?.tunnel?.url || runtime?.publicUrl)
+      && tunnelPidAlive
+    )
+    const metricsOrigin = runtime?.tunnel?.metricsOrigin ?? savedTunnel?.metricsOrigin ?? null
+    if (running && tunnelReady && tunnelManaged && tunnelMode !== 'funnel' && metricsOrigin) {
+      const readyProbe = await probeCloudflaredReady(metricsOrigin, 1000)
+      if (readyProbe.reachable && !readyProbe.ready) {
+        tunnelReady = false
+      }
+    }
+    // 绝不暴露已停止进程、已退出 cloudflared 或 backoff 残留的旧失效链接
+    const activeLink = running && tunnelReady ? (runtime?.link || null) : null
+    const activeAppLink = running && tunnelReady ? (runtime?.appLink ?? null) : null
+    const activePublicUrl = running && tunnelReady ? (runtime?.publicUrl ?? null) : null
     const port = runtime?.listen?.port ?? null
     const localHealthy = running && port ? await probe(`http://127.0.0.1:${port}/__dsh/health`) : false
     const health = localHealthy && tunnelReady
     const parsed = parseGatewayLink(activeLink)
+    const effectiveTunnelState = running && tunnelManaged && !tunnelPidAlive
+      ? 'exited'
+      : (runtime?.tunnel?.state ?? null)
     const payload = {
       ok: true,
       running,
@@ -681,11 +692,12 @@ export class RemoteGateway {
         ? {
           mode: runtime.tunnel.mode,
           protocol: runtime.tunnel.protocol ?? null,
-          state: runtime.tunnel.state,
-          url: runtime.tunnel.url,
-          pid: runtime.tunnel.pid ?? null,
+          state: effectiveTunnelState,
+          url: tunnelReady ? runtime.tunnel.url : null,
+          pid: tunnelPid,
+          metricsOrigin,
           restarts: runtime.tunnel.restarts,
-          lastError: runtime.tunnel.lastError ?? null,
+          lastError: runtime.tunnel.lastError ?? (!tunnelPidAlive ? 'cloudflared 隧道进程已退出' : null),
         }
         : null,
       startedAt: runtime?.startedAt ?? null,

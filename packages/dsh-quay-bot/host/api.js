@@ -493,10 +493,25 @@ export class BotApi {
           res.setHeader('cache-control', 'no-cache, no-transform')
           res.setHeader('connection', 'keep-alive')
           res.setHeader('x-accel-buffering', 'no')
+          res.socket?.setNoDelay?.(true)
           res.flushHeaders?.()
           for await (const chunk of upstream.body) {
             if (ac.signal.aborted || res.writableEnded) break
-            res.write(Buffer.from(chunk))
+            const ok = res.write(Buffer.from(chunk))
+            if (ok === false && typeof res.once === 'function' && !ac.signal.aborted && !res.writableEnded) {
+              // 向下游传导反压：客户端读得慢时暂停拉取上游，让 botscreen 2 帧队列自动丢旧帧合脏块，不在 Node 内存里积压延迟
+              await new Promise((resolve) => {
+                const done = () => {
+                  res.off?.('drain', done)
+                  res.off?.('close', done)
+                  ac.signal.removeEventListener('abort', done)
+                  resolve()
+                }
+                res.once('drain', done)
+                res.once('close', done)
+                ac.signal.addEventListener('abort', done, { once: true })
+              })
+            }
           }
           if (!res.writableEnded) res.end()
         } catch (error) {

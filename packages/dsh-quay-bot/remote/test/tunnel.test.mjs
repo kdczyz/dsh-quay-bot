@@ -3,11 +3,15 @@ import { test } from 'node:test'
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createServer } from 'node:http'
 import { loadConfig } from '../src/config.mjs'
 import {
   Tunnel,
   countQuicFailures,
   detectFakeIpInterception,
+  isLocalNetworkHealthError,
+  parseMetricsOrigin,
+  probeCloudflaredReady,
   summarizeTunnelLogError,
 } from '../src/tunnel.mjs'
 
@@ -99,6 +103,146 @@ test('Tunnel auto 协议：遇到 198.18.x QUIC 拦截时自动切换 --protocol
       alive = true
     } catch {}
     assert.equal(alive, false, 'cloudflared child must be terminated when keepProcess=false')
+  } finally {
+    await tunnel.stop({ keepProcess: false }).catch(() => {})
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('tunnel 健康检查：本地 /ready=200 时本机回环 ENOTFOUND/TLS 错误不误杀健康隧道，/ready=503 才触发重启', async () => {
+  if (process.platform === 'win32') return
+  assert.equal(
+    parseMetricsOrigin('2026-12-01T17:17:53Z INF Starting metrics server on 127.0.0.1:20241/metrics\n'),
+    '127.0.0.1:20241',
+  )
+  assert.equal(isLocalNetworkHealthError(new Error('request https://x.trycloudflare.com/__dsh/health failed: fetch failed (getaddrinfo ENOTFOUND x.trycloudflare.com)')), true)
+  assert.equal(isLocalNetworkHealthError(new Error('HTTP 530')), false)
+
+  let readyStatus = 200
+  let readyConnections = 1
+  const metricsServer = createServer((req, res) => {
+    if (req.url === '/ready') {
+      res.writeHead(readyStatus, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ status: readyStatus, readyConnections }))
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise((resolve) => metricsServer.listen(0, '127.0.0.1', resolve))
+  const metricsPort = metricsServer.address().port
+  const metricsOrigin = `127.0.0.1:${metricsPort}`
+
+  const readyOk = await probeCloudflaredReady(metricsOrigin)
+  assert.equal(readyOk.reachable, true)
+  assert.equal(readyOk.ready, true)
+
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-remote-health-'))
+  mkdirSync(join(dir, 'state'), { recursive: true })
+  mkdirSync(join(dir, 'logs'), { recursive: true })
+
+  const fakeBin = join(dir, 'fake-cloudflared-health.mjs')
+  writeFileSync(fakeBin, [
+    `#!${process.execPath}`,
+    'const args = process.argv.slice(2)',
+    'if (args.includes("--version")) { console.log("cloudflared version 2026.0.0"); process.exit(0) }',
+    'console.log("INF Your quick Tunnel has been created! Visit it at: https://nonexistent-hairpin-unit-test-9999.trycloudflare.com")',
+    `console.log("INF Starting metrics server on ${metricsOrigin}/metrics")`,
+    'setInterval(() => {}, 60000)',
+  ].join('\n'))
+  chmodSync(fakeBin, 0o755)
+
+  const config = loadConfig({
+    env: { ...process.env, DSH_REMOTE_HOME: dir },
+    cli: {
+      home: dir,
+      listen: { host: '127.0.0.1', port: 44698 },
+      public: { mode: 'quick', protocol: 'http2', cloudflared: fakeBin },
+      tunnel: {
+        urlWaitMs: 8_000,
+        healthIntervalMs: 120,
+        healthTimeoutMs: 500,
+        unhealthyThreshold: 2,
+        startupGraceMs: 0,
+        restartBackoffMs: 150,
+        maxBackoffMs: 500,
+      },
+    },
+  })
+
+  const tunnel = new Tunnel({ config, logger: noopLogger })
+  try {
+    await tunnel.start()
+    const firstPid = tunnel.status().pid
+    assert.equal(tunnel.status().metricsOrigin, metricsOrigin)
+
+    // 连续跑多轮健康检查：公网域名必然 ENOTFOUND，但本地 /ready=200，隧道必须保持存活零重启
+    await new Promise((r) => setTimeout(r, 700))
+    const mid = tunnel.status()
+    assert.equal(mid.state, 'running')
+    assert.equal(mid.restarts, 0)
+    assert.equal(mid.failures, 0)
+    assert.equal(mid.pid, firstPid)
+
+    // 当本地 /ready 变为 503（边缘断连），超过 30s 启动缓冲后应触发重启
+    tunnel.urlAssignedAt = Date.now() - 40_000
+    readyStatus = 503
+    readyConnections = 0
+    const deadline = Date.now() + 5_000
+    while (tunnel.status().restarts === 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.equal(tunnel.status().restarts >= 1, true, 'tunnel must restart when local /ready reports 503')
+  } finally {
+    await tunnel.stop({ keepProcess: false }).catch(() => {})
+    await new Promise((resolve) => metricsServer.close(resolve))
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('tunnel 日志解析：绝不把报错日志中的 https://api.trycloudflare.com/tunnel 误当成隧道域名', async () => {
+  if (process.platform === 'win32') return
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-remote-api-url-'))
+  mkdirSync(join(dir, 'state'), { recursive: true })
+  mkdirSync(join(dir, 'logs'), { recursive: true })
+
+  // 第一次启动打印 api.trycloudflare.com 报错并退出（code=1），第二次启动返回真实多词域名
+  const marker = join(dir, 'attempt.txt')
+  const fakeBin = join(dir, 'fake-cloudflared-api-err.mjs')
+  writeFileSync(fakeBin, [
+    `#!${process.execPath}`,
+    'import { existsSync, writeFileSync } from "node:fs"',
+    'const args = process.argv.slice(2)',
+    'if (args.includes("--version")) { console.log("cloudflared version 2026.0.0"); process.exit(0) }',
+    `if (!existsSync(${JSON.stringify(marker)})) {`,
+    `  writeFileSync(${JSON.stringify(marker)}, "1")`,
+    '  console.error("ERR failed to request quick Tunnel: Post \\"https://api.trycloudflare.com/tunnel\\": EOF")',
+    '  process.exit(1)',
+    '}',
+    'console.log("INF Your quick Tunnel has been created! Visit it at: https://alpha-beta-gamma-delta.trycloudflare.com")',
+    'setInterval(() => {}, 60000)',
+  ].join('\n'))
+  chmodSync(fakeBin, 0o755)
+
+  const config = loadConfig({
+    env: { ...process.env, DSH_REMOTE_HOME: dir },
+    cli: {
+      home: dir,
+      listen: { host: '127.0.0.1', port: 44697 },
+      public: { mode: 'quick', protocol: 'http2', cloudflared: fakeBin },
+      tunnel: { urlWaitMs: 6_000, restartBackoffMs: 150, maxBackoffMs: 500, healthIntervalMs: 60_000 },
+    },
+  })
+
+  const urls = []
+  const tunnel = new Tunnel({ config, logger: noopLogger, onUrl: (u) => urls.push(u) })
+  try {
+    await tunnel.start()
+    const deadline = Date.now() + 8_000
+    while (urls.length === 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 120))
+    }
+    assert.deepEqual(urls, ['https://alpha-beta-gamma-delta.trycloudflare.com'])
   } finally {
     await tunnel.stop({ keepProcess: false }).catch(() => {})
     rmSync(dir, { recursive: true, force: true })

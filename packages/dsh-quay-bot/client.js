@@ -8559,14 +8559,64 @@ window.__ModuleLoader__.load({
           const canvasRef = useRef(null)
           const screenSizeRef = useRef({ w: 1280, h: 720 })
           const dragRef = useRef({ active: false, pointerId: null, button: 1, lastRatio: null, pendingMoves: [] })
-          // 串行输入链已废弃（改为覆盖式单飞 pumpInput），这个 ref 只为不改变 hook 顺序
-          const inputQueueRef = useRef(Promise.resolve())
+          // 覆盖式单飞输入与悬停节流状态必须常驻 ref，不能放在组件体里（否则每 500ms HUD 刷新会重建并打爆 HTTP 连接池）
+          const inputPumpRef = useRef({ inFlight: false, move: null, events: [] })
+          const hoverStateRef = useRef({ lastAt: 0, timer: null, pending: null })
           const nudgePollRef = useRef(null)
           const paintQueueRef = useRef(Promise.resolve())
           const moveFlushTimerRef = useRef(null)
           const hudRef = useRef({ frames: 0, lastAt: 0, lastPublish: 0, latencySum: 0, latencyCount: 0 })
           const fallbackPollRef = useRef(null)
           const legacyModeRef = useRef(false)
+
+          // 画布表面：backing 尺寸按 CSS 尺寸 × DPR 计算，但不超过源屏幕分辨率（避免 2× Retina 把 720p 无意义放大到 1080p 徒增 2.25× 像素重采样开销）；
+          // 通过 __surfKey 缓存避免每帧读 clientWidth / innerHeight 触发强制同步布局回流。
+          const applySurfaceSize = (node, srcW, srcH, force = false) => {
+            if (!node || !(srcW > 0) || !(srcH > 0)) return
+            const zoom = zoomRef.current || 1
+            const surfKey = `${srcW}x${srcH}@${zoom}`
+            if (!force && node.__surfKey === surfKey && node.__sx > 0 && node.__sy > 0) return
+            const stage = node.parentElement
+            const availW = Math.max(160, (stage && stage.clientWidth) || window.innerWidth || srcW)
+            const availH = Math.max(120, Math.round(window.innerHeight * 0.74))
+            const cssW = Math.max(160, Math.min(availW, availH * (srcW / srcH)) * zoom)
+            const cssH = cssW * (srcH / srcW)
+            const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1))
+            const maxW = zoom > 1 ? Math.min(1920, Math.round(srcW * zoom)) : srcW
+            const maxH = zoom > 1 ? Math.min(1080, Math.round(srcH * zoom)) : srcH
+            const bw = Math.max(1, Math.min(maxW, Math.round(cssW * dpr)))
+            const bh = Math.max(1, Math.min(maxH, Math.round(cssH * dpr)))
+            const wpx = `${Math.round(cssW)}px`
+            if (node.style.width !== wpx) node.style.width = wpx
+            const hpx = `${Math.round(cssH)}px`
+            if (node.style.height !== hpx) node.style.height = hpx
+            node.__srcW = srcW
+            node.__srcH = srcH
+            if (node.width !== bw || node.height !== bh) {
+              let keep = null
+              if (node.width > 1 && node.height > 1) {
+                try {
+                  const tmp = document.createElement('canvas')
+                  tmp.width = node.width
+                  tmp.height = node.height
+                  tmp.getContext('2d').drawImage(node, 0, 0)
+                  keep = tmp
+                } catch (_e) { keep = null }
+              }
+              node.width = bw
+              node.height = bh
+              const ctx = node.getContext('2d')
+              if (ctx) {
+                const oneToOne = bw === srcW && bh === srcH
+                ctx.imageSmoothingEnabled = !oneToOne
+                if (!oneToOne) ctx.imageSmoothingQuality = 'medium'
+                if (keep) ctx.drawImage(keep, 0, 0, bw, bh)
+              }
+            }
+            node.__sx = bw / srcW
+            node.__sy = bh / srcH
+            node.__surfKey = surfKey
+          }
 
           useEffect(() => {
             if (!modal) return undefined
@@ -8698,50 +8748,7 @@ window.__ModuleLoader__.load({
               }
             }
 
-            // 画布表面：backing 尺寸 = CSS 尺寸 × 设备像素比（≤2），帧内容按比例缩放绘制。
-            // 只改 CSS 内在尺寸会让移动端浏览器自己缩放合成，静止区块停留在低质量栅格缓存里，
-            // 表现就是“有些块一直糊，点一下/拖一下才清楚”。这里把缩放搬到 canvas 内部做一次。
-            const applySurfaceSize = (node, srcW, srcH) => {
-              if (!node || !(srcW > 0) || !(srcH > 0)) return
-              const stage = node.parentElement
-              const availW = Math.max(160, (stage && stage.clientWidth) || window.innerWidth || srcW)
-              const availH = Math.max(120, Math.round(window.innerHeight * 0.74))
-              const cssW = Math.max(160, Math.min(availW, availH * (srcW / srcH)) * (zoomRef.current || 1))
-              const cssH = cssW * (srcH / srcW)
-              const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1))
-              const bw = Math.max(1, Math.min(1920, Math.round(cssW * dpr)))
-              const bh = Math.max(1, Math.min(1080, Math.round(cssH * dpr)))
-              const wpx = `${Math.round(cssW)}px`
-              if (node.style.width !== wpx) node.style.width = wpx
-              const hpx = `${Math.round(cssH)}px`
-              if (node.style.height !== hpx) node.style.height = hpx
-              node.__srcW = srcW
-              node.__srcH = srcH
-              if (node.width !== bw || node.height !== bh) {
-                let keep = null
-                if (node.width > 1 && node.height > 1) {
-                  try {
-                    const tmp = document.createElement('canvas')
-                    tmp.width = node.width
-                    tmp.height = node.height
-                    tmp.getContext('2d').drawImage(node, 0, 0)
-                    keep = tmp
-                  } catch (_e) { keep = null }
-                }
-                node.width = bw
-                node.height = bh
-                const ctx = node.getContext('2d')
-                if (ctx) {
-                  ctx.imageSmoothingEnabled = true
-                  ctx.imageSmoothingQuality = 'high'
-                  if (keep) ctx.drawImage(keep, 0, 0, bw, bh)
-                }
-              }
-              node.__sx = bw / srcW
-              node.__sy = bh / srcH
-            }
-
-            // 屏幕旋转 / 窗口尺寸变化时静态画面不会有新帧，必须主动重算表面尺寸
+            // 屏幕旋转 / 窗口尺寸变化时静态画面不会有新帧，必须主动强制重算表面尺寸
             if (typeof window !== 'undefined') {
               if (typeof window.__dshSurfaceCleanup === 'function') {
                 try { window.__dshSurfaceCleanup() } catch (_e) { /* ignore */ }
@@ -8749,7 +8756,7 @@ window.__ModuleLoader__.load({
               const onViewportChange = () => {
                 const node = canvasRef.current
                 const size = screenSizeRef.current
-                if (node && size.w > 0 && size.h > 0) applySurfaceSize(node, size.w, size.h)
+                if (node && size.w > 0 && size.h > 0) applySurfaceSize(node, size.w, size.h, true)
               }
               window.addEventListener('resize', onViewportChange)
               window.addEventListener('orientationchange', onViewportChange)
@@ -8760,9 +8767,20 @@ window.__ModuleLoader__.load({
               }
             }
 
+            let paintGen = 0
+            const closeBitmaps = (items) => {
+              if (!Array.isArray(items)) return
+              for (const item of items) {
+                if (item && item.bmp && typeof item.bmp.close === 'function') {
+                  try { item.bmp.close() } catch (_e) { /* ignore */ }
+                }
+              }
+            }
+
             const paintFullImage = (img) => {
+              const myGen = paintGen
               const task = async () => {
-                if (cancelled) {
+                if (cancelled || myGen !== paintGen) {
                   if (img && typeof img.close === 'function') img.close()
                   return
                 }
@@ -8779,11 +8797,11 @@ window.__ModuleLoader__.load({
                 // 互相顶尺寸：画面外框来回跳、脏块画到错的表面、比例坐标映射也跟着错位。
                 const baseW = screenSizeRef.current.w > 0 ? screenSizeRef.current.w : w
                 const baseH = screenSizeRef.current.h > 0 ? screenSizeRef.current.h : h
-                if (baseW > 0 && baseH > 0) applySurfaceSize(node, baseW, baseH)
+                if (baseW > 0 && baseH > 0) applySurfaceSize(node, baseW, baseH, false)
                 const ctx = node.getContext('2d')
                 if (ctx) {
                   ctx.imageSmoothingEnabled = true
-                  ctx.imageSmoothingQuality = 'high'
+                  ctx.imageSmoothingQuality = 'medium'
                   ctx.drawImage(img, 0, 0, node.width, node.height)
                 }
                 if (img && typeof img.close === 'function') img.close()
@@ -8792,44 +8810,58 @@ window.__ModuleLoader__.load({
             }
 
             const applyFramePacket = (pkt) => {
+              if (cancelled) return
+              const tiles = Array.isArray(pkt.tiles) ? pkt.tiles : []
+              if (tiles.length === 0) return
+              // 收到新的整屏关键帧时立即推进代次，跳过所有尚在排队等待绘制的旧帧，彻底避免积压拖慢
+              if (pkt.full) paintGen += 1
+              const myGen = paintGen
+              // 立即并发启动 off-main-thread 图像解码（createImageBitmap），不再等上一帧画完才开始解码
+              const decodePromise = Promise.all(
+                tiles.map(tile => (tile.blob
+                  ? decodeImageBlob(new Blob([tile.blob], { type: pkt.mime || 'image/webp' }))
+                  : decodeBase64Tile(tile.d, pkt.mime)
+                ).then(bmp => ({ tile, bmp }))),
+              ).catch(() => null)
               const task = async () => {
-                if (cancelled) return
+                const decoded = await decodePromise
+                if (!decoded) return
+                if (cancelled || myGen !== paintGen) {
+                  closeBitmaps(decoded)
+                  return
+                }
                 noteFrame(pkt)
                 const node = canvasRef.current
-                if (!node) return
+                if (!node) {
+                  closeBitmaps(decoded)
+                  return
+                }
                 if (pkt.w > 0 && pkt.h > 0) {
                   const size = screenSizeRef.current
                   if (size.w !== pkt.w || size.h !== pkt.h) screenSizeRef.current = { w: pkt.w, h: pkt.h }
-                  applySurfaceSize(node, pkt.w, pkt.h)
-                }
-                const tiles = Array.isArray(pkt.tiles) ? pkt.tiles : []
-                if (tiles.length === 0) return
-                const decoded = await Promise.all(
-                  tiles.map(tile => (tile.blob
-                    ? decodeImageBlob(new Blob([tile.blob], { type: pkt.mime || 'image/webp' }))
-                    : decodeBase64Tile(tile.d, pkt.mime)
-                  ).then(bmp => ({ tile, bmp }))),
-                )
-                if (cancelled) {
-                  for (const item of decoded) {
-                    if (item.bmp && typeof item.bmp.close === 'function') item.bmp.close()
-                  }
-                  return
+                  applySurfaceSize(node, pkt.w, pkt.h, false)
                 }
                 const ctx = node.getContext('2d')
                 if (ctx) {
-                  ctx.imageSmoothingEnabled = true
-                  ctx.imageSmoothingQuality = 'high'
                   const sx = node.__sx || 1
                   const sy = node.__sy || 1
+                  const oneToOne = Math.abs(sx - 1) < 1e-4 && Math.abs(sy - 1) < 1e-4
+                  ctx.imageSmoothingEnabled = !oneToOne
+                  if (!oneToOne) ctx.imageSmoothingQuality = 'medium'
                   for (const { tile, bmp } of decoded) {
-                    ctx.drawImage(
-                      bmp,
-                      Math.round(tile.x * sx), Math.round(tile.y * sy),
-                      Math.max(1, Math.round(tile.w * sx)), Math.max(1, Math.round(tile.h * sy)),
-                    )
+                    if (oneToOne) {
+                      ctx.drawImage(bmp, tile.x, tile.y, tile.w, tile.h)
+                    } else {
+                      ctx.drawImage(
+                        bmp,
+                        Math.round(tile.x * sx), Math.round(tile.y * sy),
+                        Math.max(1, Math.round(tile.w * sx)), Math.max(1, Math.round(tile.h * sy)),
+                      )
+                    }
                     if (bmp && typeof bmp.close === 'function') bmp.close()
                   }
+                } else {
+                  closeBitmaps(decoded)
                 }
               }
               paintQueueRef.current = paintQueueRef.current.then(task, () => undefined)
@@ -9055,12 +9087,6 @@ window.__ModuleLoader__.load({
                     binFailStreak = 0
                     sseFrameSeen = true
                     setErr('')
-                    if (Number.isFinite(pkt.w) && Number.isFinite(pkt.h) && pkt.w > 0 && pkt.h > 0) {
-                      const size = screenSizeRef.current
-                      if (size.w !== pkt.w || size.h !== pkt.h) screenSizeRef.current = { w: pkt.w, h: pkt.h }
-                      const node = canvasRef.current
-                      if (node) applySurfaceSize(node, pkt.w, pkt.h)
-                    }
                     applyFramePacket(pkt)
                   })
                 }
@@ -9166,27 +9192,49 @@ window.__ModuleLoader__.load({
             }
 
             // ── A 方案：直连网关 WS（画面下行 + 输入上行同一条连接）──
-            // gatewayStreamUrl 由 takeover 返回，形如 http://127.0.0.1:6200/api/screens/{bot}/stream?token=…
-            // 浏览器够不到回环，改走同源 /gw/*（隧道/中继直通网关）；拿不到响应就整体回退到原链路。
-            const gwTarget = (() => {
+            // 1) 本机回环页（http://127.0.0.1 / localhost）优先直连网关 ws://127.0.0.1:6200/ws/screens/...，零中转零 base64；
+            // 2) 公网隧道 / 反向代理页走同源 /gw/* 直通网关；
+            // 3) 全部 WS 不可达时（如局域网直连 DSH 3080），非隧道场景优先回退到二进制流 openBinaryStream()，绝不跳过直接落入慢速 SSE！
+            const isLoopbackHost = (h) => h === '127.0.0.1' || h === 'localhost' || h === '[::1]' || h === '::1'
+            const tunnelledHost = /(^|\.)(trycloudflare\.com|ngrok\.io|ngrok-free\.app|ngrok\.app)$/.test(location.hostname)
+            const gwCandidates = (() => {
               const wsRaw = modal.gatewayWsUrl || ''
               const raw = wsRaw || modal.gatewayStreamUrl || ''
-              if (!raw) return null
+              if (!raw) return []
               try {
                 const u = new URL(raw)
                 const token = u.searchParams.get('token')
-                if (!token) return null
-                if (wsRaw) return { path: `${u.pathname}${u.search}` }
-                // gateway_stream_url 指向的是 SSE 通道（/api/screens/<bot>/stream?token=…），
-                // WS 通道在 /ws/screens/<bot>/stream，这里把路径换过去、token 原样带住。
-                const hit = u.pathname.match(/^\/api\/screens\/([^/]+)\/stream$/)
-                if (hit) return { path: `/ws/screens/${hit[1]}/stream?token=${encodeURIComponent(token)}` }
-                return { path: `${u.pathname}${u.search}` }
-              } catch (_e) { return null }
+                if (!token) return []
+                let path = `${u.pathname}${u.search}`
+                if (!wsRaw) {
+                  const hit = u.pathname.match(/^\/api\/screens\/([^/]+)\/stream$/)
+                  if (hit) path = `/ws/screens/${hit[1]}/stream?token=${encodeURIComponent(token)}`
+                }
+                const sep = path.includes('?') ? '&' : '?'
+                const suffix = `${sep}fmt=webp&bin=1`
+                const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+                const list = []
+                const directProto = u.protocol === 'https:' || u.protocol === 'wss:' ? 'wss' : 'ws'
+                const sameOriginProxyUrl = `${proto}://${location.host}/gw${path}${suffix}`
+                const directUrl = `${directProto}://${u.host}${path}${suffix}`
+                const pageIsLoopback = isLoopbackHost(location.hostname)
+                const targetIsLoopback = isLoopbackHost(u.hostname)
+                // 本机 HTTP 页面访问本机回环网关：优先零跳直连 ws://127.0.0.1:6200（跳过 DSH 3080 上根本不存在的 /gw）
+                if (pageIsLoopback && targetIsLoopback && (location.protocol === 'http:' || directProto === 'wss')) {
+                  list.push(directUrl)
+                }
+                // 隧道/反代或非回环场景尝试同源 /gw 转发
+                if (!list.includes(sameOriginProxyUrl)) {
+                  list.push(sameOriginProxyUrl)
+                }
+                return list
+              } catch (_e) { return [] }
             })()
             let gwWs = null
             let gwFrameSeen = false
             let gwReconnectTimer = null
+            let gwActiveUrl = ''
+            let fallbackStarted = false
             const stopOtherTransports = () => {
               if (es) { try { es.close() } catch (_e) {} }
               if (binCtrl) { try { binCtrl.abort() } catch (_e) {} }
@@ -9194,13 +9242,29 @@ window.__ModuleLoader__.load({
               errorFallbackTimer = clearTimer(errorFallbackTimer)
               streamWatchdogTimer = clearTimer(streamWatchdogTimer)
             }
-            const openGatewayWs = () => {
-              if (cancelled || !gwTarget) return false
-              const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-              const sep = gwTarget.path.includes('?') ? '&' : '?'
-              const url = `${proto}://${location.host}/gw${gwTarget.path}${sep}fmt=webp&bin=1`
+            const startHttpFallback = () => {
+              if (cancelled || fallbackStarted || gwFrameSeen) return
+              fallbackStarted = true
+              const canBinary = !tunnelledHost && typeof window.fetch === 'function' && Boolean(window.ReadableStream)
+              if (canBinary) {
+                void openBinaryStream()
+                return
+              }
+              if (typeof window.EventSource === 'function') {
+                openSse()
+              } else {
+                startFallbackPolling()
+              }
+            }
+            const openGatewayWs = (candidateIdx = 0) => {
+              if (cancelled || gwCandidates.length === 0) return false
+              const url = gwActiveUrl || gwCandidates[candidateIdx]
+              if (!url) return false
               let ws
-              try { ws = new window.WebSocket(url) } catch (_e) { return false }
+              try { ws = new window.WebSocket(url) } catch (_e) {
+                if (!gwActiveUrl && candidateIdx + 1 < gwCandidates.length) return openGatewayWs(candidateIdx + 1)
+                return false
+              }
               ws.binaryType = 'arraybuffer'
               gwWs = ws
               gatewaySocket.current = ws
@@ -9208,6 +9272,7 @@ window.__ModuleLoader__.load({
               const parse = makeFrameParser()
               const onPacket = (pkt) => {
                 gwFrameSeen = true
+                gwActiveUrl = url
                 gatewaySocket.frames += 1
                 earlyPreviewTimer = clearTimer(earlyPreviewTimer)
                 setErr('')
@@ -9215,21 +9280,22 @@ window.__ModuleLoader__.load({
                   const size = screenSizeRef.current
                   if (size.w !== pkt.w || size.h !== pkt.h) screenSizeRef.current = { w: pkt.w, h: pkt.h }
                 }
-                if (gwFrameSeen) stopOtherTransports()
+                stopOtherTransports()
                 applyFramePacket(pkt)
               }
               let firstFrameTimer = window.setTimeout(() => {
                 firstFrameTimer = null
                 if (cancelled || gwFrameSeen) return
-                // WS 握手成了但 3.5s 没帧（同源 3080 上没人转发 /gw）：退回老链路，别干等
+                // WS 握手成了但超时没帧：关闭当前候选并切下一候选或二进制流兜底
                 try { ws.close() } catch (_e) {}
-                openSse()
-              }, 3500)
+              }, 3000)
               // 冷启动先拿一帧缓存预览垫上：真实全帧要等显示会话起来，别让用户干看黑屏
-              earlyPreviewTimer = window.setTimeout(() => {
-                earlyPreviewTimer = null
-                if (!cancelled && !gwFrameSeen) void pullPreviewOnce({ ignoreEtag: true })
-              }, 400)
+              if (!earlyPreviewTimer) {
+                earlyPreviewTimer = window.setTimeout(() => {
+                  earlyPreviewTimer = null
+                  if (!cancelled && !gwFrameSeen) void pullPreviewOnce({ ignoreEtag: true })
+                }, 400)
+              }
               ws.onmessage = (ev) => {
                 if (cancelled) return
                 const data = ev.data
@@ -9237,6 +9303,7 @@ window.__ModuleLoader__.load({
                   let pkt = null
                   try { pkt = JSON.parse(data) } catch (_e) { return }
                   if (pkt && pkt.type === 'meta') {
+                    gwActiveUrl = url
                     firstFrameTimer = clearTimer(firstFrameTimer)
                     if (Number(pkt.fps) > 0) setFpsCap(Number(pkt.fps))
                     if (pkt.w > 0 && pkt.h > 0) screenSizeRef.current = { w: pkt.w, h: pkt.h }
@@ -9248,38 +9315,37 @@ window.__ModuleLoader__.load({
                 parse(new Uint8Array(data), onPacket)
               }
               ws.onerror = () => {
-                setErr('画面通道（WS）连接异常，正在回退…')
+                if (gwFrameSeen) setErr('画面通道（WS）连接中断，正在重连…')
               }
               ws.onclose = () => {
+                firstFrameTimer = clearTimer(firstFrameTimer)
                 if (gatewaySocket.current === ws) gatewaySocket.current = null
                 if (cancelled) return
-                if (!gwFrameSeen) { openSse(); return }
+                if (!gwFrameSeen) {
+                  if (!gwActiveUrl && candidateIdx + 1 < gwCandidates.length) {
+                    openGatewayWs(candidateIdx + 1)
+                    return
+                  }
+                  startHttpFallback()
+                  return
+                }
                 gwReconnectTimer = window.setTimeout(() => {
                   gwReconnectTimer = null
-                  if (!cancelled) openGatewayWs()
+                  if (!cancelled) openGatewayWs(0)
                 }, 600)
               }
               return true
             }
 
-            // 启动顺序：网关 WS → 二进制长连接 → SSE → 条件轮询
-            // Cloudflare/ngrok 这类公网隧道会把 application/octet-stream 缓冲到成块才吐，
-            // 二进制通道在那种链路上拿不到首帧；WS 逐帧透传，隧道下直接走 WS。
-            const tunnelledHost = /(^|\.)(trycloudflare\.com|ngrok\.io|ngrok-free\.app|ngrok\.app)$/.test(location.hostname)
-            const wsStarted = openGatewayWs()
+            // 启动顺序：直连网关 WS / 同源 /gw WS → 二进制长连接 → SSE → 条件轮询
+            const wsStarted = openGatewayWs(0)
             if (!wsStarted) {
-              if (!tunnelledHost) void openBinaryStream()
-              if (typeof window.EventSource === 'function') {
-                // 二进制通道 3 次拿不到帧后 startFallbackPolling 内部已接管；这里只在完全没有
-                // fetch 流能力（老 webview）或走公网隧道时直接启 SSE
-                if (tunnelledHost || typeof window.fetch !== 'function' || !window.ReadableStream) openSse()
-              } else {
-                startFallbackPolling()
-              }
+              startHttpFallback()
             }
 
             return () => {
               cancelled = true
+              paintGen += 1
               nudgePollRef.current = null
               // A 方案：拆掉网关 WS，不留悬挂连接（否则重开又叠一条）
               if (gwReconnectTimer) clearTimer(gwReconnectTimer)
@@ -9309,6 +9375,14 @@ window.__ModuleLoader__.load({
               followUpPollTimer = clearTimer(followUpPollTimer)
               fallbackPollRef.current = clearTimer(fallbackPollRef.current)
               moveFlushTimerRef.current = clearTimer(moveFlushTimerRef.current)
+              if (hoverStateRef.current.timer) {
+                window.clearTimeout(hoverStateRef.current.timer)
+                hoverStateRef.current.timer = null
+              }
+              hoverStateRef.current.pending = null
+              inputPumpRef.current.move = null
+              inputPumpRef.current.events = []
+              inputPumpRef.current.inFlight = false
             }
           }, [modal && modal.botId])
 
@@ -9322,11 +9396,7 @@ window.__ModuleLoader__.load({
           // —— 覆盖式单飞输入（反压式，对标 Hermes 单链路 await）——
           // 在途请求永远只有 1 个；指针位移只保留最新状态（中间帧直接丢），离散事件（按下/抬起/
           // 按键/滚轮）走小 FIFO 保证顺序。慢链路下的延迟上限 = 1×RTT，不会像串行队列那样越拖越远。
-          const inputPump = {
-            inFlight: false,
-            move: null,
-            events: [],
-          }
+          const inputPump = inputPumpRef.current
 
           const pumpInput = async () => {
             if (inputPump.inFlight) return
@@ -9426,17 +9496,20 @@ window.__ModuleLoader__.load({
             void sendInput({ kind: 'mousedown', rx: pos.rx, ry: pos.ry, x: pos.x, y: pos.y, button })
           }
 
-          // 悬停也同步远端光标（40ms 节流 + 不排队）：否则远端 X 光标不动，hover 态/链接/输入法候选全无反应。
-          const hoverRef = { lastAt: 0, timer: null, pending: null }
+          // 悬停也同步远端光标（WS 直连 24ms / HTTP 单飞 40ms 节流 + 走覆盖式 sendInput）：
+          // 绝不绕过单飞泵并发打 POST /screen/input，避免占满浏览器 HTTP/1.1 连接池饿死画面流。
+          const hoverRef = hoverStateRef.current
           const sendMoveNow = (payload) => {
-            void dispatchInput(payload).catch(() => undefined)
+            sendInput(payload)
             // nudgePollRef 只在 HTTP 轮询兜底模式下非空：走流时不会触发，也就不抢带宽
             if (fallbackPollRef.current && nudgePollRef.current) nudgePollRef.current()
           }
           const queueHoverMove = (pos) => {
             const now = (typeof performance !== 'undefined' ? performance.now() : Date.now())
+            const wsOpen = Boolean(gatewaySocket.current && gatewaySocket.current.readyState === 1 && gatewaySocket.botId === modal.botId)
+            const intervalMs = wsOpen ? 24 : 40
             const payload = { kind: 'move', rx: pos.rx, ry: pos.ry, x: pos.x, y: pos.y }
-            if (now - hoverRef.lastAt >= 40) {
+            if (now - hoverRef.lastAt >= intervalMs) {
               hoverRef.lastAt = now
               hoverRef.pending = null
               if (hoverRef.timer) { window.clearTimeout(hoverRef.timer); hoverRef.timer = null }
@@ -9453,7 +9526,7 @@ window.__ModuleLoader__.load({
                   hoverRef.lastAt = (typeof performance !== 'undefined' ? performance.now() : Date.now())
                   sendMoveNow(pending)
                 }
-              }, 40)
+              }, intervalMs)
             }
           }
 
@@ -9596,7 +9669,7 @@ window.__ModuleLoader__.load({
             zoomRef.current = value
             const node = canvasRef.current
             const size = screenSizeRef.current
-            if (node && size.w > 0) applySurfaceSize(node, size.w, size.h)
+            if (node && size.w > 0) applySurfaceSize(node, size.w, size.h, true)
           }
 
           return h('div', { className: 'bm-modal-backdrop', onClick: (e) => { if (e.target === e.currentTarget) void shrinkAndRelease() } },
@@ -11155,10 +11228,15 @@ window.__ModuleLoader__.load({
                   type: 'button', className: 'bm-remote-btn', 'data-primary': 'true',
                   onClick: copy, disabled: !(data && data.appLink),
                 }, t('remote.copyApp')),
-                h('button', { type: 'button', className: 'bm-remote-btn', onClick: () => load(false), disabled: Boolean(busy) }, t('remote.refresh')),
+                h('button', {
+                  type: 'button',
+                  className: 'bm-remote-btn',
+                  onClick: () => load(Boolean(data && data.running && (!data.healthy || !data.appLink))),
+                  disabled: Boolean(busy),
+                }, t('remote.refresh')),
                 h('button', { type: 'button', className: 'bm-remote-btn', onClick: rotateApp, disabled: Boolean(busy) || !(data && data.appLink) }, t('remote.rotateApp')),
-                data && data.running && !data.appLink && !needsCloudflared
-                  ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-primary': 'true', onClick: restart, disabled: Boolean(busy) }, t('remote.restart'))
+                data && data.running && !needsCloudflared
+                  ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-primary': (!data.appLink ? 'true' : undefined), onClick: restart, disabled: Boolean(busy) }, t('remote.restart'))
                   : null,
                 data && data.running
                   ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-danger': 'true', onClick: stop, disabled: Boolean(busy) }, t('remote.stop'))

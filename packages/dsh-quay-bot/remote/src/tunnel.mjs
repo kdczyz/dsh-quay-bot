@@ -14,9 +14,56 @@ import { ensureDir, httpRequest, readJson, sleep, writeJsonAtomic } from './util
 
 const execAsync = promisify(exec)
 const execFileAsync = promisify(execFile)
-const URL_RE = /https:\/\/[a-z0-9][a-z0-9-]*\.trycloudflare\.com/giu
+// Quick Tunnel 分配的临时域名始终是带连字符的多词子域（如 foo-bar-baz-qux.trycloudflare.com），
+// 必须排除 cloudflared 报错日志里的 https://api.trycloudflare.com/tunnel，防止把 API 域名当成隧道地址！
+const URL_RE = /https:\/\/[a-z0-9]+(?:-[a-z0-9]+)+\.trycloudflare\.com/giu
+const METRICS_RE = /Starting metrics server on\s+((?:127\.0\.0\.1|localhost|\[::1\]):\d+)\/metrics/giu
 const FAKE_IP_RE = /\b198\.1[89]\.\d{1,3}\.\d{1,3}\b/u
 const QUIC_FAIL_LINE_RE = /(?:failed to dial a quic connection|unable to establish connection with cloudflare edge|quic.*(?:timeout|deadline exceeded|no recent network activity|handshake)|no recent network activity)/iu
+const LOCAL_NETWORK_ERROR_RE = /(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|before secure TLS connection|socket disconnected|abort(?:ed)?|fetch failed)/iu
+
+/** 从 cloudflared 日志中提取本地 metrics 地址（如 127.0.0.1:20241）。 */
+export function parseMetricsOrigin(text) {
+  const raw = String(text ?? '')
+  if (!raw) return null
+  const matches = [...raw.matchAll(METRICS_RE)]
+  return matches.length > 0 ? matches[matches.length - 1][1] : null
+}
+
+/** 判断公网回环探活报错是否属于本机网络/DNS/TLS/代理层面问题（而非 Cloudflare 边缘明确返回的死隧道状态）。 */
+export function isLocalNetworkHealthError(error) {
+  const msg = String(error?.message ?? error ?? '')
+  if (!msg) return false
+  if (/^HTTP \d{3}\b/u.test(msg)) return false
+  return LOCAL_NETWORK_ERROR_RE.test(msg)
+}
+
+/** 探测 cloudflared 本地 /ready 端点：直接反映到 Cloudflare 边缘的真实连接健康度，不受本机 DNS/代理回环干扰。 */
+export async function probeCloudflaredReady(metricsOrigin, timeoutMs = 3000) {
+  if (!metricsOrigin) return { reachable: false, ready: false }
+  try {
+    const response = await httpRequest(`http://${metricsOrigin}/ready`, { timeoutMs })
+    let readyConnections = null
+    try {
+      const parsed = JSON.parse(response.body.toString('utf8'))
+      if (typeof parsed?.readyConnections === 'number') readyConnections = parsed.readyConnections
+    } catch {}
+    const ready = response.status === 200 && (readyConnections === null || readyConnections > 0)
+    return { reachable: true, ready, status: response.status, readyConnections }
+  } catch {
+    return { reachable: false, ready: false }
+  }
+}
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /** 检测 cloudflared 日志中是否出现 198.18.0.0/15（常见 VPN/TUN Fake-IP 保留网段）拦截特征。 */
 export function detectFakeIpInterception(text) {
@@ -315,6 +362,11 @@ export class Tunnel {
     this.activeProtocol = this.configuredProtocol === 'auto' ? null : this.configuredProtocol
     this.pendingRestartDelayMs = null
     this.statePath = join(config.stateDir, 'tunnel.json')
+    this.logPath = join(config.logs.dir, 'tunnel.log')
+    this.logOffset = 0
+    this.metricsOrigin = null
+    this.urlAssignedAt = 0
+    this.hairpinWarned = false
   }
 
   /** 落盘隧道身份，供 relay 重启后 attach；quick 的 URL 只有原进程还活着才有意义。 */
@@ -326,6 +378,7 @@ export class Tunnel {
         protocol: this.activeProtocol || this.configuredProtocol || 'auto',
         port: this.config.listen.port,
         url: this.currentUrl,
+        metricsOrigin: this.metricsOrigin,
         // attach 场景没有 child 句柄，真正的 pid 存在 owner 里，否则会写出 pid:null 导致之后无法收隧道
         pid: this.child?.pid ?? this.owner ?? null,
         startedAt: new Date().toISOString(),
@@ -344,6 +397,7 @@ export class Tunnel {
       state: this.state,
       url: this.currentUrl,
       hostname: this.config.public.hostname,
+      metricsOrigin: this.metricsOrigin,
       pid: this.child?.pid ?? this.owner ?? null,
       attached: this.attached,
       persistAcrossRestart: this.config.tunnel.persistAcrossRestart !== false,
@@ -375,28 +429,48 @@ export class Tunnel {
     const saved = readJson(this.statePath, null)
     if (!saved || saved.mode !== 'quick' || !saved.url || !saved.pid) return false
     if (Number(saved.port) !== Number(this.config.listen.port)) return false
-    let alive = false
-    try {
-      process.kill(saved.pid, 0)
-      alive = true
-    } catch {}
-    if (!alive) return false
+    if (!isPidAlive(saved.pid)) return false
     this.currentUrl = saved.url
+    this.metricsOrigin = saved.metricsOrigin ?? null
+    this.urlAssignedAt = Date.parse(saved.startedAt) || Date.now()
+    this.hairpinWarned = false
     this.attached = true
     this.owner = saved.pid
     this.state = 'running'
     this.onState(this.state)
-    if (!(await probe(`${saved.url}/__dsh/health`))) {
-      this.logger.warn('existing tunnel process is alive but unhealthy; replacing it', { pid: saved.pid, url: saved.url })
+
+    if (!this.metricsOrigin) {
+      const logTail = await readLogTail(this.logPath, 64 * 1024, 0)
+      this.metricsOrigin = parseMetricsOrigin(logTail)
+    }
+    // 优先通过 cloudflared 本地 /ready 验证边缘连接：避免国内 DNS/代理回环探测误杀仍在健康工作的隧道
+    const localReady = await probeCloudflaredReady(this.metricsOrigin)
+    let healthy = localReady.reachable ? localReady.ready : false
+    if (!localReady.reachable) {
+      healthy = await probe(`${saved.url}/__dsh/health`)
+    }
+    if (!healthy) {
+      this.logger.warn('existing tunnel process is alive but unhealthy; replacing it', {
+        pid: saved.pid,
+        url: saved.url,
+        metricsOrigin: this.metricsOrigin,
+      })
       try {
         process.kill(saved.pid, 'SIGTERM')
       } catch {}
       this.currentUrl = null
+      this.metricsOrigin = null
       this.attached = false
+      this.owner = null
       await sleep(800)
       return false
     }
-    this.logger.info('attached to running cloudflared', { pid: saved.pid, url: saved.url })
+    this.logger.info('attached to running cloudflared', {
+      pid: saved.pid,
+      url: saved.url,
+      metricsOrigin: this.metricsOrigin,
+      verifiedBy: localReady.reachable ? 'local-ready' : 'public-probe',
+    })
     this.#persist()
     this.onUrl(saved.url)
     this.#startHealthLoop()
@@ -491,11 +565,15 @@ export class Tunnel {
     }
     this.logger.info('starting cloudflared', { command, mode: this.config.public.mode })
     ensureDir(this.config.logs.dir)
-    const logPath = join(this.config.logs.dir, 'tunnel.log')
+    const logPath = this.logPath
     let logOffset = 0
     try {
       logOffset = (await stat(logPath)).size
     } catch {}
+    this.logOffset = logOffset
+    this.metricsOrigin = null
+    this.urlAssignedAt = 0
+    this.hairpinWarned = false
     // 日志落文件而不是管道：relay 退出后 cloudflared 继续存活，管道关闭不会把它带走
     const fd = openSync(logPath, 'a')
     let child
@@ -512,6 +590,7 @@ export class Tunnel {
     child.unref()
     this.child = child
     this.attached = false
+    this.owner = null
     this.#persist()
     child.on('exit', (code, signal) => {
       if (this.child === child) this.child = null
@@ -533,14 +612,19 @@ export class Tunnel {
     this.failures = 0
     this.state = 'running'
     this.onState(this.state)
-    this.#startHealthLoop()
     if (this.config.public.mode === 'quick') {
       try {
-        const url = await this.#waitForUrlFromLog(logPath, logOffset)
+        const { url, metricsOrigin } = await this.#waitForUrlFromLog(logPath, logOffset, this.config.tunnel.urlWaitMs, child)
+        if (this.child !== child || child.exitCode !== null) {
+          throw new Error('cloudflared exited before tunnel became ready')
+        }
         this.currentUrl = url
+        this.metricsOrigin = metricsOrigin
+        this.urlAssignedAt = Date.now()
         this.lastError = null
         this.#persist()
         this.onUrl(url)
+        this.#startHealthLoop()
       } catch (error) {
         this.lastError = String(error?.message ?? error)
         const shouldFallbackHttp2 = this.configuredProtocol === 'auto' && this.activeProtocol !== 'http2'
@@ -561,14 +645,16 @@ export class Tunnel {
       }
     } else if (this.config.public.hostname) {
       this.currentUrl = `https://${this.config.public.hostname}`
+      this.urlAssignedAt = Date.now()
       this.lastError = null
       this.#persist()
       this.onUrl(this.currentUrl)
+      this.#startHealthLoop()
     }
   }
 
   /** 从 cloudflared 日志文件里等 quick 域名（子进程已 detach，不能依赖管道）。 */
-  async #waitForUrlFromLog(logPath, offset = 0, timeoutMs = this.config.tunnel.urlWaitMs) {
+  async #waitForUrlFromLog(logPath, offset = 0, timeoutMs = this.config.tunnel.urlWaitMs, child = null) {
     const startedAt = Date.now()
     const deadline = startedAt + timeoutMs
     const fastFallbackAfterMs = Math.min(10_000, Math.max(2_000, Math.floor(timeoutMs / 4)))
@@ -576,8 +662,20 @@ export class Tunnel {
     while (Date.now() < deadline) {
       if (this.stopped) throw new Error('tunnel stopped before URL was assigned')
       latestText = await readLogTail(logPath, undefined, offset)
+      if (child && (this.child !== child || child.exitCode !== null)) {
+        throw new Error(summarizeTunnelLogError(latestText, {
+          protocol: this.activeProtocol || 'auto',
+          timeoutMs,
+          logPath,
+        }))
+      }
       const matches = [...latestText.matchAll(URL_RE)]
-      if (matches.length > 0) return matches[matches.length - 1][0].replace(/\/+$/u, '')
+      if (matches.length > 0) {
+        return {
+          url: matches[matches.length - 1][0].replace(/\/+$/u, ''),
+          metricsOrigin: parseMetricsOrigin(latestText),
+        }
+      }
       // auto 模式下如果日志已明确出现 QUIC 建连失败（例如 198.18.x Fake-IP / VPN 拦截 UDP 7844），提前切 HTTP/2，避免干等 45s
       if (this.configuredProtocol === 'auto' && this.activeProtocol !== 'http2') {
         const quicFails = countQuicFailures(latestText)
@@ -602,6 +700,17 @@ export class Tunnel {
     }))
   }
 
+  async #refreshMetricsOrigin() {
+    if (this.metricsOrigin || this.config.public.mode === 'funnel') return this.metricsOrigin
+    const tail = await readLogTail(this.logPath, 64 * 1024, this.logOffset)
+    const origin = parseMetricsOrigin(tail)
+    if (origin) {
+      this.metricsOrigin = origin
+      this.#persist()
+    }
+    return this.metricsOrigin
+  }
+
   #startHealthLoop() {
     if (this.healthTimer) clearInterval(this.healthTimer)
     this.healthTimer = setInterval(() => {
@@ -614,15 +723,79 @@ export class Tunnel {
 
   async #healthCheck() {
     if (this.state !== 'running' || !this.currentUrl || this.stopped) return
+    const mode = this.config.public.mode
+    const pid = this.child?.pid ?? this.owner ?? null
+    if (mode !== 'funnel' && pid && !isPidAlive(pid)) {
+      this.lastError = `cloudflared process ${pid} exited`
+      this.logger.warn('cloudflared process not alive during health check', { pid })
+      this.#restart('process-exited')
+      return
+    }
+
+    const elapsedMs = this.urlAssignedAt > 0 ? Date.now() - this.urlAssignedAt : Infinity
+    const startupGraceMs = Number.isFinite(this.config.tunnel.startupGraceMs)
+      ? this.config.tunnel.startupGraceMs
+      : (mode === 'quick' ? 60_000 : 15_000)
+
+    let localReady = { reachable: false, ready: false }
+    if (mode !== 'funnel') {
+      await this.#refreshMetricsOrigin()
+      if (this.metricsOrigin) {
+        localReady = await probeCloudflaredReady(this.metricsOrigin, Math.min(3000, this.config.tunnel.healthTimeoutMs))
+      }
+    }
+
+    if (localReady.reachable) {
+      if (!localReady.ready) {
+        // 刚启动时给 cloudflared 留出边缘建连缓冲，超时仍未 ready 才累计失败
+        if (elapsedMs < 30_000) return
+        this.failures += 1
+        this.lastError = `cloudflared /ready HTTP ${localReady.status ?? 'unready'}`
+        this.logger.warn('tunnel local ready check failed', {
+          failures: this.failures,
+          metricsOrigin: this.metricsOrigin,
+          status: localReady.status,
+          readyConnections: localReady.readyConnections,
+        })
+        if (this.failures >= this.config.tunnel.unhealthyThreshold) this.#restart('unhealthy')
+        return
+      }
+      // 本地 /ready 已确认隧道与 Cloudflare 边缘保持健康连接：
+      // 1) 新建 quick 隧道前 60s 内不做公网回环 DNS 请求，避免在 Cloudflare DNS 尚未全球传播前污染本机 mDNSResponder / ISP 负缓存；
+      if (elapsedMs < startupGraceMs) {
+        this.failures = 0
+        this.lastError = null
+        return
+      }
+    } else if (elapsedMs < startupGraceMs) {
+      return
+    }
+
     const target = `${this.currentUrl}/__dsh/health`
     try {
       const response = await httpRequest(target, { timeoutMs: this.config.tunnel.healthTimeoutMs })
       if (response.status === 200) {
         this.failures = 0
+        this.lastError = null
         return
       }
       throw new Error(`HTTP ${response.status}`)
     } catch (error) {
+      // 2) 若本机回环探测因国内 DNS/代理/TLS 干扰失败，但 cloudflared 本地 /ready=200 且边缘连接活跃，
+      // 绝不误杀健康的隧道进程（否则刚下发的 trycloudflare.com 链接会在 60s 内反复失效）
+      if (localReady.reachable && localReady.ready && isLocalNetworkHealthError(error)) {
+        this.failures = 0
+        this.lastError = null
+        if (!this.hairpinWarned) {
+          this.hairpinWarned = true
+          this.logger.info('tunnel healthy via local cloudflared /ready; ignoring local hairpin probe error', {
+            metricsOrigin: this.metricsOrigin,
+            readyConnections: localReady.readyConnections,
+            probeError: String(error?.message ?? error),
+          })
+        }
+        return
+      }
       this.failures += 1
       this.lastError = String(error?.message ?? error)
       this.logger.warn('tunnel health failed', { failures: this.failures, error: this.lastError })
@@ -654,15 +827,26 @@ export class Tunnel {
     if (this.stopped) return
     this.logger.warn('restarting tunnel', { reason })
     this.currentUrl = null
+    this.metricsOrigin = null
+    this.urlAssignedAt = 0
+    this.hairpinWarned = false
     this.state = 'backoff'
     this.onState(this.state)
     const child = this.child
+    const ownerPid = this.owner
+    this.attached = false
+    this.owner = null
     if (child) {
       child._dshExpectedRestart = true
       try {
         child.kill('SIGTERM')
       } catch {}
     } else {
+      if (ownerPid && ownerPid !== process.pid && isPidAlive(ownerPid)) {
+        try {
+          process.kill(ownerPid, 'SIGTERM')
+        } catch {}
+      }
       this.#scheduleRestart()
     }
   }

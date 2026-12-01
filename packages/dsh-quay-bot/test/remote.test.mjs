@@ -598,3 +598,54 @@ test('up() 检测到退化僵尸进程（tunnel=backoff）时自动清理并重�
     home.cleanup()
   }
 })
+
+test('status：cloudflared 进程已死或 relay 已停止时，绝不返回残留的失效公网链接', async () => {
+  const home = tempHome()
+  try {
+    // 1) relay 存活但 tunnel.pid 已不存在（99999999）
+    writeFileSync(join(home.dir, 'state', 'runtime.json'), JSON.stringify({
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      listen: { host: '127.0.0.1', port: 49126 },
+      publicUrl: 'https://dead-child.trycloudflare.com',
+      link: LINK,
+      appLink: 'https://dead-child.trycloudflare.com/?token=dead-tok',
+      tunnel: {
+        mode: 'quick',
+        state: 'running',
+        url: 'https://dead-child.trycloudflare.com',
+        pid: 99999999,
+        restarts: 0,
+      },
+    }))
+    writeFileSync(join(home.dir, 'link.txt'), `${LINK}\n`)
+
+    const gateway = new RemoteGateway({ home: home.dir, bin: '/nonexistent/dsh-remote.mjs', logger: noopLogger, useSystemd: false })
+    const deadTunnelState = await gateway.status({ qr: false })
+    assert.equal(deadTunnelState.running, true)
+    assert.equal(deadTunnelState.tunnelReady, false)
+    assert.equal(deadTunnelState.healthy, false)
+    assert.equal(deadTunnelState.link, null)
+    assert.equal(deadTunnelState.appLink, null)
+    assert.equal(deadTunnelState.tunnel.state, 'exited')
+
+    // 2) relay 已停止（pid 不存在），即使残留 runtime.json 和 link.txt 也不应返回旧死链
+    writeFileSync(join(home.dir, 'state', 'runtime.json'), JSON.stringify({
+      pid: 99999998,
+      startedAt: new Date().toISOString(),
+      listen: { host: '127.0.0.1', port: 49126 },
+      publicUrl: 'https://stopped-relay.trycloudflare.com',
+      link: LINK,
+      appLink: 'https://stopped-relay.trycloudflare.com/?token=dead-tok',
+      tunnel: { mode: 'quick', state: 'running', url: 'https://stopped-relay.trycloudflare.com', restarts: 0 },
+    }))
+    const stoppedState = await gateway.status({ qr: false })
+    assert.equal(stoppedState.running, false)
+    assert.equal(stoppedState.healthy, false)
+    assert.equal(stoppedState.link, null)
+    assert.equal(stoppedState.appLink, null)
+    assert.equal(stoppedState.publicUrl, null)
+  } finally {
+    home.cleanup()
+  }
+})

@@ -504,10 +504,12 @@ class TileStreamHub:
         self._subscribers: Set[Subscriber] = set()
         self._pump_task: Optional[asyncio.Task] = None
         self._hibernate_task: Optional[asyncio.Task] = None
+        self._preview_task: Optional[asyncio.Task] = None
         self._prev_raw: Optional[RawFrame] = None
         self._seq: int = 0
-        #: 兜底自愈：距上次强制整帧的毫秒时间戳（0 = 还没发过）
+        #: 兜底自愈：距上次强制整帧的毫秒时间戳（0 = 还没发过）与自上次整帧后是否发生过画面变化
         self._last_keyframe_ms: int = 0
+        self._dirty_since_keyframe: bool = False
         self._stream_scale: float = 1.0
         self._nudge = asyncio.Event()
 
@@ -566,11 +568,36 @@ class TileStreamHub:
         if self._hibernate_task is not None:
             self._hibernate_task.cancel()
             self._hibernate_task = None
+        if self._preview_task is not None:
+            self._preview_task.cancel()
+            self._preview_task = None
         for sub in list(self._subscribers):
             self._subscribers.discard(sub)
         self.worker.lock.viewers = 0
         self._prev_raw = None
         await asyncio.to_thread(self.worker.driver.close_capture)
+
+    def _schedule_preview_refresh(self, img: Image.Image, *, force: bool = False) -> None:
+        """异步刷新预览图缓存：不阻塞 _pump_loop 推流主热路径。"""
+        now = time.time()
+        if not force and self.worker.last_preview is not None and (now - (self.worker.last_preview_at or 0)) < 1.0:
+            return
+        if self._preview_task is not None and not self._preview_task.done():
+            return
+
+        async def _run(frame_img: Image.Image) -> None:
+            try:
+                data = await asyncio.to_thread(_preview_bytes, frame_img)
+                self.worker.last_preview = data
+                self.worker.last_preview_at = time.time()
+            except Exception:  # noqa: BLE001
+                pass
+
+        try:
+            loop = asyncio.get_running_loop()
+            self._preview_task = loop.create_task(_run(img))
+        except RuntimeError:
+            pass
 
     async def _hibernate_after_idle(self) -> None:
         try:
@@ -667,6 +694,7 @@ class TileStreamHub:
                 cols, rows = _grid_shape(curr_raw.width, curr_raw.height)
                 round_mask: Optional[bytearray] = None
                 if frame_changed:
+                    self._dirty_since_keyframe = True
                     if self._prev_raw is None:
                         rects = [(0, 0, curr_raw.width, curr_raw.height)]
                     else:
@@ -677,13 +705,14 @@ class TileStreamHub:
                 seq = self._seq
                 ts_ms = int(time.time() * 1000)
 
-                # 兜底自愈：客户端解码失败/丢帧/进程卡顿都可能让画布与服务端错位，
-                # 错位在增量流里是稳态（永远不会自己修好）→ 表现为永久拖影。
-                # 每 5 秒对所有观看者强制一次整帧，最多残留 5 秒；整帧 25-30KiB，5s 一次成本可忽略。
-                if subs and ts_ms - self._last_keyframe_ms >= 5000:
-                    self._last_keyframe_ms = ts_ms
-                    for s in subs:
-                        s.needs_keyframe = True
+                # 兜底自愈：只在发生过画面变化后，于画面短暂停稳（≥8s）或持续高变化兜底（≥20s）时补一次整帧，
+                # 既消除增量漂移拖影，又避免每 5s 在滚动/拖窗热路径里硬插一次整屏重编码造成周期性掉帧。
+                if subs and self._dirty_since_keyframe:
+                    kf_age = ts_ms - self._last_keyframe_ms
+                    if (idle_streak >= 2 and kf_age >= 8000) or kf_age >= 20000:
+                        self._last_keyframe_ms = ts_ms
+                        for s in subs:
+                            s.needs_keyframe = True
 
                 key_subs = [s for s in subs if s.needs_keyframe]
                 delta_groups: Dict[Tuple[str, bytes], List[Subscriber]] = {}
@@ -711,26 +740,14 @@ class TileStreamHub:
 
                 img = await asyncio.to_thread(curr_raw.to_image)
 
-                # 预览图随帧刷新（最多 4 次/秒）：降级轮询与「停止前最后一帧」都要靠它保持新鲜
-                preview_is_fresh = False
-                now = time.time()
-                if now - (self.worker.last_preview_at or 0) >= 0.25:
-                    try:
-                        self.worker.last_preview = await asyncio.to_thread(_preview_bytes, img)
-                        self.worker.last_preview_at = now
-                        preview_is_fresh = True
-                    except Exception:  # noqa: BLE001
-                        pass
+                # 预览图改为后台异步刷新（≤1次/秒）：绝不在推流主循环里同步 resize+JPEG 编码导致周期性掉帧
+                self._schedule_preview_refresh(img, force=(self.worker.last_preview is None))
 
                 if key_subs:
                     full_pkt = await asyncio.to_thread(_build_full, img, seq, ts_ms)
-                    # 同一帧的预览只编一次：上面刚编过就直接复用
-                    if not preview_is_fresh:
-                        try:
-                            self.worker.last_preview = await asyncio.to_thread(_preview_bytes, img)
-                            self.worker.last_preview_at = time.time()
-                        except Exception:  # noqa: BLE001
-                            pass
+                    if len(key_subs) == len(subs):
+                        self._last_keyframe_ms = ts_ms
+                        self._dirty_since_keyframe = False
                     for s in key_subs:
                         s.needs_keyframe = False
                         if len(s.pending) == cols * rows:
@@ -745,15 +762,16 @@ class TileStreamHub:
                     coverage = _mask_count(mask) / max(1, cols * rows)
                     if coverage > FULL_DIRTY_RATIO:
                         full_pkt = await asyncio.to_thread(_build_full, img, seq, ts_ms)
+                        if len(group) == len(subs):
+                            self._last_keyframe_ms = ts_ms
+                            self._dirty_since_keyframe = False
                         for s in group:
                             self._clear_pending(s, cols, rows)
                             self._enqueue(s, full_pkt)
                         continue
                     quality = runtime_quality_levels()[1] if fmt == "webp" else runtime_quality_levels()[2]
-                    # 只有 60fps 档（采样间隔 ≤20ms）才用「大块走 JPEG」抢速度；
-                    # 30/15 档时间宽裕，继续走 webp 省流量（同样画面 3-5KiB vs 13KiB）。
-                    encoder = _encode_rects_fast if base_interval <= 0.0205 else _encode_tiles
-                    tiles, mime = await asyncio.to_thread(encoder, img, rects, fmt, quality)
+                    # 统一走多核分带并行编码（_ENC_POOL），30fps 与 60fps 拖窗/滚动都能显著缩短单帧编码耗时
+                    tiles, mime = await asyncio.to_thread(_encode_rects_fast, img, rects, fmt, quality)
                     pkt = {
                         "type": "frame",
                         "seq": seq,

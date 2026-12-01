@@ -68,6 +68,8 @@ export async function startSupervisor({ config, logger, registerSignals = true }
     writeJsonAtomic(runtimePath, runtime)
     if (link) {
       writeFileSync(linkPath, `${link}\n`, { mode: 0o600 })
+    } else if (existsSync(linkPath)) {
+      try { rmSync(linkPath, { force: true }) } catch {}
     }
   }
 

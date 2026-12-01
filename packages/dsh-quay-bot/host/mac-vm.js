@@ -461,10 +461,14 @@ export class MacVmManager {
     return { botscreenRoot: this.#botscreenRoot, ino }
   }
 
-  #isMountStale(port) {
+  isMountStale(port = this.#activePort) {
     try {
       const metaPath = this.#mountMetaPathFor(port)
-      if (!existsSync(metaPath)) return false
+      if (!existsSync(metaPath)) {
+        // An already-running VM without mount-meta.json predates plugin upgrade tracking
+        // and may be holding a deleted VirtioFS directory inode (causing black screen).
+        return this.isRunning(port)
+      }
       const saved = JSON.parse(readFileSync(metaPath, 'utf8'))
       const cur = this.#currentMountSignature()
       if (saved?.botscreenRoot && saved.botscreenRoot !== cur.botscreenRoot) return true
@@ -810,7 +814,7 @@ export class MacVmManager {
       const quick = await healthProbe()
       if (quick?.available) {
         this.#resolveRunningPid(port)
-        if (this.#isMountStale(port)) {
+        if (this.isMountStale(port)) {
           this.#logger?.info?.('mac-vm: plugin botscreen directory inode changed after upgrade -> restarting MicroVM to rebind VirtioFS')
           await this.stopVm({ port, timeoutMs: 6000 })
         } else {

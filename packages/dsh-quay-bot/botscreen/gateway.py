@@ -11,6 +11,7 @@ import os
 import secrets
 import shutil
 import signal
+import subprocess
 import tempfile
 import time
 from contextlib import asynccontextmanager
@@ -497,10 +498,110 @@ async def system_reporter(reg: Registry) -> None:
             continue
 
 
+_UDHCPC_HOOK_SCRIPT = """#!/bin/sh
+case "$1" in
+  deconfig)
+    ip addr flush dev "$interface" 2>/dev/null || true
+    ;;
+  bound|renew)
+    prefix="${mask:-24}"
+    ip addr replace "$ip/$prefix" dev "$interface" 2>/dev/null || true
+    if [ -n "$router" ]; then
+      for r in $router; do
+        ip route replace default via "$r" dev "$interface" 2>/dev/null && break
+      done
+    fi
+    {
+      for d in $dns; do
+        [ -n "$d" ] && echo "nameserver $d"
+      done
+      echo "nameserver 223.5.5.5"
+      echo "nameserver 8.8.8.8"
+    } > /etc/resolv.conf
+    ;;
+esac
+"""
+
+
+def _ensure_vm_network() -> None:
+    """Self-heal DHCP & DNS inside the macOS MicroVM (no-op on normal Linux hosts).
+
+    Debian bookworm's `udhcpc` stores its default script at `/etc/udhcpc/default.script`
+    (not `/usr/share/udhcpc/default.script`), so early `vm-v1` images could boot with an
+    unconfigured `eth0` and empty `/etc/resolv.conf`. Running a self-contained udhcpc hook
+    here fixes outbound internet immediately without requiring a 589MB image re-download.
+    """
+    try:
+        if os.geteuid() != 0 or not os.path.isdir("/opt/dsh-botscreen"):
+            return
+        # Fast-path: default route + nameserver already configured
+        route_out = subprocess.run(
+            ["ip", "route", "show", "default"],
+            capture_output=True, text=True, timeout=3, check=False,
+        ).stdout.strip()
+        has_dns = False
+        try:
+            with open("/etc/resolv.conf", "r", encoding="utf-8") as fh:
+                has_dns = any(line.strip().startswith("nameserver ") for line in fh)
+        except OSError:
+            has_dns = False
+        if route_out and has_dns:
+            return
+
+        subprocess.run(["modprobe", "virtio_net"], capture_output=True, timeout=3, check=False)
+        iface = ""
+        try:
+            for name in sorted(os.listdir("/sys/class/net")):
+                if name == "lo" or name.startswith(("sit", "ip6", "tun", "tap", "docker", "veth")):
+                    continue
+                iface = name
+                break
+        except OSError:
+            return
+        if not iface:
+            return
+
+        subprocess.run(["ip", "link", "set", iface, "up"], capture_output=True, timeout=3, check=False)
+        hook_path = "/tmp/dsh-udhcpc.sh"
+        with open(hook_path, "w", encoding="utf-8") as fh:
+            fh.write(_UDHCPC_HOOK_SCRIPT)
+        os.chmod(hook_path, 0o755)
+
+        udhcpc_bin = shutil.which("udhcpc")
+        if udhcpc_bin:
+            subprocess.run(
+                [udhcpc_bin, "-i", iface, "-n", "-q", "-t", "6", "-T", "2", "-s", hook_path],
+                capture_output=True, timeout=16, check=False,
+            )
+            # Keep a lightweight background renewal client alive for long-lived VMs
+            subprocess.Popen(
+                [udhcpc_bin, "-i", iface, "-b", "-s", hook_path],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+            )
+        elif shutil.which("dhclient"):
+            subprocess.run(["dhclient", "-1", iface], capture_output=True, timeout=15, check=False)
+
+        # Ensure /etc/resolv.conf is never empty even if DHCP omitted DNS
+        try:
+            cur_dns = ""
+            if os.path.exists("/etc/resolv.conf"):
+                with open("/etc/resolv.conf", "r", encoding="utf-8") as fh:
+                    cur_dns = fh.read()
+            if "nameserver " not in cur_dns:
+                with open("/etc/resolv.conf", "w", encoding="utf-8") as fh:
+                    fh.write("nameserver 192.168.64.1\nnameserver 223.5.5.5\nnameserver 8.8.8.8\n")
+        except OSError:
+            pass
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global REGISTRY
     REGISTRY = Registry(DEFAULT_BOTS)
+    # 自愈 macOS MicroVM 内 DHCP/DNS 联网（普通 Linux 宿主机自动跳过）
+    asyncio.create_task(asyncio.to_thread(_ensure_vm_network))
     # 应用持久化的虚拟屏帧率档位（默认 30fps 上限），推流循环实时读取
     set_runtime_frame_rate(REGISTRY.system_config.frame_rate)
     # 应用持久化的虚拟屏画质档位（high/balanced/low），编码时实时读取

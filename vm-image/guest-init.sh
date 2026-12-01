@@ -34,18 +34,53 @@ if modprobe zram 2>/dev/null && [ -e /sys/block/zram0/disksize ]; then
   mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0 2>/dev/null || true
 fi
 
-# 4. Load virtio-vsock & virtiofs modules if built as modules
+# 4. Load virtio-net, virtio-vsock & virtiofs modules if built as modules
+modprobe virtio_net 2>/dev/null || true
 modprobe vmw_vsock_virtio_transport 2>/dev/null || true
 modprobe virtiofs 2>/dev/null || true
 
-# 5. Networking: loopback + NAT eth0 (outbound internet for browser/apps)
+# 5. Networking: loopback + NAT ethernet (outbound internet for browser/apps)
 ip link set lo up 2>/dev/null || true
-if ip link show eth0 >/dev/null 2>&1; then
-  ip link set eth0 up 2>/dev/null || true
+cat > /tmp/dsh-udhcpc.sh <<'EOF'
+#!/bin/sh
+case "$1" in
+  deconfig)
+    ip addr flush dev "$interface" 2>/dev/null || true
+    ;;
+  bound|renew)
+    prefix="${mask:-24}"
+    ip addr replace "$ip/$prefix" dev "$interface" 2>/dev/null || true
+    if [ -n "$router" ]; then
+      for r in $router; do
+        ip route replace default via "$r" dev "$interface" 2>/dev/null && break
+      done
+    fi
+    {
+      for d in $dns; do
+        [ -n "$d" ] && echo "nameserver $d"
+      done
+      echo "nameserver 223.5.5.5"
+      echo "nameserver 8.8.8.8"
+    } > /etc/resolv.conf
+    ;;
+esac
+EOF
+chmod +x /tmp/dsh-udhcpc.sh
+
+NET_IF=""
+for cand in /sys/class/net/*; do
+  name="$(basename "$cand")"
+  case "$name" in
+    lo|sit*|ip6*|tun*|tap*) continue ;;
+    *) NET_IF="$name"; break ;;
+  esac
+done
+if [ -n "$NET_IF" ]; then
+  ip link set "$NET_IF" up 2>/dev/null || true
   if command -v udhcpc >/dev/null 2>&1; then
-    udhcpc -i eth0 -b -q -s /usr/share/udhcpc/default.script >/dev/null 2>&1 &
+    udhcpc -i "$NET_IF" -b -q -s /tmp/dsh-udhcpc.sh >/dev/null 2>&1 &
   elif command -v dhclient >/dev/null 2>&1; then
-    dhclient -nw eth0 >/dev/null 2>&1 &
+    dhclient -nw "$NET_IF" >/dev/null 2>&1 &
   fi
 fi
 

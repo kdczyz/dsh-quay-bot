@@ -11,6 +11,7 @@ import os
 import secrets
 import shutil
 import signal
+import subprocess
 import tempfile
 import time
 from contextlib import asynccontextmanager
@@ -48,6 +49,9 @@ from .config import (
     normalize_frame_rate,
     set_runtime_frame_rate,
     get_runtime_frame_rate,
+    normalize_quality_mode,
+    set_runtime_quality_mode,
+    get_runtime_quality_mode,
     DESKTOP_SPEC_VERSION,
     GATEWAY_API_VERSION,
     IDLE_MODE,
@@ -73,7 +77,7 @@ from .config import (
     X_BACKEND,
     SlotAllocator,
 )
-from .streamer import public_packet
+from .streamer import frame_bytes, public_packet
 from .resources import (
     MemoryBlocked,
     host_summary,
@@ -126,6 +130,7 @@ class SystemConfigStore:
         self.disk_paths: List[str] = _normalize_disk_paths(DEFAULT_DISK_PATHS)
         self.stream_interval_sec: float = max(0.5, min(60.0, float(SYSTEM_STREAM_INTERVAL)))
         self.frame_rate: int = normalize_frame_rate(get_runtime_frame_rate() or DEFAULT_FRAME_RATE)
+        self.quality_mode: str = normalize_quality_mode(get_runtime_quality_mode())
         self.push_url: str = SYSTEM_PUSH_URL
         self.push_interval_sec: int = max(0, min(86400, int(SYSTEM_PUSH_INTERVAL)))
         self.push_token: str = SYSTEM_PUSH_TOKEN
@@ -148,6 +153,8 @@ class SystemConfigStore:
                 self.stream_interval_sec = max(0.5, min(60.0, float(raw["stream_interval_sec"])))
             if raw.get("frame_rate") is not None:
                 self.frame_rate = normalize_frame_rate(raw["frame_rate"])
+            if raw.get("quality_mode") is not None:
+                self.quality_mode = normalize_quality_mode(raw["quality_mode"])
             if isinstance(raw.get("push_url"), str):
                 url = raw["push_url"].strip()
                 if not url or url.startswith(("http://", "https://")):
@@ -169,6 +176,7 @@ class SystemConfigStore:
             "disk_paths": self.disk_paths,
             "stream_interval_sec": self.stream_interval_sec,
             "frame_rate": self.frame_rate,
+            "quality_mode": self.quality_mode,
             "push_url": self.push_url,
             "push_interval_sec": self.push_interval_sec,
             "push_token": self.push_token,
@@ -200,6 +208,7 @@ class SystemConfigStore:
         disk_paths: Optional[Sequence[str]] = None,
         stream_interval_sec: Optional[float] = None,
         frame_rate: Optional[int] = None,
+        quality_mode: Optional[str] = None,
         push_url: Optional[str] = None,
         push_interval_sec: Optional[int] = None,
         push_token: Optional[str] = None,
@@ -214,6 +223,10 @@ class SystemConfigStore:
             self.frame_rate = normalize_frame_rate(frame_rate)
             # 立即应用到全局推流循环，无需重启网关
             set_runtime_frame_rate(self.frame_rate)
+        if quality_mode is not None:
+            self.quality_mode = normalize_quality_mode(quality_mode)
+            # 下一帧编码即按新档位取质量，无需重启网关
+            set_runtime_quality_mode(self.quality_mode)
         if push_url is not None:
             self.push_url = _validate_http_url(push_url)
         if push_interval_sec is not None:
@@ -232,6 +245,7 @@ class SystemConfigStore:
             "disk_paths": list(self.disk_paths),
             "stream_interval_sec": self.stream_interval_sec,
             "frame_rate": self.frame_rate,
+            "quality_mode": self.quality_mode,
             "push_url": self.push_url,
             "push_interval_sec": self.push_interval_sec,
             "has_push_token": bool(self.push_token),
@@ -484,12 +498,114 @@ async def system_reporter(reg: Registry) -> None:
             continue
 
 
+_UDHCPC_HOOK_SCRIPT = """#!/bin/sh
+case "$1" in
+  deconfig)
+    ip addr flush dev "$interface" 2>/dev/null || true
+    ;;
+  bound|renew)
+    prefix="${mask:-24}"
+    ip addr replace "$ip/$prefix" dev "$interface" 2>/dev/null || true
+    if [ -n "$router" ]; then
+      for r in $router; do
+        ip route replace default via "$r" dev "$interface" 2>/dev/null && break
+      done
+    fi
+    {
+      for d in $dns; do
+        [ -n "$d" ] && echo "nameserver $d"
+      done
+      echo "nameserver 223.5.5.5"
+      echo "nameserver 8.8.8.8"
+    } > /etc/resolv.conf
+    ;;
+esac
+"""
+
+
+def _ensure_vm_network() -> None:
+    """Self-heal DHCP & DNS inside the macOS MicroVM (no-op on normal Linux hosts).
+
+    Debian bookworm's `udhcpc` stores its default script at `/etc/udhcpc/default.script`
+    (not `/usr/share/udhcpc/default.script`), so early `vm-v1` images could boot with an
+    unconfigured `eth0` and empty `/etc/resolv.conf`. Running a self-contained udhcpc hook
+    here fixes outbound internet immediately without requiring a 589MB image re-download.
+    """
+    try:
+        if os.geteuid() != 0 or not os.path.isdir("/opt/dsh-botscreen"):
+            return
+        # Fast-path: default route + nameserver already configured
+        route_out = subprocess.run(
+            ["ip", "route", "show", "default"],
+            capture_output=True, text=True, timeout=3, check=False,
+        ).stdout.strip()
+        has_dns = False
+        try:
+            with open("/etc/resolv.conf", "r", encoding="utf-8") as fh:
+                has_dns = any(line.strip().startswith("nameserver ") for line in fh)
+        except OSError:
+            has_dns = False
+        if route_out and has_dns:
+            return
+
+        subprocess.run(["modprobe", "virtio_net"], capture_output=True, timeout=3, check=False)
+        iface = ""
+        try:
+            for name in sorted(os.listdir("/sys/class/net")):
+                if name == "lo" or name.startswith(("sit", "ip6", "tun", "tap", "docker", "veth")):
+                    continue
+                iface = name
+                break
+        except OSError:
+            return
+        if not iface:
+            return
+
+        subprocess.run(["ip", "link", "set", iface, "up"], capture_output=True, timeout=3, check=False)
+        hook_path = "/tmp/dsh-udhcpc.sh"
+        with open(hook_path, "w", encoding="utf-8") as fh:
+            fh.write(_UDHCPC_HOOK_SCRIPT)
+        os.chmod(hook_path, 0o755)
+
+        udhcpc_bin = shutil.which("udhcpc")
+        if udhcpc_bin:
+            subprocess.run(
+                [udhcpc_bin, "-i", iface, "-n", "-q", "-t", "6", "-T", "2", "-s", hook_path],
+                capture_output=True, timeout=16, check=False,
+            )
+            # Keep a lightweight background renewal client alive for long-lived VMs
+            subprocess.Popen(
+                [udhcpc_bin, "-i", iface, "-b", "-s", hook_path],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+            )
+        elif shutil.which("dhclient"):
+            subprocess.run(["dhclient", "-1", iface], capture_output=True, timeout=15, check=False)
+
+        # Ensure /etc/resolv.conf is never empty even if DHCP omitted DNS
+        try:
+            cur_dns = ""
+            if os.path.exists("/etc/resolv.conf"):
+                with open("/etc/resolv.conf", "r", encoding="utf-8") as fh:
+                    cur_dns = fh.read()
+            if "nameserver " not in cur_dns:
+                with open("/etc/resolv.conf", "w", encoding="utf-8") as fh:
+                    fh.write("nameserver 192.168.64.1\nnameserver 223.5.5.5\nnameserver 8.8.8.8\n")
+        except OSError:
+            pass
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global REGISTRY
     REGISTRY = Registry(DEFAULT_BOTS)
+    # 自愈 macOS MicroVM 内 DHCP/DNS 联网（普通 Linux 宿主机自动跳过）
+    asyncio.create_task(asyncio.to_thread(_ensure_vm_network))
     # 应用持久化的虚拟屏帧率档位（默认 30fps 上限），推流循环实时读取
     set_runtime_frame_rate(REGISTRY.system_config.frame_rate)
+    # 应用持久化的虚拟屏画质档位（high/balanced/low），编码时实时读取
+    set_runtime_quality_mode(REGISTRY.system_config.quality_mode)
     prime_cpu_sample()
     try:
         if REGISTRY.workers:
@@ -645,6 +761,7 @@ async def healthz() -> dict:
         "idle_mode": IDLE_MODE,
         "idle_stop_seconds": IDLE_STOP_SECONDS,
         "frame_rate": get_runtime_frame_rate(),
+        "quality_mode": get_runtime_quality_mode(),
         "capabilities": [
             "ensure",
             "tile_stream",
@@ -675,6 +792,8 @@ class SystemConfigBody(BaseModel):
     disk_path: Optional[str] = None
     stream_interval_sec: Optional[float] = Field(default=None, ge=0.5, le=60.0)
     frame_rate: Optional[int] = Field(default=None, ge=1, le=120)
+    quality_mode: Optional[str] = None
+    quality: Optional[str] = None  # 兼容旧字段名
     push_url: Optional[str] = None
     push_interval_sec: Optional[int] = Field(default=None, ge=0, le=86400)
     push_token: Optional[str] = None
@@ -735,6 +854,7 @@ async def update_system_config(body: SystemConfigBody) -> dict:
         disk_paths=paths,
         stream_interval_sec=body.stream_interval_sec,
         frame_rate=body.frame_rate,
+        quality_mode=body.quality_mode or body.quality,
         push_url=body.push_url,
         push_interval_sec=body.push_interval_sec,
         push_token=body.push_token,
@@ -963,6 +1083,9 @@ async def _apply_human_input(worker: ScreenWorker, body: HumanInputBody) -> dict
         await asyncio.to_thread(worker.driver.scroll, px, py, body.clicks)
     elif kind == "type":
         await asyncio.to_thread(worker.driver.type_text, body.text, body.press_enter)
+    elif kind == "secret_type":
+        # Passwords never use type_text: its long/non-ASCII fallback is the clipboard.
+        await asyncio.to_thread(worker.driver.type_secret, body.text, body.press_enter)
     elif kind == "key":
         await asyncio.to_thread(worker.driver.key, body.combo)
     elif kind == "open_app":
@@ -987,10 +1110,16 @@ async def screen_tile_stream_sse(
     request: Request,
     bot_id: str,
     fmt: str = Query("webp"),
+    bin: int = Query(0),
 ) -> StreamingResponse:
-    """按需 64×64 脏矩形增量帧 SSE 流；无变化零流量，断开 5 秒自动销毁抓屏连接。"""
+    """按需 32×32 脏矩形增量帧流；无变化零流量，断开 5 秒自动销毁抓屏连接。
+
+    `bin=1` 走 `application/octet-stream` 的 `DSH1` 组帧（Hermes 式二进制长连接），
+    否则保持 SSE 文本帧给老客户端。
+    """
     worker = registry().ensure(bot_id)
     sub = await worker.streamer.subscribe(fmt=fmt)
+    binary = bool(bin)
 
     async def _gen():
         # 不再用 request.is_disconnected() 轮询：它会与 uvicorn 的 receive 抢消息，空闲时可能让生成器
@@ -1003,15 +1132,24 @@ async def screen_tile_stream_sse(
                 "h": SCREEN_HEIGHT,
                 "state": worker.lock.state.value,
                 "fps": get_runtime_frame_rate(),
+                "quality_mode": get_runtime_quality_mode(),
             }
-            yield f"data: {json.dumps(meta, separators=(',', ':'))}\n\n"
+            if not binary:
+                yield f"data: {json.dumps(meta, separators=(',', ':'))}\n\n"
             while True:
                 try:
-                    pkt = await asyncio.wait_for(sub.queue.get(), timeout=10.0)
+                    pkt = await asyncio.wait_for(sub.queue.get(), timeout=5.0)
                 except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"
+                    if binary:
+                        # 空闲心跳：给客户端一个可跳过的小帧，既能探活也不会被中间代理当成空闲断流
+                        yield b"DSHK\x00\x00\x00\x00"
+                    else:
+                        yield ": keepalive\n\n"
                     continue
-                yield f"data: {json.dumps(public_packet(pkt), separators=(',', ':'))}\n\n"
+                if binary:
+                    yield frame_bytes(pkt)
+                else:
+                    yield f"data: {json.dumps(public_packet(pkt), separators=(',', ':'))}\n\n"
         except (asyncio.CancelledError, GeneratorExit):
             return
         finally:
@@ -1019,7 +1157,7 @@ async def screen_tile_stream_sse(
 
     return StreamingResponse(
         _gen(),
-        media_type="text/event-stream",
+        media_type="application/octet-stream" if binary else "text/event-stream",
         headers={
             "Cache-Control": "no-cache, no-transform",
             "Connection": "keep-alive",
@@ -1033,9 +1171,10 @@ async def screen_tile_stream_ws(
     websocket: WebSocket,
     bot_id: str,
     fmt: str = Query("webp"),
+    bin: int = Query(0),
     token: Optional[str] = Query(default=None),
 ):
-    """WebSocket 双向按需增量流：下行 64×64 脏块帧，上行比例坐标键鼠注入。"""
+    """WebSocket 双向按需增量流：下行 32×32 脏块帧（`bin=1` 时走二进制 `DSH1`），上行比例坐标键鼠注入。"""
     admin_hdr = websocket.headers.get("x-admin-token", "")
     admin_ok = (not ADMIN_TOKEN) or (admin_hdr == ADMIN_TOKEN)
     cookie_token = websocket.cookies.get(f"botscreen_human_{bot_id}")
@@ -1056,15 +1195,31 @@ async def screen_tile_stream_ws(
             "h": SCREEN_HEIGHT,
             "state": worker.lock.state.value,
             "fps": get_runtime_frame_rate(),
+            "quality_mode": get_runtime_quality_mode(),
         }, separators=(",", ":")))
         while True:
-            pkt = await sub.queue.get()
-            await websocket.send_text(json.dumps(public_packet(pkt), separators=(",", ":")))
+            try:
+                pkt = await asyncio.wait_for(sub.queue.get(), timeout=5.0)
+            except asyncio.TimeoutError:
+                # 空闲心跳：客户端解析器跳过 DSHK；文本通道用 ping 帧
+                if bin:
+                    await websocket.send_bytes(b"DSHK\x00\x00\x00\x00")
+                else:
+                    await websocket.send_text('{"type":"keepalive"}')
+                continue
+            if bin:
+                await websocket.send_bytes(frame_bytes(pkt))
+            else:
+                await websocket.send_text(json.dumps(public_packet(pkt), separators=(",", ":")))
 
     async def _receiver():
         while True:
             raw = await websocket.receive_text()
             data = json.loads(raw)
+            if isinstance(data, dict) and data.get("type") == "keyframe":
+                # 客户端发现自己的画布错位（解码失败/校验不过）时点一次整帧，立即自愈
+                sub.needs_keyframe = True
+                continue
             if isinstance(data, dict) and data.get("kind"):
                 await _apply_human_input(worker, HumanInputBody(**data))
 

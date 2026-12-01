@@ -918,7 +918,10 @@ export class ScreenBridge {
         this.#lastError = ''
         return { available: true, spawned: false, backend: 'macos-vz-microvm' }
       }
-      if (recheck.outdated) {
+      if (recheck.staleMount) {
+        this.logger?.info?.('botmode: plugin upgraded while MicroVM was running -> restarting MicroVM to refresh VirtioFS mount')
+        await vm.stopVm({ port: port || 6200, timeoutMs: 6000 })
+      } else if (recheck.outdated) {
         this.logger?.info?.(`botmode: replacing outdated local BotScreen gateway (v${recheck.foundVersion || 1}) at ${this.gatewayUrl}`)
         const freed = await this.#evictOutdatedLocalGateway(host || '127.0.0.1', port || 6200, recheck.pid || 0)
         if (!freed) {
@@ -1071,6 +1074,22 @@ export class ScreenBridge {
           pid: Number(data?.pid || 0),
           gatewayUrl: this.gatewayUrl,
           error: msg,
+        }
+      }
+      if (this.isMacVmLocal() && this.#autoSpawn) {
+        const { port } = this.#parsedGateway()
+        const vm = this.#getMacVm()
+        if (vm.isMountStale(port || 6200)) {
+          this.#gatewayAvailable = false
+          return {
+            available: false,
+            outdated: true,
+            staleMount: true,
+            foundVersion: apiVersion,
+            pid: vm.diagnostics(port || 6200).pid || 0,
+            gatewayUrl: this.gatewayUrl,
+            error: '检测到插件目录已更新，正在重启 MicroVM 重新挂载最新版虚拟屏模块',
+          }
         }
       }
       const available = data?.ok !== false

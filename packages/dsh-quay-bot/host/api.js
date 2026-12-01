@@ -211,6 +211,37 @@ export class BotApi {
     this.logger = logger
   }
 
+  #isMacVmLocalScreen(screen = this.screen) {
+    return Boolean(screen && typeof screen.isMacVmLocal === 'function' && screen.isMacVmLocal())
+  }
+
+  #buildMacHostSystemSnapshot(diskPaths, {
+    gatewayData = null,
+    gatewayAvailable = false,
+    gatewayUrl = '',
+    gatewayError = '',
+  } = {}) {
+    const vmDiag = typeof this.screen?.macVmDiagnostics === 'function'
+      ? this.screen.macVmDiagnostics()
+      : null
+    const hostMetrics = collectLocalHostSystem(diskPaths, {
+      degraded: false,
+      source: 'macos-host',
+      cgroup: Boolean(gatewayData?.cgroup ?? true),
+    })
+    return {
+      ...hostMetrics,
+      gatewayAvailable: Boolean(gatewayAvailable),
+      gatewayUrl: gatewayUrl || this.screen?.gatewayUrl || '',
+      ...(gatewayError ? { gatewayError } : {}),
+      backend: 'macos-vz-microvm',
+      vm: {
+        ...(vmDiag || {}),
+        ...(gatewayData && typeof gatewayData === 'object' ? { guest: gatewayData } : {}),
+      },
+    }
+  }
+
   async #refreshScreenSnapshot() {
     if (!this.screen) return this.#screenSnapshot
     const data = await this.screen.listScreens()
@@ -221,7 +252,19 @@ export class BotApi {
     const gwUrl = data.gatewayUrl || this.screen.gatewayUrl
     let host = data.host || null
     const hasRichHost = Boolean(host && host.cpu && host.memory && host.disk)
-    if (hasRichHost) {
+    if (this.#isMacVmLocalScreen()) {
+      // On macOS MicroVM mode, the gateway runs inside a lightweight Linux MicroVM whose
+      // `/proc/meminfo` & rootfs reflect the VM sandbox rather than the user's Mac host.
+      // Always report real macOS host CPU/RAM/Disk/Uptime while attaching VM telemetry under `vm`.
+      const sysCfg = this.#currentSystemSettings()
+      host = this.#buildMacHostSystemSnapshot(sysCfg.diskPaths, {
+        gatewayData: host,
+        gatewayAvailable: data.available === true,
+        gatewayUrl: gwUrl,
+        gatewayError: typeof data.error === 'string' ? data.error : '',
+      })
+      this.#systemSnapshot = host
+    } else if (hasRichHost) {
       this.#systemSnapshot = {
         available: true,
         source: 'gateway',
@@ -673,6 +716,47 @@ export class BotApi {
         req.on?.('aborted', onAbort)
         res.on?.('close', onResClose)
         try {
+          if (this.#isMacVmLocalScreen()) {
+            res.statusCode = 200
+            res.setHeader('content-type', 'text/event-stream; charset=utf-8')
+            res.setHeader('cache-control', 'no-cache, no-transform')
+            res.setHeader('connection', 'keep-alive')
+            res.setHeader('x-accel-buffering', 'no')
+            res.flushHeaders?.()
+            const emitMac = () => {
+              const vmRunning = typeof this.screen.isMacVmRunning === 'function'
+                ? this.screen.isMacVmRunning()
+                : false
+              const pkt = {
+                type: 'system',
+                ...this.#buildMacHostSystemSnapshot(diskPaths, {
+                  gatewayAvailable: vmRunning,
+                  gatewayUrl: this.screen.gatewayUrl,
+                }),
+              }
+              this.#systemSnapshot = pkt
+              res.write(`data: ${JSON.stringify(pkt)}\n\n`)
+            }
+            emitMac()
+            if (typeof res.on === 'function') {
+              await new Promise((resolveDone) => {
+                const timer = setInterval(() => {
+                  if (ac.signal.aborted || res.writableEnded) {
+                    clearInterval(timer)
+                    resolveDone()
+                    return
+                  }
+                  emitMac()
+                }, stepMs)
+                ac.signal.addEventListener('abort', () => {
+                  clearInterval(timer)
+                  resolveDone()
+                }, { once: true })
+              })
+            }
+            if (!res.writableEnded) res.end()
+            return
+          }
           const upstream = await this.screen.openSystemStream({ interval, diskPaths, signal: ac.signal })
           res.statusCode = 200
           res.setHeader('content-type', 'text/event-stream; charset=utf-8')
@@ -1785,15 +1869,41 @@ export class BotApi {
     const resolvedPaths = diskPaths
       ? normalizeDiskPaths(diskPaths, sysCfg.diskPaths)
       : sysCfg.diskPaths
-    let data = await screen.getSystemInfo({ diskPaths: resolvedPaths, ...(timeoutMs ? { timeoutMs } : {}) })
-    if (!data?.available && typeof screen.isLocalGateway === 'function' && screen.isLocalGateway()) {
-      const fallback = collectLocalHostSystem(resolvedPaths)
-      data = {
-        ...fallback,
-        gatewayAvailable: false,
+    let data
+    if (this.#isMacVmLocalScreen(screen)) {
+      let gatewayData = null
+      let gatewayAvailable = false
+      let gatewayError = ''
+      const vmRunning = typeof screen.isMacVmRunning === 'function' ? screen.isMacVmRunning() : false
+      if (vmRunning) {
+        const probe = await screen.getSystemInfo({
+          diskPaths: resolvedPaths,
+          timeoutMs: Math.min(timeoutMs || 1500, 2000),
+        }).catch(() => null)
+        if (probe?.available) {
+          gatewayData = probe
+          gatewayAvailable = true
+        } else if (probe?.error) {
+          gatewayError = probe.error
+        }
+      }
+      data = this.#buildMacHostSystemSnapshot(resolvedPaths, {
+        gatewayData,
+        gatewayAvailable,
         gatewayUrl: screen.gatewayUrl,
-        gatewayError: data?.error || 'BotScreen gateway unavailable',
-        status: data?.status,
+        gatewayError,
+      })
+    } else {
+      data = await screen.getSystemInfo({ diskPaths: resolvedPaths, ...(timeoutMs ? { timeoutMs } : {}) })
+      if (!data?.available && typeof screen.isLocalGateway === 'function' && screen.isLocalGateway()) {
+        const fallback = collectLocalHostSystem(resolvedPaths)
+        data = {
+          ...fallback,
+          gatewayAvailable: false,
+          gatewayUrl: screen.gatewayUrl,
+          gatewayError: data?.error || 'BotScreen gateway unavailable',
+          status: data?.status,
+        }
       }
     }
     if (data?.available) {

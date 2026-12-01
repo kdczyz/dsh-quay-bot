@@ -546,6 +546,18 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="BotScreen Gateway", version="1.0.0", lifespan=lifespan)
 
 
+@app.exception_handler(MemoryBlocked)
+async def _memory_blocked_handler(_request: Request, exc: MemoryBlocked) -> JSONResponse:
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": str(exc),
+            "blocked": "memory",
+            **memory_summary(),
+        },
+    )
+
+
 # ---------------------------------------------------------------- 鉴权 -------
 def require_admin(x_admin_token: Optional[str] = Header(default=None)) -> None:
     if ADMIN_TOKEN and x_admin_token != ADMIN_TOKEN:

@@ -90,6 +90,10 @@ class DesktopShell:
             XDG_RUNTIME_DIR=self.paths.runtime,
             XDG_SESSION_TYPE="x11",
         )
+        pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        existing_py = env.get("PYTHONPATH", "")
+        if pkg_parent and pkg_parent not in existing_py.split(os.pathsep):
+            env["PYTHONPATH"] = f"{pkg_parent}{os.pathsep}{existing_py}" if existing_py else pkg_parent
         for d in (env["XDG_CONFIG_HOME"], env["XDG_DATA_HOME"], env["XDG_CACHE_HOME"], env["XDG_RUNTIME_DIR"]):
             os.makedirs(d, exist_ok=True)
         if extra:

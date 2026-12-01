@@ -53,6 +53,39 @@ function readProcCpuJiffies() {
   }
 }
 
+/**
+ * Cross-platform CPU tick reader via Node.js `os.cpus()` (backed by Mach `host_processor_info`
+ * on macOS). Provides accurate non-estimated CPU usage on macOS where `/proc/stat` does not exist.
+ */
+function readOsCpuTicks() {
+  try {
+    const cpus = os.cpus()
+    if (!Array.isArray(cpus) || cpus.length === 0) return null
+    let total = 0
+    let idle = 0
+    for (const cpu of cpus) {
+      const t = cpu?.times
+      if (!t) continue
+      const coreTotal = (t.user || 0) + (t.nice || 0) + (t.sys || 0) + (t.idle || 0) + (t.irq || 0)
+      total += coreTotal
+      idle += (t.idle || 0)
+    }
+    return total > 0 ? { total, idle } : null
+  } catch (_error) {
+    return null
+  }
+}
+
+function readLocalCpuTicks() {
+  return readProcCpuJiffies() || readOsCpuTicks()
+}
+
+// Prime baseline CPU sample at module load so even the first telemetry call on macOS has a real delta.
+{
+  const initial = readLocalCpuTicks()
+  if (initial) _lastLocalCpuSample = { ...initial, at: Date.now() }
+}
+
 function readLocalMemInfo() {
   const out = {}
   try {
@@ -85,11 +118,18 @@ function formatLocalUptime(seconds) {
 }
 
 /**
- * Pure Node.js fallback collector for the local Host machine when the local
- * BotScreen gateway is unavailable or pinned to an older non-replaceable build.
+ * Pure Node.js collector for the local Host machine (macOS host primary collector in MicroVM mode,
+ * and Linux local fallback when the local BotScreen gateway is unavailable or legacy).
  * Never used for remote gateways.
  */
-export function collectLocalHostSystem(diskPaths = ['/']) {
+export function collectLocalHostSystem(
+  diskPaths = ['/'],
+  {
+    degraded = true,
+    source = 'host-fallback',
+    cgroup = false,
+  } = {},
+) {
   const MIB = 1024 * 1024
   const GIB = 1024 * 1024 * 1024
   const nowSec = Date.now() / 1000
@@ -103,7 +143,7 @@ export function collectLocalHostSystem(diskPaths = ['/']) {
 
   let cpuPct = null
   let estimated = false
-  const cur = readProcCpuJiffies()
+  const cur = readLocalCpuTicks()
   const nowMs = Date.now()
   if (cur) {
     if (_lastLocalCpuSample && (nowMs - _lastLocalCpuSample.at) < 150 && _lastLocalCpuPct !== null) {
@@ -125,20 +165,30 @@ export function collectLocalHostSystem(diskPaths = ['/']) {
 
   const memRaw = readLocalMemInfo()
   let totalBytes = memRaw.MemTotal ? memRaw.MemTotal * 1024 : os.totalmem()
-  let availBytes = memRaw.MemAvailable ? memRaw.MemAvailable * 1024 : os.freemem()
+  let availBytes = memRaw.MemAvailable
+    ? memRaw.MemAvailable * 1024
+    : (memRaw.MemFree !== undefined
+      ? Math.min(totalBytes, (memRaw.MemFree + (memRaw.Buffers || 0) + (memRaw.Cached || 0) + (memRaw.SReclaimable || 0)) * 1024)
+      : os.freemem())
   let freeBytes = memRaw.MemFree ? memRaw.MemFree * 1024 : os.freemem()
+  let swapTotalBytes = (memRaw.SwapTotal || 0) * 1024
+  let swapUsedBytes = Math.max(0, (memRaw.SwapTotal || 0) - (memRaw.SwapFree || 0)) * 1024
   if (os.platform() === 'darwin' && !memRaw.MemTotal) {
     const macMem = collectMacHostMemory()
     totalBytes = macMem.totalBytes
     availBytes = macMem.availBytes
     freeBytes = macMem.freeBytes
+    swapTotalBytes = macMem.swapTotalBytes || 0
+    swapUsedBytes = macMem.swapUsedBytes || 0
   }
   const usedBytes = Math.max(0, totalBytes - availBytes)
   const memPct = totalBytes > 0 ? Math.round((usedBytes / totalBytes) * 1000) / 10 : 0
   const totalMb = Math.floor(totalBytes / MIB)
   const usedMb = Math.floor(usedBytes / MIB)
   const availMb = Math.floor(availBytes / MIB)
-  const minFreeMb = Math.max(0, Number.parseInt(process.env.BOTSCREEN_MIN_FREE_MB || '1024', 10) || 1024)
+  const rawMinFree = process.env.BOTSCREEN_MIN_FREE_MB
+  const parsedMinFree = rawMinFree !== undefined && rawMinFree !== '' ? Number.parseInt(rawMinFree, 10) : 1024
+  const minFreeMb = Number.isFinite(parsedMinFree) ? Math.max(0, parsedMinFree) : 1024
   const blocker = (minFreeMb > 0 && availMb < minFreeMb)
     ? `内存不足，暂不拉起虚拟屏：可用 ${availMb} MB / 限额 ${totalMb} MB，需要至少 ${minFreeMb} MB（BOTSCREEN_MIN_FREE_MB）。`
     : null
@@ -191,14 +241,14 @@ export function collectLocalHostSystem(diskPaths = ['/']) {
   return {
     available: true,
     ok: true,
-    degraded: true,
-    source: 'host-fallback',
+    degraded: Boolean(degraded),
+    source: String(source || 'host-fallback'),
     hostname: os.hostname(),
     os: os.type(),
     arch: os.arch(),
     kernel: os.release(),
     platform: `${os.type()}-${os.release()}-${os.arch()}`,
-    cgroup: false,
+    cgroup: Boolean(cgroup),
     timestamp: nowSec,
     collected_at: new Date().toISOString(),
     available_mb: availMb,
@@ -221,8 +271,8 @@ export function collectLocalHostSystem(diskPaths = ['/']) {
       available_mb: availMb,
       limit_mb: totalMb,
       usage_percent: memPct,
-      swap_total_mb: Math.floor(((memRaw.SwapTotal || 0) * 1024) / MIB),
-      swap_used_mb: Math.floor((Math.max(0, (memRaw.SwapTotal || 0) - (memRaw.SwapFree || 0)) * 1024) / MIB),
+      swap_total_mb: Math.floor(swapTotalBytes / MIB),
+      swap_used_mb: Math.floor(swapUsedBytes / MIB),
       min_free_mb: minFreeMb,
       blocker,
       cgroup_limited: false,
@@ -625,6 +675,22 @@ export class ScreenBridge {
     return valid && LOCAL_HOSTS.has(host.toLowerCase())
   }
 
+  isMacVmLocal() {
+    return this.#isMacMode() && this.isLocalGateway()
+  }
+
+  isMacVmRunning() {
+    if (!this.isMacVmLocal()) return false
+    const { port } = this.#parsedGateway()
+    return this.#getMacVm().isRunning(port || 6200)
+  }
+
+  macVmDiagnostics() {
+    if (!this.isMacVmLocal()) return null
+    const { port } = this.#parsedGateway()
+    return this.#getMacVm().diagnostics(port || 6200)
+  }
+
   #isDefaultLocalGateway() {
     const { port } = this.#parsedGateway()
     return this.isLocalGateway() && port === 6200
@@ -903,8 +969,9 @@ export class ScreenBridge {
   }
 
   async #req(path, { method = 'GET', headers = {}, body, timeoutMs = 20_000 } = {}) {
-    if (this.#macVm && path !== '/healthz' && !path.startsWith('/api/screens?')) {
-      this.#macVm.touchActivity()
+    if (this.#macVm && path !== '/healthz' && !path.startsWith('/api/screens?') && !path.startsWith('/api/system')) {
+      const { port } = this.#parsedGateway()
+      this.#macVm.touchActivity(port || 6200)
     }
     const url = `${this.gatewayUrl}${path}`
     const res = await fetch(url, {
@@ -915,6 +982,62 @@ export class ScreenBridge {
     })
     this.#gatewayAvailable = true
     return res
+  }
+
+  #isMemoryBlockedError(error) {
+    if (!error || error.status !== 409) return false
+    if (error.payload && typeof error.payload === 'object' && error.payload.blocked === 'memory') {
+      return true
+    }
+    const msg = String(error.message || '')
+    return msg.includes('内存不足') || msg.includes('BOTSCREEN_MIN_FREE_MB')
+  }
+
+  async #probeGatewayMemory() {
+    const res = await fetch(`${this.gatewayUrl}/api/system`, {
+      headers: this.#adminHeaders(),
+      signal: AbortSignal.timeout(2000),
+    })
+    if (!res.ok) return null
+    const data = await res.json().catch(() => null)
+    if (!data || typeof data !== 'object') return null
+    return {
+      availableMb: data.available_mb ?? data.memory?.available_mb ?? null,
+      limitMb: data.limit_mb ?? data.memory?.limit_mb ?? null,
+      minFreeMb: data.min_free_mb ?? data.memory?.min_free_mb ?? null,
+      blocker: data.blocker ?? data.memory?.blocker ?? null,
+    }
+  }
+
+  async #prepareMacVmForScreenStart({ force = false } = {}) {
+    if (!this.isMacVmLocal()) return null
+    const vm = this.#getMacVm()
+    if (!force && !vm.isBalloonShrunk()) return null
+    const { port } = this.#parsedGateway()
+    return vm.ensureActiveMemory({
+      port: port || 6200,
+      force,
+      memoryProbe: () => this.#probeGatewayMemory(),
+      timeoutMs: 6000,
+      pollIntervalMs: 120,
+    })
+  }
+
+  async #withMacVmMemoryRetry(fn) {
+    if (this.isMacVmLocal()) {
+      await this.#prepareMacVmForScreenStart({ force: false })
+    }
+    try {
+      return await fn()
+    } catch (error) {
+      if (this.isMacVmLocal() && this.#isMemoryBlockedError(error)) {
+        const recovered = await this.#prepareMacVmForScreenStart({ force: true })
+        if (recovered?.restored) {
+          return await fn()
+        }
+      }
+      throw error
+    }
   }
 
   async #json(path, opts = {}) {
@@ -1165,12 +1288,15 @@ export class ScreenBridge {
       }
     }
     const qs = autoStart ? '?auto_start=1' : ''
+    const doEnsure = () => this.#json(`/api/screens/${encodeURIComponent(botId)}/ensure${qs}`, {
+      method: 'POST',
+      headers: this.#adminHeaders(),
+      timeoutMs: 25_000,
+    })
     try {
-      const data = await this.#json(`/api/screens/${encodeURIComponent(botId)}/ensure${qs}`, {
-        method: 'POST',
-        headers: this.#adminHeaders(),
-        timeoutMs: 25_000,
-      })
+      const data = autoStart
+        ? await this.#withMacVmMemoryRetry(doEnsure)
+        : await doEnsure()
       this.#gatewayAvailable = true
       this.#lastError = ''
       if (data?.agent_token) this.#tokens.set(botId, data.agent_token)
@@ -1182,11 +1308,9 @@ export class ScreenBridge {
         this.#gatewayAvailable = false
         const ready = await this.ensureGateway()
         if (ready.available) {
-          const data = await this.#json(`/api/screens/${encodeURIComponent(botId)}/ensure${qs}`, {
-            method: 'POST',
-            headers: this.#adminHeaders(),
-            timeoutMs: 25_000,
-          })
+          const data = autoStart
+            ? await this.#withMacVmMemoryRetry(doEnsure)
+            : await doEnsure()
           if (data?.agent_token) this.#tokens.set(botId, data.agent_token)
           if (Number.isFinite(Number(data?.epoch))) this.#epochs.set(botId, Number(data.epoch))
           return data
@@ -1215,13 +1339,16 @@ export class ScreenBridge {
   }
 
   async start(botId, apps) {
+    if (this.isMacVmLocal()) {
+      await this.#prepareMacVmForScreenStart({ force: false })
+    }
     await this.ensure(botId)
-    return this.#json(`/api/screens/${encodeURIComponent(botId)}/start`, {
+    return this.#withMacVmMemoryRetry(() => this.#json(`/api/screens/${encodeURIComponent(botId)}/start`, {
       method: 'POST',
       headers: this.#adminHeaders({ 'content-type': 'application/json' }),
       body: JSON.stringify(apps ? { apps } : {}),
       timeoutMs: 30_000,
-    })
+    }))
   }
 
   async stop(botId) {
@@ -1241,20 +1368,23 @@ export class ScreenBridge {
   }
 
   async thaw(botId) {
-    return this.#json(`/api/screens/${encodeURIComponent(botId)}/thaw`, {
+    return this.#withMacVmMemoryRetry(() => this.#json(`/api/screens/${encodeURIComponent(botId)}/thaw`, {
       method: 'POST',
       headers: this.#adminHeaders(),
       timeoutMs: 15_000,
-    })
+    }))
   }
 
   async takeover(botId, reason = 'human') {
+    if (this.isMacVmLocal()) {
+      await this.#prepareMacVmForScreenStart({ force: false })
+    }
     await this.ensure(botId)
-    const data = await this.#json(`/api/screens/${encodeURIComponent(botId)}/takeover?reason=${encodeURIComponent(reason)}`, {
+    const data = await this.#withMacVmMemoryRetry(() => this.#json(`/api/screens/${encodeURIComponent(botId)}/takeover?reason=${encodeURIComponent(reason)}`, {
       method: 'POST',
       headers: this.#adminHeaders(),
       timeoutMs: 25_000,
-    })
+    }))
     if (data?.stream_url && data.stream_url.startsWith('/')) {
       data.gateway_stream_url = `${this.gatewayUrl}${data.stream_url}`
     }
@@ -1689,7 +1819,10 @@ export class ScreenBridge {
     return ensured.agent_token
   }
 
-  async #agentCall(bot, path, { method = 'GET', jsonBody, signal, retryOn401 = true } = {}) {
+  async #agentCall(bot, path, { method = 'GET', jsonBody, signal, retryOn401 = true, retryOn409 = true } = {}) {
+    if (this.isMacVmLocal()) {
+      await this.#prepareMacVmForScreenStart({ force: false })
+    }
     const botId = bot.id
     let token = await this.#agentToken(botId)
     const headers = { 'X-Agent-Token': token }
@@ -1711,6 +1844,20 @@ export class ScreenBridge {
         body: jsonBody !== undefined ? JSON.stringify(jsonBody) : undefined,
         timeoutMs: 45_000,
       })
+    }
+
+    if (res.status === 409 && retryOn409 && this.isMacVmLocal()) {
+      let bodyObj = null
+      try { bodyObj = await res.clone().json() } catch { bodyObj = null }
+      const isMemBlocked = bodyObj?.blocked === 'memory'
+        || String(bodyObj?.detail || '').includes('内存不足')
+        || String(bodyObj?.detail || '').includes('BOTSCREEN_MIN_FREE_MB')
+      if (isMemBlocked) {
+        const recovered = await this.#prepareMacVmForScreenStart({ force: true })
+        if (recovered?.restored) {
+          return this.#agentCall(bot, path, { method, jsonBody, signal, retryOn401, retryOn409: false })
+        }
+      }
     }
 
     if (res.status === 423) {

@@ -7,6 +7,9 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export HOME="/root"
 export LANG="C.UTF-8"
 
+# 0. Set deterministic guest hostname instead of kernel default "(none)"
+hostname dsh-botvm 2>/dev/null || echo dsh-botvm > /proc/sys/kernel/hostname 2>/dev/null || true
+
 # 1. Core virtual filesystems
 mkdir -p /proc /sys /dev /dev/pts /dev/shm /run /tmp /opt/dsh-botscreen /data/botscreen
 mountpoint -q /proc || mount -t proc proc /proc

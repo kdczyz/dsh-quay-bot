@@ -23,7 +23,7 @@ import {
   createCipheriv, createDecipheriv, createHmac, createHash, generateKeyPairSync,
   privateDecrypt, publicEncrypt, randomBytes, constants as cryptoConstants, timingSafeEqual,
 } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -427,6 +427,9 @@ async function route(req, res) {
 async function main() {
   await loadMaster()
   await loadState()
+  if (existsSync(SOCK)) {
+    try { await unlink(SOCK) } catch (_error) { /* ignore */ }
+  }
   const server = createServer((req, res) => { void route(req, res) })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
@@ -434,7 +437,12 @@ async function main() {
   })
   try { await chmod(SOCK, 0o600) } catch (error) { log('socket chmod failed:', String(error && error.message)) }
   log(`listening on ${SOCK} entries=${state.entries.length}`)
-  const shutdown = () => { server.close(() => process.exit(0)) }
+  const shutdown = () => {
+    server.close(async () => {
+      try { await unlink(SOCK) } catch (_error) { /* ignore */ }
+      process.exit(0)
+    })
+  }
   process.on('SIGTERM', shutdown)
   process.on('SIGINT', shutdown)
 }

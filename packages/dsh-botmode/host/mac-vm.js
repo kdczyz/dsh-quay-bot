@@ -22,6 +22,7 @@ import {
   openSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
   closeSync,
 } from 'node:fs'
@@ -103,41 +104,119 @@ export function detectMacVmSupport({
 }
 
 /**
- * Accurate macOS host memory telemetry using `sysctl` + `vm_stat`.
- * Unlike `os.freemem()` (which excludes inactive/purgeable pages and looks artificially tiny on macOS),
- * this reflects real available memory comparable to Linux `MemAvailable`.
+ * Parse macOS `vm_stat` output using Activity Monitor / Linux `MemAvailable` semantics.
+ *
+ * In XNU, `Pages purgeable` is already a subset of `Anonymous pages` / `Pages inactive`,
+ * so summing `free + inactive + speculative + purgeable` double-counts purgeable pages.
+ * Real non-reclaimable memory used is:
+ *   App Memory (Anonymous - Purgeable) + Wired + Compressed (Pages occupied by compressor)
+ * and available memory is `totalBytes - usedBytes` (equivalent to free + speculative + file-backed cache + purgeable).
+ */
+export function parseMacVmStat(vmStatText, totalBytes, { arch = os.arch() } = {}) {
+  const text = String(vmStatText || '')
+  const pageMatch = text.match(/page size of (\d+) bytes/i)
+  const defaultPageSize = arch === 'arm64' ? 16384 : 4096
+  const pageSize = pageMatch ? (Number.parseInt(pageMatch[1], 10) || defaultPageSize) : defaultPageSize
+
+  const readPages = (label) => {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const m = text.match(new RegExp(`^\\s*["']?${escaped}["']?:\\s+(\\d+)`, 'im'))
+    return m ? Number.parseInt(m[1], 10) : null
+  }
+
+  const freePages = readPages('Pages free') ?? 0
+  const inactivePages = readPages('Pages inactive') ?? 0
+  const speculativePages = readPages('Pages speculative') ?? 0
+  const wiredPages = readPages('Pages wired down') ?? 0
+  const purgeablePages = readPages('Pages purgeable') ?? 0
+  const compressedPages = readPages('Pages occupied by compressor') ?? 0
+  const anonymousPages = readPages('Anonymous pages')
+
+  const freeBytes = freePages * pageSize
+  let usedBytes
+  let availBytes
+  if (anonymousPages !== null) {
+    const appPages = Math.max(0, anonymousPages - purgeablePages)
+    const usedPages = appPages + wiredPages + compressedPages
+    usedBytes = Math.min(totalBytes, usedPages * pageSize)
+    availBytes = Math.max(0, totalBytes - usedBytes)
+  } else {
+    availBytes = Math.min(totalBytes, (freePages + inactivePages + speculativePages) * pageSize)
+    usedBytes = Math.max(0, totalBytes - availBytes)
+  }
+
+  return {
+    pageSize,
+    totalBytes,
+    usedBytes,
+    freeBytes,
+    availBytes,
+  }
+}
+
+/**
+ * Parse `sysctl -n vm.swapusage` output, e.g.:
+ *   `total = 2048.00M  used = 512.00M  free = 1536.00M  (encrypted)`
+ */
+export function parseMacSwapUsage(swapText) {
+  const text = String(swapText || '')
+  const multipliers = {
+    B: 1,
+    K: 1024,
+    M: 1024 * 1024,
+    G: 1024 * 1024 * 1024,
+    T: 1024 * 1024 * 1024 * 1024,
+  }
+  const readField = (name) => {
+    const m = text.match(new RegExp(`${name}\\s*=\\s*([0-9]+(?:\\.[0-9]+)?)\\s*([BKMGT]?)`, 'i'))
+    if (!m) return 0
+    const val = Number.parseFloat(m[1])
+    if (!Number.isFinite(val) || val <= 0) return 0
+    const unit = (m[2] || 'M').toUpperCase()
+    return Math.floor(val * (multipliers[unit] || multipliers.M))
+  }
+  const swapTotalBytes = readField('total')
+  const swapUsedBytes = readField('used')
+  const swapFreeBytes = readField('free') || Math.max(0, swapTotalBytes - swapUsedBytes)
+  return { swapTotalBytes, swapUsedBytes, swapFreeBytes }
+}
+
+/**
+ * Accurate macOS host memory telemetry using `sysctl` + `vm_stat` + `vm.swapusage`.
+ * Unlike `os.freemem()` (which excludes file-backed cache/purgeable pages and looks artificially tiny on macOS),
+ * this reflects real available memory comparable to Activity Monitor and Linux `MemAvailable`.
  */
 export function collectMacHostMemory() {
   try {
     const totalRaw = execFileSync('sysctl', ['-n', 'hw.memsize'], { encoding: 'utf8', timeout: 2500 }).trim()
     const totalBytes = Number.parseInt(totalRaw, 10) || os.totalmem()
     const vmStat = execFileSync('vm_stat', [], { encoding: 'utf8', timeout: 2500 })
-    const pageMatch = vmStat.match(/page size of (\d+) bytes/i)
-    const pageSize = pageMatch ? Number.parseInt(pageMatch[1], 10) : 16384
-    const pages = (label) => {
-      const m = vmStat.match(new RegExp(`${label}:\\s+(\\d+)`, 'i'))
-      return m ? Number.parseInt(m[1], 10) : 0
-    }
-    const freePages = pages('Pages free')
-    const inactivePages = pages('Pages inactive')
-    const speculativePages = pages('Pages speculative')
-    const purgeablePages = pages('Pages purgeable')
-    const freeBytes = freePages * pageSize
-    const availBytes = Math.min(
-      totalBytes,
-      (freePages + inactivePages + speculativePages + purgeablePages) * pageSize,
-    )
+    const parsed = parseMacVmStat(vmStat, totalBytes)
+    let swap = { swapTotalBytes: 0, swapUsedBytes: 0, swapFreeBytes: 0 }
+    try {
+      const swapRaw = execFileSync('sysctl', ['-n', 'vm.swapusage'], { encoding: 'utf8', timeout: 2500 })
+      swap = parseMacSwapUsage(swapRaw)
+    } catch { /* swap telemetry is optional */ }
+    const availBytes = parsed.availBytes > 0 ? parsed.availBytes : os.freemem()
     return {
       totalBytes,
-      freeBytes,
-      availBytes: availBytes > 0 ? availBytes : os.freemem(),
+      usedBytes: Math.max(0, totalBytes - availBytes),
+      freeBytes: parsed.freeBytes,
+      availBytes,
+      swapTotalBytes: swap.swapTotalBytes,
+      swapUsedBytes: swap.swapUsedBytes,
       ok: true,
     }
   } catch {
+    const totalBytes = os.totalmem()
+    const freeBytes = os.freemem()
     return {
-      totalBytes: os.totalmem(),
-      freeBytes: os.freemem(),
-      availBytes: os.freemem(),
+      totalBytes,
+      usedBytes: Math.max(0, totalBytes - freeBytes),
+      freeBytes,
+      availBytes: freeBytes,
+      swapTotalBytes: 0,
+      swapUsedBytes: 0,
       ok: false,
     }
   }
@@ -263,6 +342,7 @@ export class MacVmManager {
   #lastActivityAt = Date.now()
   #zeroScreensSince = 0
   #balloonShrunk = false
+  #balloonRestoringUntil = 0
   #idleTimer = null
   #provisioning = {
     phase: 'idle', // idle | probing_mirrors | downloading | verifying | extracting | signing | booting | ready | error
@@ -326,15 +406,30 @@ export class MacVmManager {
     return this.#vmRoot
   }
 
-  isRunning(port = this.#activePort) {
-    if (isPidAlive(this.#pid)) return true
+  #resolveRunningPid(port = this.#activePort) {
+    if (isPidAlive(this.#pid)) return this.#pid
     const pidFile = this.#pidFileFor(port)
     const filePid = readPidFile(pidFile)
     if (isPidAlive(filePid)) {
       this.#pid = filePid
-      return true
+      return filePid
     }
-    return false
+    if (os.platform() === 'darwin' && port > 0) {
+      const found = findMacGatewayPidsOnPort(port)[0] || 0
+      if (isPidAlive(found)) {
+        this.#pid = found
+        return found
+      }
+    }
+    return 0
+  }
+
+  isRunning(port = this.#activePort) {
+    return this.#resolveRunningPid(port) > 0
+  }
+
+  isBalloonShrunk() {
+    return this.#balloonShrunk || Date.now() < this.#balloonRestoringUntil
   }
 
   #pidFileFor(port) {
@@ -347,6 +442,37 @@ export class MacVmManager {
 
   #instanceRootfsFor(port) {
     return join(this.#vmRoot, 'instances', `port-${port}`, 'rootfs.img')
+  }
+
+  #mountMetaPathFor(port) {
+    return join(this.#vmRoot, 'instances', `port-${port}`, 'mount-meta.json')
+  }
+
+  #currentMountSignature() {
+    let ino = 0
+    try {
+      const target = existsSync(join(this.#botscreenRoot, 'botscreen'))
+        ? join(this.#botscreenRoot, 'botscreen')
+        : this.#botscreenRoot
+      ino = Number(statSync(target).ino || 0)
+    } catch {
+      ino = 0
+    }
+    return { botscreenRoot: this.#botscreenRoot, ino }
+  }
+
+  #isMountStale(port) {
+    try {
+      const metaPath = this.#mountMetaPathFor(port)
+      if (!existsSync(metaPath)) return false
+      const saved = JSON.parse(readFileSync(metaPath, 'utf8'))
+      const cur = this.#currentMountSignature()
+      if (saved?.botscreenRoot && saved.botscreenRoot !== cur.botscreenRoot) return true
+      if (saved?.ino && cur.ino && saved.ino !== cur.ino) return true
+      return false
+    } catch {
+      return false
+    }
   }
 
   #releaseTag() {
@@ -420,15 +546,100 @@ export class MacVmManager {
    * Called by ScreenBridge on every active API / takeover / Agent call to keep VM warm
    * and immediately expand the Virtio memory balloon back to active capacity if shrunk.
    */
-  touchActivity() {
+  touchActivity(port = this.#activePort) {
     this.#lastActivityAt = Date.now()
     this.#zeroScreensSince = 0
-    if (this.#balloonShrunk && isPidAlive(this.#pid)) {
+    const pid = this.#resolveRunningPid(port)
+    if (this.#balloonShrunk && pid > 0) {
       try {
-        process.kill(this.#pid, 'SIGUSR2')
+        process.kill(pid, 'SIGUSR2')
         this.#balloonShrunk = false
-        this.#logger?.debug?.(`mac-vm: restored active memory balloon (pid=${this.#pid})`)
+        this.#balloonRestoringUntil = Date.now() + 3000
+        this.#logger?.debug?.(`mac-vm: restored active memory balloon (pid=${pid})`)
       } catch { /* ignore */ }
+    }
+  }
+
+  /**
+   * Ensure the Virtio memory balloon is deflated back to active capacity and WAIT until
+   * guest `/proc/meminfo` reflects reclaimed headroom before launching a virtual screen.
+   * Prevents false 409 `MemoryBlocked` errors caused by the async balloon deflate race.
+   */
+  async ensureActiveMemory({
+    port = this.#activePort,
+    memoryProbe = null,
+    minAvailableMb = 0,
+    timeoutMs = 6000,
+    pollIntervalMs = 120,
+    force = false,
+  } = {}) {
+    this.#lastActivityAt = Date.now()
+    this.#zeroScreensSince = 0
+    const pid = this.#resolveRunningPid(port)
+    if (!pid) {
+      return { restored: false, waitedMs: 0, availableMb: null, blocker: null }
+    }
+    const restoring = Date.now() < this.#balloonRestoringUntil
+    if (!this.#balloonShrunk && !restoring && !force) {
+      return { restored: false, waitedMs: 0, availableMb: null, blocker: null }
+    }
+
+    const startedAt = Date.now()
+    let signaled = restoring
+    if (this.#balloonShrunk || force) {
+      try {
+        process.kill(pid, 'SIGUSR2')
+        signaled = true
+        this.#balloonShrunk = false
+        this.#balloonRestoringUntil = Date.now() + 3000
+        this.#logger?.info?.(`mac-vm: restoring active memory balloon before screen start (pid=${pid}, force=${force})`)
+      } catch {
+        return { restored: false, waitedMs: 0, availableMb: null, blocker: null }
+      }
+    }
+
+    if (typeof memoryProbe !== 'function') {
+      const waitMs = Math.min(250, Math.max(0, timeoutMs))
+      if (waitMs > 0) await new Promise(r => setTimeout(r, waitMs))
+      this.#balloonRestoringUntil = 0
+      return { restored: signaled, waitedMs: Date.now() - startedAt, availableMb: null, blocker: null }
+    }
+
+    const deadline = startedAt + Math.max(200, timeoutMs)
+    const stepMs = Math.max(40, Math.min(400, pollIntervalMs))
+    let lastAvail = null
+    let lastBlocker = null
+    while (Date.now() < deadline) {
+      this.#lastActivityAt = Date.now()
+      this.#zeroScreensSince = 0
+      try {
+        const probe = await memoryProbe()
+        if (probe && typeof probe === 'object') {
+          const avail = probe.availableMb ?? probe.available_mb ?? probe.memory?.available_mb ?? null
+          const blocker = probe.blocker ?? probe.memory?.blocker ?? null
+          lastAvail = Number.isFinite(Number(avail)) ? Number(avail) : null
+          lastBlocker = blocker || null
+          const enoughMb = minAvailableMb <= 0 || (lastAvail !== null && lastAvail >= minAvailableMb)
+          if (!lastBlocker && enoughMb) {
+            this.#balloonRestoringUntil = 0
+            return {
+              restored: signaled,
+              waitedMs: Date.now() - startedAt,
+              availableMb: lastAvail,
+              blocker: null,
+            }
+          }
+        }
+      } catch { /* retry until deadline */ }
+      await new Promise(r => setTimeout(r, stepMs))
+    }
+
+    this.#balloonRestoringUntil = 0
+    return {
+      restored: signaled,
+      waitedMs: Date.now() - startedAt,
+      availableMb: lastAvail,
+      blocker: lastBlocker,
     }
   }
 
@@ -568,12 +779,17 @@ export class MacVmManager {
     const defaultCpus = Math.min(4, Math.max(2, Math.floor(hostCpus / 2)))
     const cpus = Math.max(1, Number.parseInt(process.env.BOTSCREEN_VM_CPUS || String(defaultCpus), 10) || defaultCpus)
 
+    // Apple Virtualization.framework lazily demand-pages VM RAM and reclaims idle pages via
+    // Virtio memory balloon + Stage 2 auto-poweroff, so giving 2-4 GiB ceiling avoids
+    // starving Chromium/multi-bot screens while keeping actual host RSS tiny when idle.
     const hostRamMB = Math.floor(os.totalmem() / (1024 * 1024))
-    const autoMemMB = Math.min(2048, Math.max(1024, Math.floor(hostRamMB * 0.25)))
+    const autoMemMB = Math.min(4096, Math.max(2048, Math.floor(hostRamMB * 0.25)))
     const memoryMB = Math.max(512, Number.parseInt(process.env.BOTSCREEN_VM_MEMORY_MB || String(autoMemMB), 10) || autoMemMB)
+    // Keep idle balloon floor at >=768 MB (guest OS+gateway ~210-250 MB + BOTSCREEN_MIN_FREE_MB=256 MB)
+    // so an idle balloon never leaves MemAvailable below the screen start gate.
     const idleMemoryMB = Math.min(
       memoryMB,
-      Math.max(384, Number.parseInt(process.env.BOTSCREEN_VM_IDLE_MEMORY_MB || '512', 10) || 512),
+      Math.max(512, Number.parseInt(process.env.BOTSCREEN_VM_IDLE_MEMORY_MB || '768', 10) || 768),
     )
     return { cpus, memoryMB, idleMemoryMB }
   }
@@ -588,14 +804,20 @@ export class MacVmManager {
     bootTimeoutMs = 45_000,
   } = {}) {
     this.#activePort = port
-    this.touchActivity()
+    this.touchActivity(port)
 
     if (typeof healthProbe === 'function') {
       const quick = await healthProbe()
       if (quick?.available) {
-        this.#setProvisioning({ phase: 'ready', error: '' })
-        this.#ensureIdleReaper(port)
-        return { available: true, spawned: false, pid: this.#pid }
+        this.#resolveRunningPid(port)
+        if (this.#isMountStale(port)) {
+          this.#logger?.info?.('mac-vm: plugin botscreen directory inode changed after upgrade -> restarting MicroVM to rebind VirtioFS')
+          await this.stopVm({ port, timeoutMs: 6000 })
+        } else {
+          this.#setProvisioning({ phase: 'ready', error: '' })
+          this.#ensureIdleReaper(port)
+          return { available: true, spawned: false, pid: this.#pid }
+        }
       }
     }
 
@@ -618,6 +840,9 @@ export class MacVmManager {
     const pidFile = this.#pidFileFor(port)
     const consoleLog = this.#consoleLogFor(port)
     mkdirSync(dirname(pidFile), { recursive: true })
+    try {
+      writeFileSync(this.#mountMetaPathFor(port), JSON.stringify(this.#currentMountSignature()), 'utf8')
+    } catch { /* best effort */ }
 
     // If an old VM process on this port is still alive without responding to healthz, clean it up
     const stalePid = readPidFile(pidFile)
@@ -751,7 +976,7 @@ export class MacVmManager {
       return
     }
 
-    if (activeScreens > 0) {
+    if (activeScreens > 0 || Date.now() < this.#balloonRestoringUntil) {
       this.#zeroScreensSince = 0
       return
     }

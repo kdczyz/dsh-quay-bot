@@ -11,8 +11,15 @@ import {
   downloadArtifactWithMirrors,
   rankMirrorChannels,
 } from '../host/mac-vm-mirrors.js'
-import { MacVmManager, detectMacVmSupport } from '../host/mac-vm.js'
+import {
+  MacVmManager,
+  detectMacVmSupport,
+  parseMacSwapUsage,
+  parseMacVmStat,
+} from '../host/mac-vm.js'
+import { BotApi } from '../host/api.js'
 import { ScreenBridge } from '../host/screen.js'
+import { BotStore } from '../host/store.js'
 
 function sha256Buf(buf) {
   return createHash('sha256').update(buf).digest('hex')
@@ -404,6 +411,260 @@ process.on('SIGTERM', () => process.exit(0))
       assert.match(caught.message, /SyntaxError: simulated guest crash/, 'must include guest console tail in timeout error')
       assert.equal(timeoutVm.isRunning(vmPort), false, 'must kill spawned dsh-botvm on timeout so port is not leaked')
       assert.equal(timeoutVm.diagnostics(vmPort).provisioning.phase, 'error')
+    }
+
+    // 6. Accurate macOS vm_stat & vm.swapusage parsing (Activity Monitor / MemAvailable semantics, no purgeable double-count)
+    {
+      const sampleVmStat = [
+        'Mach Virtual Memory Statistics: (page size of 16384 bytes)',
+        'Pages free:                                20000.',
+        'Pages active:                             350000.',
+        'Pages inactive:                           320000.',
+        'Pages speculative:                         10000.',
+        'Pages wired down:                         180000.',
+        'Pages purgeable:                           30000.',
+        'File-backed pages:                        250000.',
+        'Anonymous pages:                          430000.',
+        'Pages occupied by compressor:             120000.',
+      ].join('\n')
+      const total16G = 16 * 1024 * 1024 * 1024
+      const parsed = parseMacVmStat(sampleVmStat, total16G, { arch: 'arm64' })
+      // App(430000 - 30000) + Wired(180000) + Compressed(120000) = 700000 pages * 16384
+      assert.equal(parsed.pageSize, 16384)
+      assert.equal(parsed.usedBytes, 700000 * 16384)
+      assert.equal(parsed.availBytes, total16G - 700000 * 16384)
+      assert.equal(parsed.freeBytes, 20000 * 16384)
+
+      // Legacy fallback when Anonymous pages line is absent (no purgeable double-count)
+      const legacyVmStat = [
+        'Mach Virtual Memory Statistics: (page size of 4096 bytes)',
+        'Pages free: 10000.',
+        'Pages inactive: 20000.',
+        'Pages speculative: 5000.',
+        'Pages purgeable: 9000.',
+      ].join('\n')
+      const parsedLegacy = parseMacVmStat(legacyVmStat, 8 * 1024 * 1024 * 1024, { arch: 'x64' })
+      assert.equal(parsedLegacy.availBytes, (10000 + 20000 + 5000) * 4096)
+
+      const swap = parseMacSwapUsage('total = 2048.00M  used = 512.50M  free = 1535.50M  (encrypted)')
+      assert.equal(swap.swapTotalBytes, 2048 * 1024 * 1024)
+      assert.equal(swap.swapUsedBytes, Math.floor(512.5 * 1024 * 1024))
+    }
+
+    // 7. Balloon-shrink 409 MemoryBlocked recovery + macOS host telemetry (never leaks VM "(none)/1982MB/1.81G" as Mac host!)
+    {
+      const portProbe2 = await startServer((_q, r) => r.end())
+      const balloonPort = portProbe2.port
+      await portProbe2.close()
+
+      const balloonLog = join(workDir, 'balloon-events.jsonl')
+      const balloonRunner = join(workDir, 'balloon-botvm')
+      writeFileSync(balloonRunner, `#!/usr/bin/env node
+import { appendFileSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
+
+const args = process.argv.slice(2)
+const argVal = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : '' }
+const pf = argVal('--port-forward')
+const parts = pf.split(':')
+const host = parts.length === 3 ? parts[0] : '127.0.0.1'
+const port = Number(parts.length === 3 ? parts[1] : parts[0])
+if (argVal('--pid-file')) writeFileSync(argVal('--pid-file'), String(process.pid) + '\\n')
+
+const logEv = (ev) => appendFileSync(${JSON.stringify(balloonLog)}, JSON.stringify({ ...ev, ts: Date.now() }) + '\\n')
+let shrunk = false
+let screenState = 'STOPPED'
+let systemStreamHits = 0
+
+process.on('SIGUSR1', () => {
+  shrunk = true
+  logEv({ type: 'SIGUSR1' })
+})
+process.on('SIGUSR2', () => {
+  logEv({ type: 'SIGUSR2' })
+  // Simulate realistic Linux virtio_balloon async deflate latency (~180ms)
+  setTimeout(() => {
+    shrunk = false
+    logEv({ type: 'DEFLATED' })
+  }, 180)
+})
+
+const srv = http.createServer((req, res) => {
+  const availMb = shrunk ? 235 : 1750
+  const usedMb = 1982 - availMb
+  const blocker = shrunk
+    ? '内存不足，暂不拉起虚拟屏：可用 235 MB / 限额 1982 MB，需要至少 256 MB（BOTSCREEN_MIN_FREE_MB）。'
+    : null
+  const guestHost = {
+    hostname: '(none)',
+    os: 'Linux',
+    arch: 'aarch64',
+    kernel: '6.1.0-vm',
+    cgroup: true,
+    available_mb: availMb,
+    limit_mb: 1982,
+    min_free_mb: 256,
+    blocker,
+    cpu: { usage_percent: 0.2, cores: 4 },
+    memory: { total_mb: 1982, used_mb: usedMb, available_mb: availMb, usage_percent: Math.round((usedMb / 1982) * 1000) / 10, blocker },
+    disk: { path: '/', total_gb: 1.81, used_gb: 1.44, free_gb: 0.37, usage_percent: 79.5 },
+    uptime: { seconds: 668, formatted: '11分 8秒' },
+  }
+  if (req.url === '/healthz') {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: true, api_version: 4, capabilities: ['tile_stream', 'system_info'], pid: process.pid }))
+    return
+  }
+  if (req.url === '/api/screens') {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ screens: [{ bot_id: 'bot_01', state: screenState }], host: guestHost }))
+    return
+  }
+  if (req.url.startsWith('/api/system/stream')) {
+    systemStreamHits += 1
+    logEv({ type: 'VM_SYSTEM_STREAM_HIT', count: systemStreamHits })
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.end('data: ' + JSON.stringify({ type: 'system', ...guestHost }) + '\\n\\n')
+    return
+  }
+  if (req.url.startsWith('/api/system')) {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: true, source: 'gateway', ...guestHost }))
+    return
+  }
+  if (req.url.includes('/ensure') && req.method === 'POST') {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ bot_id: 'bot_01', state: screenState, agent_token: 'tok-1', epoch: 1 }))
+    return
+  }
+  if (req.url.includes('/start') && req.method === 'POST') {
+    if (shrunk) {
+      logEv({ type: 'START_409' })
+      res.writeHead(409, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ detail: blocker, blocked: 'memory', available_mb: availMb, limit_mb: 1982, min_free_mb: 256 }))
+      return
+    }
+    screenState = 'AGENT_ACTIVE'
+    logEv({ type: 'START_OK' })
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ bot_id: 'bot_01', state: screenState }))
+    return
+  }
+  res.writeHead(404)
+  res.end('not found')
+})
+srv.listen(port, host)
+process.on('SIGTERM', () => srv.close(() => process.exit(0)))
+`, { mode: 0o755 })
+
+      const balloonVm = new MacVmManager({
+        pluginRoot,
+        botscreenRoot: pluginRoot,
+        dataRoot: join(workDir, 'screens-data'),
+        logDir,
+        vmRoot,
+        vmBin: balloonRunner,
+        platformInfo: macPlatform,
+        balloonIdleSec: 0.15,
+        idleStopSec: 60,
+        idleCheckIntervalMs: 80,
+      })
+      const balloonBridge = new ScreenBridge({
+        gatewayUrl: `http://127.0.0.1:${balloonPort}`,
+        autoSpawn: true,
+        logDir,
+        botscreenRoot: pluginRoot,
+        platformInfo: macPlatform,
+        macVm: balloonVm,
+      })
+
+      try {
+        const ready = await balloonBridge.ensureGateway({ timeoutMs: 8000 })
+        assert.equal(ready.available, true)
+
+        // Wait for idle balloon shrink (SIGUSR1)
+        const waitEv = async (type, maxMs = 3000) => {
+          const deadline = Date.now() + maxMs
+          while (Date.now() < deadline) {
+            if (existsSync(balloonLog)) {
+              const evs = readFileSync(balloonLog, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l))
+              if (evs.some(e => e.type === type)) return evs
+            }
+            await new Promise(r => setTimeout(r, 60))
+          }
+          return []
+        }
+        const evAfterShrink = await waitEv('SIGUSR1', 3000)
+        assert.ok(evAfterShrink.some(e => e.type === 'SIGUSR1'), 'balloon must shrink on idle')
+        assert.equal(balloonVm.isBalloonShrunk(), true)
+
+        // Scenario A: Known-shrunk VM -> start() awaits SIGUSR2 deflate and succeeds WITHOUT hitting 409!
+        const startedA = await balloonBridge.start('bot_01')
+        assert.equal(startedA.state, 'AGENT_ACTIVE')
+        const evAfterA = readFileSync(balloonLog, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l))
+        assert.equal(evAfterA.filter(e => e.type === 'START_409').length, 0, 'pre-deflate wait must avoid 409 completely')
+        assert.equal(evAfterA.filter(e => e.type === 'START_OK').length, 1)
+
+        // Scenario B: Simulate plugin reload where VM balloon is ALREADY shrunk (fresh bridge has #balloonShrunk=false)
+        process.kill(balloonVm.diagnostics(balloonPort).pid, 'SIGUSR1')
+        await new Promise(r => setTimeout(r, 120))
+        const freshVm = new MacVmManager({
+          pluginRoot,
+          botscreenRoot: pluginRoot,
+          dataRoot: join(workDir, 'screens-data'),
+          logDir,
+          vmRoot,
+          vmBin: balloonRunner,
+          platformInfo: macPlatform,
+          balloonIdleSec: 0,
+          idleStopSec: 0,
+        })
+        const freshBridge = new ScreenBridge({
+          gatewayUrl: `http://127.0.0.1:${balloonPort}`,
+          autoSpawn: true,
+          logDir,
+          botscreenRoot: pluginRoot,
+          platformInfo: macPlatform,
+          macVm: freshVm,
+        })
+        const startedB = await freshBridge.start('bot_01')
+        assert.equal(startedB.state, 'AGENT_ACTIVE', '409 memory block must auto-force SIGUSR2 deflate and succeed on retry')
+        const evAfterB = readFileSync(balloonLog, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l))
+        assert.ok(evAfterB.some(e => e.type === 'START_409'), 'Scenario B should have hit initial 409 and auto-recovered')
+        assert.equal(evAfterB.filter(e => e.type === 'START_OK').length, 2)
+
+        // Verify BotApi reports real Host metrics (`source: 'macos-host'`), NOT guest VM "(none)/1982MB/1.81G"!
+        const store = new BotStore(join(workDir, 'store'))
+        await store.load()
+        const mockCtx = { get: (k) => (k === 'connection' ? { requestRejection: () => undefined } : null) }
+        const api = new BotApi({ ctx: mockCtx, store, screen: freshBridge })
+        const sysInfo = await api.getSystemInfo()
+        assert.equal(sysInfo.system.source, 'macos-host')
+        assert.equal(sysInfo.system.degraded, false)
+        assert.notEqual(sysInfo.system.hostname, '(none)', 'must report real host hostname, not guest VM (none)')
+        assert.equal(sysInfo.system.backend, 'macos-vz-microvm')
+        assert.equal(sysInfo.system.vm.guest.hostname, '(none)', 'guest VM telemetry should still be attached under vm.guest')
+        assert.equal(sysInfo.system.gatewayAvailable, true)
+
+        // Verify SSE /botmode/api/system/stream streams host metrics directly without hitting VM /api/system/stream
+        const chunks = []
+        const mockRes = {
+          statusCode: 200,
+          headers: {},
+          writableEnded: false,
+          setHeader(k, v) { this.headers[k.toLowerCase()] = v },
+          write(c) { chunks.push(Buffer.isBuffer(c) ? c.toString('utf8') : String(c)) },
+          end() { this.writableEnded = true },
+        }
+        await api.handle({ method: 'GET', url: '/botmode/api/system/stream?interval=2', headers: {} }, mockRes)
+        const sseText = chunks.join('')
+        assert.ok(sseText.includes('"source":"macos-host"'), 'SSE stream in macOS mode must report macos-host metrics')
+        assert.ok(!sseText.includes('"hostname":"(none)"'), 'SSE stream must not leak guest VM (none) hostname')
+        const evAfterStream = readFileSync(balloonLog, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l))
+        assert.equal(evAfterStream.filter(e => e.type === 'VM_SYSTEM_STREAM_HIT').length, 0, 'macOS host SSE must not open VM /api/system/stream')
+      } finally {
+        await balloonBridge.stopLocalVm()
+      }
     }
   } finally {
     rmSync(workDir, { recursive: true, force: true })

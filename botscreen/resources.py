@@ -6,8 +6,11 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import socket
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -50,6 +53,19 @@ def _read_int(path: Path) -> Optional[int]:
     return int(text) if text.isdigit() else None  # "max" → None
 
 
+def _read_kv_ints(path: Path) -> dict[str, int]:
+    out: dict[str, int] = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    out[parts[0]] = int(parts[1])
+    except OSError:
+        pass
+    return out
+
+
 def _meminfo() -> dict:
     out = {}
     try:
@@ -64,21 +80,135 @@ def _meminfo() -> dict:
     return out
 
 
+def _meminfo_available_kb(raw: dict) -> Optional[int]:
+    """返回宿主机可用内存 (kB)：优先 MemAvailable，缺失时按 MemFree+Buffers+Cached+SReclaimable 估算。"""
+    avail = raw.get("MemAvailable")
+    if avail is not None:
+        return avail
+    mem_free = raw.get("MemFree")
+    if mem_free is None:
+        return None
+    reclaimable = raw.get("Buffers", 0) + raw.get("Cached", 0) + raw.get("SReclaimable", 0)
+    total = raw.get("MemTotal")
+    est = mem_free + reclaimable
+    return min(total, est) if total is not None else est
+
+
+def _parse_darwin_vm_stat(vm_stat_text: str, total_bytes: int, arch: Optional[str] = None) -> dict:
+    """解析 macOS `vm_stat` 输出，按 Activity Monitor / MemAvailable 口径计算真实已用与可用内存。
+
+    注意：XNU 中 `Pages purgeable` 已包含在 `Anonymous pages` / `Pages inactive` 内，
+    不能直接与 `Pages inactive` 相加以免重复计数。
+    真实已用 = (max(0, Anonymous - Purgeable) + Wired + OccupiedByCompressor) * pageSize。
+    """
+    m_page = re.search(r"page size of (\d+) bytes", vm_stat_text, re.IGNORECASE)
+    default_page = 16384 if (arch or platform.machine()).lower() in ("arm64", "aarch64") else 4096
+    page_size = int(m_page.group(1)) if m_page else default_page
+
+    def _pages(label: str) -> Optional[int]:
+        m = re.search(rf'^\s*["\']?{re.escape(label)}["\']?:\s+(\d+)', vm_stat_text, re.IGNORECASE | re.MULTILINE)
+        return int(m.group(1)) if m else None
+
+    free_pages = _pages("Pages free") or 0
+    inactive_pages = _pages("Pages inactive") or 0
+    speculative_pages = _pages("Pages speculative") or 0
+    wired_pages = _pages("Pages wired down") or 0
+    purgeable_pages = _pages("Pages purgeable") or 0
+    compressed_pages = _pages("Pages occupied by compressor") or 0
+    anon_pages = _pages("Anonymous pages")
+
+    free_bytes = free_pages * page_size
+    if anon_pages is not None:
+        app_pages = max(0, anon_pages - purgeable_pages)
+        used_pages = app_pages + wired_pages + compressed_pages
+        used_bytes = min(total_bytes, used_pages * page_size)
+        avail_bytes = max(0, total_bytes - used_bytes)
+    else:
+        avail_bytes = min(total_bytes, (free_pages + inactive_pages + speculative_pages) * page_size)
+        used_bytes = max(0, total_bytes - avail_bytes)
+
+    return {
+        "total_bytes": total_bytes,
+        "used_bytes": used_bytes,
+        "available_bytes": avail_bytes,
+        "free_bytes": free_bytes,
+        "page_size": page_size,
+    }
+
+
+def _parse_darwin_swapusage(swap_text: str) -> tuple[int, int]:
+    """解析 `sysctl -n vm.swapusage`（如 `total = 2048.00M  used = 512.00M  free = 1536.00M`）。"""
+    multipliers = {"B": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+
+    def _read_field(name: str) -> int:
+        m = re.search(rf"{name}\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*([BKMGT]?)", swap_text, re.IGNORECASE)
+        if not m:
+            return 0
+        val = float(m.group(1))
+        unit = (m.group(2) or "M").upper()
+        return int(val * multipliers.get(unit, 1024**2))
+
+    return _read_field("total"), _read_field("used")
+
+
+def _darwin_memory_stats() -> Optional[dict]:
+    """macOS 原生环境内存采集（仅在直接运行于 darwin 时触发）。"""
+    if sys.platform != "darwin":
+        return None
+    try:
+        total_raw = subprocess.check_output(
+            ["sysctl", "-n", "hw.memsize"], text=True, timeout=2.5
+        ).strip()
+        total_bytes = int(total_raw)
+        vm_stat_text = subprocess.check_output(["vm_stat"], text=True, timeout=2.5)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+    stats = _parse_darwin_vm_stat(vm_stat_text, total_bytes)
+    swap_total, swap_used = 0, 0
+    try:
+        swap_text = subprocess.check_output(
+            ["sysctl", "-n", "vm.swapusage"], text=True, timeout=2.5
+        )
+        swap_total, swap_used = _parse_darwin_swapusage(swap_text)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    stats["swap_total_bytes"] = swap_total
+    stats["swap_used_bytes"] = swap_used
+    return stats
+
+
 def _cgroup_limit_and_usage() -> tuple[Optional[int], Optional[int]]:
-    """返回 (limit_bytes, usage_bytes)；v2 优先，退到 v1。"""
+    """返回 (limit_bytes, effective_usage_bytes)；v2 优先，退到 v1。
+
+    effective_usage_bytes 会扣除内核可即时回收的文件页缓存（cgroup v2: inactive_file +
+    slab_reclaimable；cgroup v1: total_inactive_file / inactive_file），避免容器内干净缓存
+    占满 memory.current 导致误报 409 内存不足。
+    """
     limit = _read_int(_CGROUP_V2 / "memory.max")
     usage = _read_int(_CGROUP_V2 / "memory.current")
-    if limit is None and usage is None:
+    stat_path = _CGROUP_V2 / "memory.stat"
+    is_v2 = limit is not None or usage is not None
+    if not is_v2:
         limit = _read_int(_CGROUP_V1 / "memory.limit_in_bytes")
         usage = _read_int(_CGROUP_V1 / "memory.usage_in_bytes")
+        stat_path = _CGROUP_V1 / "memory.stat"
     if limit is not None and limit > 1 << 50:  # "unlimited" 常见写法
         limit = None
+    if usage is not None:
+        stats = _read_kv_ints(stat_path)
+        if is_v2:
+            reclaimable = stats.get("inactive_file", 0) + stats.get("slab_reclaimable", 0)
+        else:
+            reclaimable = stats.get("total_inactive_file", stats.get("inactive_file", 0))
+        if reclaimable > 0:
+            usage = max(0, usage - reclaimable)
     return limit, usage
 
 
 def memory_info() -> MemoryInfo:
     info = _meminfo()
-    mem_available = info.get("MemAvailable")
+    mem_available = _meminfo_available_kb(info)
     mem_total = info.get("MemTotal")
     limit, usage = _cgroup_limit_and_usage()
 
@@ -88,6 +218,9 @@ def memory_info() -> MemoryInfo:
     if limit is not None:
         candidates.append(max(0, (limit - (usage or 0)) // _MIB))
     if not candidates:
+        darwin = _darwin_memory_stats()
+        if darwin is not None:
+            return MemoryInfo(darwin["available_bytes"] // _MIB, darwin["total_bytes"] // _MIB)
         return MemoryInfo(None, (mem_total // 1024) if mem_total else None)
     return MemoryInfo(min(candidates), (limit // _MIB) if limit else (mem_total // 1024 if mem_total else None))
 
@@ -227,10 +360,10 @@ def cpu_info(sample_interval: float = 0.08) -> dict:
 
 
 def memory_usage() -> dict:
-    """采集内存占用详情（兼容 cgroup 限额与 /proc/meminfo 宿主机内存，无重复文件读取）。"""
+    """采集内存占用详情（兼容 cgroup 限额、Linux /proc/meminfo 与 macOS vm_stat，无重复文件读取）。"""
     raw = _meminfo()
     mem_total_kb = raw.get("MemTotal")
-    mem_available_kb = raw.get("MemAvailable")
+    mem_available_kb = _meminfo_available_kb(raw)
     mem_free_kb = raw.get("MemFree")
     swap_total_kb = raw.get("SwapTotal", 0)
     swap_free_kb = raw.get("SwapFree", 0)
@@ -239,6 +372,17 @@ def memory_usage() -> dict:
     host_total_bytes = mem_total_kb * 1024 if mem_total_kb is not None else None
     host_avail_bytes = mem_available_kb * 1024 if mem_available_kb is not None else None
     host_free_bytes = mem_free_kb * 1024 if mem_free_kb is not None else None
+    swap_total_bytes = swap_total_kb * 1024
+    swap_used_bytes = max(0, (swap_total_kb - swap_free_kb) * 1024)
+
+    if host_total_bytes is None and host_avail_bytes is None:
+        darwin = _darwin_memory_stats()
+        if darwin is not None:
+            host_total_bytes = darwin["total_bytes"]
+            host_avail_bytes = darwin["available_bytes"]
+            host_free_bytes = darwin["free_bytes"]
+            swap_total_bytes = darwin["swap_total_bytes"]
+            swap_used_bytes = darwin["swap_used_bytes"]
 
     # 有效总量取 cgroup 限额与宿主机物理内存的较小值
     cgroup_limited = False
@@ -265,11 +409,9 @@ def memory_usage() -> dict:
     gate_limit_mb = (
         (cg_limit // _MIB)
         if cg_limit is not None
-        else ((mem_total_kb // 1024) if mem_total_kb is not None else None)
+        else ((host_total_bytes // _MIB) if host_total_bytes is not None else None)
     )
     gate = MemoryInfo(gate_avail_mb, gate_limit_mb)
-    swap_total_bytes = swap_total_kb * 1024
-    swap_used_bytes = max(0, (swap_total_kb - swap_free_kb) * 1024)
 
     return {
         "total_bytes": total_bytes,

@@ -683,7 +683,9 @@ export class MacVmManager {
       await new Promise(r => setTimeout(r, 250))
     }
 
-    const timeoutMsg = `macOS MicroVM 在 ${Math.round(bootTimeoutMs / 1000)}s 内未就绪（控制台日志: ${consoleLog}）`
+    const tail = this.#readTail(consoleLog) || this.#readTail(stderrLogPath)
+    await this.stopVm({ port, timeoutMs: 5000 }).catch(() => undefined)
+    const timeoutMsg = `macOS MicroVM 在 ${Math.round(bootTimeoutMs / 1000)}s 内未就绪（控制台日志: ${consoleLog}${tail ? ` | ${tail}` : ''}）`
     this.#setProvisioning({ phase: 'error', error: timeoutMsg })
     throw new Error(timeoutMsg)
   }

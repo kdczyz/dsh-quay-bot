@@ -365,6 +365,46 @@ process.on('SIGTERM', () => {
       await bridge.stopLocalVm()
       await mirrorSrv.close()
     }
+
+    // 5. Boot timeout regression: ensureRunning() MUST kill the spawned VM process & include console log tail
+    {
+      const hangRunner = join(workDir, 'hang-botvm')
+      writeFileSync(hangRunner, `#!/usr/bin/env node
+import { writeFileSync } from 'node:fs'
+const args = process.argv.slice(2)
+const argVal = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : '' }
+if (argVal('--pid-file')) writeFileSync(argVal('--pid-file'), String(process.pid) + '\\n')
+if (argVal('--console-log')) writeFileSync(argVal('--console-log'), 'SyntaxError: simulated guest crash\\n')
+setInterval(() => {}, 1000)
+process.on('SIGTERM', () => process.exit(0))
+`, { mode: 0o755 })
+
+      const timeoutVm = new MacVmManager({
+        pluginRoot,
+        botscreenRoot: pluginRoot,
+        dataRoot: join(workDir, 'screens-data'),
+        logDir,
+        vmRoot,
+        vmBin: hangRunner,
+        platformInfo: macPlatform,
+      })
+
+      let caught = null
+      try {
+        await timeoutVm.ensureRunning({
+          host: '127.0.0.1',
+          port: vmPort,
+          healthProbe: async () => ({ available: false }),
+          bootTimeoutMs: 600,
+        })
+      } catch (err) {
+        caught = err
+      }
+      assert.ok(caught, 'must throw on boot timeout')
+      assert.match(caught.message, /SyntaxError: simulated guest crash/, 'must include guest console tail in timeout error')
+      assert.equal(timeoutVm.isRunning(vmPort), false, 'must kill spawned dsh-botvm on timeout so port is not leaked')
+      assert.equal(timeoutVm.diagnostics(vmPort).provisioning.phase, 'error')
+    }
   } finally {
     rmSync(workDir, { recursive: true, force: true })
   }

@@ -134,7 +134,8 @@ def build_content_disposition(filename: str, inline: bool = False) -> str:
     ascii_fallback = re.sub(r"[^\x20-\x7e]+", "_", safe).replace('"', "'").strip(" .")
     if not ascii_fallback:
         _, ext = os.path.splitext(safe)
-        ascii_fallback = f"artifact{ext if re.match(r'^\\.[A-Za-z0-9]{1,12}$', ext) else ''}"
+        safe_ext = ext if re.match(r"^\.[A-Za-z0-9]{1,12}$", ext) else ""
+        ascii_fallback = f"artifact{safe_ext}"
     disp = "inline" if inline else "attachment"
     encoded = quote(safe, safe="")
     return f'{disp}; filename="{ascii_fallback}"; filename*=UTF-8\'\'{encoded}'

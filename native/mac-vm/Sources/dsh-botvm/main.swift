@@ -72,7 +72,7 @@ private func runCapabilityCheck() {
     #endif
     let info: [String: Any] = [
         "ok": true,
-        "version": "1.0.0",
+        "version": "1.0.1",
         "arch": arch,
         "minCpus": VZVirtualMachineConfiguration.minimumAllowedCPUCount,
         "maxCpus": VZVirtualMachineConfiguration.maximumAllowedCPUCount,
@@ -99,7 +99,7 @@ while i < args.count {
         printUsage()
         exit(0)
     case "--version":
-        print("dsh-botvm 1.0.0")
+        print("dsh-botvm 1.0.1")
         exit(0)
     case "--check":
         runCapabilityCheck()

@@ -41,6 +41,8 @@ import {
 
 const execFileAsync = promisify(execFile)
 const __dirname = dirname(fileURLToPath(import.meta.url))
+// Bump whenever `dsh-botvm` ships a required fix (1.0.1 fixes non-blocking VsockProxy EAGAIN drops)
+const REQUIRED_RUNNER_VERSION = '1.0.1'
 
 const DEFAULT_ENTITLEMENTS_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -367,12 +369,22 @@ export class MacVmManager {
     if (this.#explicitVmBin && existsSync(this.#explicitVmBin)) {
       return this.#explicitVmBin
     }
-    const candidates = [
+    const bundledCandidates = [
       join(this.#pluginRoot, 'bin', 'darwin-universal', 'dsh-botvm'),
       join(this.#pluginRoot, 'bin', `darwin-${this.#platformInfo.arch}`, 'dsh-botvm'),
-      join(this.#vmRoot, 'bin', 'dsh-botvm'),
     ]
-    return candidates.find(p => existsSync(p)) || ''
+    const bundled = bundledCandidates.find(p => existsSync(p))
+    if (bundled) return bundled
+
+    const cached = join(this.#vmRoot, 'bin', 'dsh-botvm')
+    const marker = join(this.#vmRoot, 'bin', '.runner.json')
+    if (existsSync(cached) && existsSync(marker)) {
+      try {
+        const meta = JSON.parse(readFileSync(marker, 'utf8'))
+        if (meta?.minVersion === REQUIRED_RUNNER_VERSION) return cached
+      } catch { /* stale or unreadable -> trigger clean re-download */ }
+    }
+    return ''
   }
 
   hasCachedImage() {
@@ -475,6 +487,16 @@ export class MacVmManager {
           throw new Error(`解压 ${runnerSpec.filename} 后未找到 dsh-botvm 可执行文件`)
         }
         chmodSync(runnerBin, 0o755)
+        writeFileSync(
+          join(binDir, '.runner.json'),
+          JSON.stringify({
+            minVersion: REQUIRED_RUNNER_VERSION,
+            releaseTag: this.#releaseTag(),
+            sha256: runnerSpec.sha256 || '',
+            installedAt: new Date().toISOString(),
+          }, null, 2),
+          'utf8',
+        )
       }
 
       // 2. Download arch-matched Linux MicroVM image (arm64 / amd64)

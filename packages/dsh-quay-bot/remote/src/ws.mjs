@@ -130,7 +130,16 @@ export class WebSocketConnection extends EventEmitter {
       this.emit('error', error)
       this.#finish(1006, 'socket error')
     })
-    if (leftover.length > 0) this.#onData(leftover)
+    if (leftover.length > 0) {
+      // 暂停 socket 并在下一 tick 冲刷握手同包携带的 leftover，确保 await connectWebSocket() / acceptUpgrade()
+      // 返回后调用方已挂载 message 监听器，绝不丢弃首帧（如 BotScreen 紧随 101 下发的 meta / DSH1 首帧）
+      socket.pause?.()
+      const initial = Buffer.from(leftover)
+      setImmediate(() => {
+        if (!this.closed) this.#onData(initial)
+        if (!this.closed) socket.resume?.()
+      })
+    }
   }
 
   #onData(chunk) {

@@ -60,6 +60,12 @@ export const DEFAULTS = Object.freeze({
     hostRewrite: true,
     publicUrl: null,
   },
+  gateway: {
+    /** 本机 BotScreen 网关地址与端口，/gw/* 直通到这里（画面 WS 下行 + 输入上行同链） */
+    host: '127.0.0.1',
+    port: 6200,
+    adminToken: '',
+  },
   tunnel: {
     /** 重启网关（relay）时保留底层隧道进程，链接不变；`stop --all` 才真正关闭 */
     persistAcrossRestart: true,
@@ -118,6 +124,9 @@ function envOverrides(env) {
   put(['e2e', 'enabled'], env.DSH_REMOTE_E2E, (v) => v !== '0' && v !== 'false')
   put(['proxy', 'legacyToken'], env.DSH_REMOTE_LEGACY_TOKEN, (v) => v === '1' || v === 'true')
   put(['proxy', 'appBridge'], env.DSH_REMOTE_APP_BRIDGE, (v) => v !== '0' && v !== 'false')
+  put(['gateway', 'host'], env.DSH_REMOTE_GATEWAY_HOST)
+  put(['gateway', 'port'], env.DSH_REMOTE_GATEWAY_PORT, Number)
+  put(['gateway', 'adminToken'], env.DSH_REMOTE_GATEWAY_TOKEN || env.BOTSCREEN_ADMIN_TOKEN)
   return out
 }
 

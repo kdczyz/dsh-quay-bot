@@ -67,6 +67,9 @@ const DROP_REQUEST = new Set([
 ])
 
 const E2E_PREFIX = '/__dsh'
+// /gw/* 直通本机 botscreen 网关（默认 127.0.0.1:6200）。画面与输入走同一条 WS 链路：
+// Cloudflare 对 application/octet-stream 会缓冲，对 WS 是逐帧透传；同时省掉经 DSH 主进程中转的一跳。
+const GATEWAY_PREFIX = '/gw'
 const SESSION_COOKIE = 'dshr_sid'
 // App 直连通道的 cookie 必须用 dsh-auth- 前缀：Android 客户端的 CookieJar 只持久化该前缀
 const PLAIN_COOKIE = 'dsh-auth-relay'
@@ -80,6 +83,12 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
   const shimBuild = createHash('sha256').update(shim).digest('hex').slice(0, 12)
   const plainSessions = new Map()
   const sessions_ttl = config.e2e.sessionTtlHours * 3_600_000
+  const gatewayTarget = {
+    host: String(config.gateway?.host || '127.0.0.1'),
+    port: Number(config.gateway?.port ?? 6200),
+    adminToken: String(config.gateway?.adminToken || process.env.BOTSCREEN_ADMIN_TOKEN || '').trim(),
+  }
+  const gatewayWsBase = `ws://${gatewayTarget.host}:${String(gatewayTarget.port)}`
 
   const server = http.createServer((req, res) => {
     stats.requests += 1
@@ -115,6 +124,22 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       if (url.pathname === `${E2E_PREFIX}/bind`) return handleBind(req, res)
       if (url.pathname === `${E2E_PREFIX}/e2e`) return handleE2E(req, res)
       if (url.pathname === `${E2E_PREFIX}/link`) return handleLink(req, res)
+    }
+
+    // /gw/* —— 直通本机 botscreen 网关（画面流 / 预览 / 健康检查）；必须在 ?token= 兼容分支之前拦截
+    if (url.pathname === GATEWAY_PREFIX || url.pathname.startsWith(`${GATEWAY_PREFIX}/`)) {
+      const plain = plainSessionFromRequest(req)
+      const session = sessionFromRequest(req)
+      if (!plain && !session) {
+        stats.rejected += 1
+        return sendJson(res, 401, { error: 'unauthorized', hint: 'gateway route needs the relay session cookie' })
+      }
+      const rewritten = rewriteGatewayUrl(url)
+      if (!gatewayPathAllowed(rewritten.pathname, req.method)) {
+        stats.rejected += 1
+        return sendJson(res, 403, { error: 'forbidden', hint: 'only screen stream / preview / state are exposed' })
+      }
+      return proxyStatic(req, res, rewritten, { injectE2eShim: false, retried: true, target: gatewayTarget })
     }
 
     // 旧式 ?token= 链接（兼容 / 备用通道，默认关闭）
@@ -456,23 +481,25 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
 
   // ───────────────────────────── 静态转发 ─────────────────────────────
 
-  function proxyStatic(req, res, url, { retried = false, injectE2eShim = true } = {}) {
-    const headers = scrubUpstreamHeaders(req.headers, { method: req.method, raw: true })
+  function proxyStatic(req, res, url, { retried = false, injectE2eShim = true, target = null } = {}) {
+    const headers = scrubUpstreamHeaders(req.headers, { method: req.method, raw: true, target })
+    const upstreamHost = target ? target.host : upstream.info.host
+    const upstreamPort = target ? target.port : upstream.info.port
     const upstreamReq = http.request(
       {
-        host: upstream.info.host,
-        port: upstream.info.port,
+        host: upstreamHost,
+        port: upstreamPort,
         method: req.method,
         path: `${url.pathname}${url.search}`,
         headers,
       },
       (upstreamRes) => {
         const status = upstreamRes.statusCode ?? 502
-        if ((status === 401 || status === 403) && !retried && (req.method === 'GET' || req.method === 'HEAD')) {
+        if (!target && (status === 401 || status === 403) && !retried && (req.method === 'GET' || req.method === 'HEAD')) {
           upstreamRes.resume()
           upstream
             .onUnauthorized()
-            .then(() => proxyStatic(req, res, url, { retried: true, injectE2eShim }))
+            .then(() => proxyStatic(req, res, url, { retried: true, injectE2eShim, target }))
             .catch((error) => {
               stats.errors += 1
               if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
@@ -480,7 +507,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
             })
           return
         }
-        if (status === 401 || status === 403) {
+        if (!target && (status === 401 || status === 403)) {
           upstream.onUnauthorized().catch((error) => logger.warn('upstream rebootstrap failed', { error: String(error?.message ?? error) }))
         }
         const outHeaders = cleanResponseHeaders(upstreamRes.headers)
@@ -533,6 +560,22 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
 
   async function handleUpgrade(req, socket, head) {
     const url = new URL(normalizePath(req.url), 'http://relay.invalid')
+    // /gw/* —— 直连本机 botscreen 网关的 WS（画面下行 + 输入上行同链），不经过 DSH 主进程
+    if (url.pathname.startsWith(`${GATEWAY_PREFIX}/`)) {
+      const plain = plainSessionFromRequest(req)
+      const session = sessionFromRequest(req)
+      if (!plain && !session) {
+        socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n')
+        return
+      }
+      const targetPath = url.pathname.slice(GATEWAY_PREFIX.length)
+      if (!gatewayPathAllowed(targetPath, 'GET')) {
+        socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+        return
+      }
+      await bridgePlainWebSocket(req, socket, head, `${targetPath}${url.search}`, plain, gatewayTarget)
+      return
+    }
     if (!url.pathname.startsWith(`${E2E_PREFIX}/`)) {
       // App / 明文通道：直通上游 WS（cookie 由 relay 注入）
       const plain = plainSessionFromRequest(req)
@@ -611,16 +654,32 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     }
 
     const openUpstream = async (init) => {
-      const targetPath = typeof init?.p === 'string' && init.p.startsWith('/') ? init.p : '/'
-      const headers = scrubUpstreamHeaders(init?.h ?? {}, { method: 'GET', ws: true })
+      const rawTargetPath = typeof init?.p === 'string' && init.p.startsWith('/') ? init.p : '/'
+      const isGatewayWs = rawTargetPath.startsWith(`${GATEWAY_PREFIX}/`)
+      let targetPath = rawTargetPath
+      let wsTarget = null
+      if (isGatewayWs) {
+        const parsedGw = new URL(rawTargetPath, 'http://gateway.invalid')
+        const rewritten = parsedGw.pathname.slice(GATEWAY_PREFIX.length)
+        if (!gatewayPathAllowed(rewritten, 'GET')) {
+          sendControl({ t: 'error', message: 'forbidden gateway ws path' })
+          shutdown(1008, 'forbidden')
+          return
+        }
+        targetPath = `${rewritten}${parsedGw.search}`
+        wsTarget = gatewayTarget
+      }
+      const headers = scrubUpstreamHeaders(init?.h ?? {}, { method: 'GET', ws: true, target: wsTarget })
       const renewal = sessions.takeRenewal(session, session.pskKid)
       if (renewal) sendControl({ t: 'rotate', renew: renewal })
-      const target = `ws://${upstream.info.host}:${upstream.info.port}${targetPath}`
+      const target = wsTarget
+        ? `${gatewayWsBase}${targetPath}`
+        : `ws://${upstream.info.host}:${upstream.info.port}${targetPath}`
       try {
         upstreamWs = await connectWebSocket(target, { headers, maxPayload: config.e2e.maxFrameBytes })
       } catch (error) {
         const msg = String(error?.message ?? error)
-        if (/\b(401|403)\b/.test(msg)) {
+        if (!wsTarget && /\b(401|403)\b/.test(msg)) {
           await upstream.onUnauthorized().catch(() => {})
           const retryHeaders = scrubUpstreamHeaders(init?.h ?? {}, { method: 'GET', ws: true })
           try {
@@ -715,12 +774,14 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
   }
 
   /** App / 明文通道的 WS 直通：cookie 注入后把帧原样搬运，不做 L7 解析。 */
-  async function bridgePlainWebSocket(req, socket, head, pathQuery, plainEntry = null) {
+  async function bridgePlainWebSocket(req, socket, head, pathQuery, plainEntry = null, wsTarget = null) {
     const plainMaxPayload = Math.max(config.proxy.maxBodyBytes ?? 64 * 1024 * 1024, config.e2e.maxFrameBytes)
     const client = acceptUpgrade(req, socket, head, { maxPayload: plainMaxPayload })
     if (!client) return
-    const headers = scrubUpstreamHeaders(req.headers, { method: 'GET', ws: true })
-    const target = `ws://${upstream.info.host}:${String(upstream.info.port)}${pathQuery}`
+    const headers = scrubUpstreamHeaders(req.headers, { method: 'GET', ws: true, target: wsTarget })
+    const target = wsTarget
+      ? `${gatewayWsBase}${pathQuery}`
+      : `ws://${upstream.info.host}:${String(upstream.info.port)}${pathQuery}`
     const queue = []
     let upstreamWs = null
     let closed = false
@@ -755,7 +816,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       upstreamWs = await connectWebSocket(target, { headers, maxPayload: plainMaxPayload })
     } catch (error) {
       const msg = String(error?.message ?? error)
-      if (/\b(401|403)\b/.test(msg)) {
+      if (!wsTarget && /\b(401|403)\b/.test(msg)) {
         await upstream.onUnauthorized().catch(() => {})
         const retryHeaders = scrubUpstreamHeaders(req.headers, { method: 'GET', ws: true })
         const retryTarget = `ws://${upstream.info.host}:${String(upstream.info.port)}${pathQuery}`
@@ -798,7 +859,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
 
   // ───────────────────────────── 辅助 ─────────────────────────────
 
-  function scrubUpstreamHeaders(input, { method, raw = false, ws = false } = {}) {
+  function scrubUpstreamHeaders(input, { method, raw = false, ws = false, target = null } = {}) {
     const out = {}
     for (const [name, value] of Object.entries(input ?? {})) {
       const key = name.toLowerCase()
@@ -807,13 +868,19 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       if (value === undefined || value === null) continue
       out[key] = value
     }
-    if (upstream.info.cookie) out.cookie = upstream.info.cookie
-    out.host = `${upstream.info.host}:${String(upstream.info.port)}`
-    out.origin = `http://${upstream.info.host}:${String(upstream.info.port)}`
+    const dstHost = target ? target.host : upstream.info.host
+    const dstPort = target ? target.port : upstream.info.port
+    if (target) {
+      if (target.adminToken) out['x-admin-token'] = target.adminToken
+    } else if (upstream.info.cookie) {
+      out.cookie = upstream.info.cookie
+    }
+    out.host = `${dstHost}:${String(dstPort)}`
+    out.origin = `http://${dstHost}:${String(dstPort)}`
     if (out.referer !== undefined) {
       try {
         const parsed = new URL(String(out.referer))
-        out.referer = `http://${upstream.info.host}:${String(upstream.info.port)}${parsed.pathname}${parsed.search}`
+        out.referer = `http://${dstHost}:${String(dstPort)}${parsed.pathname}${parsed.search}`
       } catch {
         delete out.referer
       }
@@ -1052,6 +1119,21 @@ function normalizePath(raw) {
   const value = typeof raw === 'string' && raw.length > 0 ? raw : '/'
   if (!value.startsWith('//')) return value
   return `/${value.slice(2)}`
+}
+
+/** /gw/* 只放行画面相关路径：网关的 admin 接口（brake/stop/takeover…）绝不对外暴露。 */
+function gatewayPathAllowed(pathname, method = 'GET') {
+  if (pathname === '/healthz') return true
+  if (/^\/ws\/screens\/[\w.-]+\/stream$/.test(pathname)) return true
+  if (/^\/api\/screens\/[\w.-]+\/(stream|preview)$/.test(pathname)) return true
+  if (/^\/api\/screens\/[\w.-]+$/.test(pathname)) return method === 'GET'
+  return false
+}
+
+/** 把 /gw/* 改写成网关自身的路径（去掉前缀），保留 query（token 在里面）。 */
+function rewriteGatewayUrl(url) {
+  const rest = `${url.pathname.slice(GATEWAY_PREFIX.length)}${url.search}`
+  return new URL(rest.startsWith('/') ? rest : `/${rest}`, 'http://gateway.invalid')
 }
 
 function parseCookies(header) {

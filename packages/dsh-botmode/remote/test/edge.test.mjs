@@ -339,3 +339,84 @@ test('App 令牌轮换后 revokePlainSessions 立即吊销既有 App cookie 与 
     try { ws.close(1000, 'cleanup') } catch {}
   }
 })
+
+test('/gw/* 路由：直通本机 BotScreen 网关（HTTP 预览/健康 + WS 双向 DSH1 流），同时拦截管理接口', async () => {
+  const http = await import('node:http')
+  const { acceptUpgrade } = await import('../src/ws.mjs')
+  const { createEdge } = await import('../src/proxy.mjs')
+
+  const seenHeaders = []
+  const fakeGateway = http.createServer((req, res) => {
+    seenHeaders.push({ url: req.url, host: req.headers.host, adminToken: req.headers['x-admin-token'], cookie: req.headers.cookie })
+    if (req.url === '/healthz') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, service: 'fake-botscreen' }))
+      return
+    }
+    res.writeHead(404)
+    res.end('not found')
+  })
+  fakeGateway.on('upgrade', (req, socket, head) => {
+    seenHeaders.push({ url: req.url, ws: true, adminToken: req.headers['x-admin-token'], cookie: req.headers.cookie })
+    const client = acceptUpgrade(req, socket, head)
+    if (!client) return
+    client.sendText(JSON.stringify({ type: 'meta', w: 1280, h: 720 }))
+    client.sendBinary(Buffer.from('DSH1fake-frame'))
+    client.on('message', (payload, isText) => {
+      if (isText) client.sendText(`ack:${payload.toString('utf8')}`)
+    })
+  })
+  await new Promise((resolve) => fakeGateway.listen(0, '127.0.0.1', resolve))
+  const gwPort = fakeGateway.address().port
+
+  const gwConfig = {
+    ...structuredClone(DEFAULTS),
+    home: home.dir,
+    stateDir: join(home.dir, 'state'),
+    logs: { ...DEFAULTS.logs, dir: join(home.dir, 'logs') },
+    listen: { host: '127.0.0.1', port: 0 },
+    public: { ...DEFAULTS.public, mode: 'none' },
+    proxy: { ...DEFAULTS.proxy, appBridge: true },
+    gateway: { host: '127.0.0.1', port: gwPort, adminToken: 'gw-secret-42' },
+  }
+  const gwEdge = createEdge({ config: gwConfig, keys, sessions, upstream, logger: noopLogger })
+  const addr = await gwEdge.listen()
+  const gwBase = `http://127.0.0.1:${addr.port}`
+
+  try {
+    const appTok = keys.appToken()
+    const ex = await fetch(`${gwBase}/?token=${appTok}`, { redirect: 'manual' })
+    assert.equal(ex.status, 303)
+    const cookie = (ex.headers.get('set-cookie') ?? '').split(';')[0]
+
+    // 1. 允许的 HTTP 路径直通 BotScreen，且不泄露 DSH cookie、自动附带 x-admin-token
+    const healthRes = await fetch(`${gwBase}/gw/healthz`, { headers: { cookie } })
+    assert.equal(healthRes.status, 200)
+    const healthJson = await healthRes.json()
+    assert.equal(healthJson.service, 'fake-botscreen')
+    assert.equal(seenHeaders[0].adminToken, 'gw-secret-42')
+    assert.equal(seenHeaders[0].cookie, undefined)
+
+    // 2. 禁止的管理路径（brake / stop）返回 403
+    const forbiddenRes = await fetch(`${gwBase}/gw/api/screens/bot_01/stop`, { method: 'POST', headers: { cookie } })
+    assert.equal(forbiddenRes.status, 403)
+
+    // 3. /gw/ws/screens/<bot>/stream?bin=1&fmt=webp 双向 WS 透传（public-bot 虚拟屏核心链路）
+    const ws = await connectWebSocket(`${gwBase.replace('http://', 'ws://')}/gw/ws/screens/bot_01/stream?bin=1&fmt=webp`, {
+      headers: { cookie },
+    })
+    const received = []
+    ws.on('message', (payload, isText) => received.push({ text: payload.toString('utf8'), isText }))
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    ws.sendText('{"kind":"move","rx":0.5,"ry":0.5}')
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    ws.close(1000, 'done')
+
+    assert.equal(received.some((m) => m.isText && m.text.includes('"type":"meta"')), true)
+    assert.equal(received.some((m) => !m.isText && m.text === 'DSH1fake-frame'), true)
+    assert.equal(received.some((m) => m.isText && m.text.includes('ack:{"kind":"move"')), true)
+  } finally {
+    await gwEdge.close()
+    await new Promise((resolve) => fakeGateway.close(resolve))
+  }
+})

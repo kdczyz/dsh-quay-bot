@@ -55,4 +55,4 @@ Host API：
 | POST | `command` `{type:'remote.down'}` | 停止网关 |
 | POST | `command` `{type:'remote.inspect',link}` | 校验链接（CLI / 其他面板可复用，弹窗 UI 已不再使用） |
 
-依赖环境变量：`DSH_REMOTE_BIN`（默认 `~/Desktop/dsh-remote/bin/dsh-remote.mjs`）、`DSH_REMOTE_HOME`（默认 `~/.dsh-remote`）。网关不在本机时不会启用该按钮。
+依赖环境变量：插件已内置 `remote/` 模块开箱即用，无需单独部署外部 `dsh-remote`；可选环境变量 `DSH_REMOTE_BIN`（显式覆盖 CLI 路径）、`DSH_REMOTE_HOME`（默认 `~/.dsh-remote`）、`DSH_REMOTE_TUNNEL_PROTOCOL`（`auto` 默认遇 QUIC/VPN 拦截自动切换 `http2`，也可显式设为 `http2` 或 `quic`）。网关不在本机时不会启用该按钮。

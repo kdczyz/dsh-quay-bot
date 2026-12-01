@@ -376,6 +376,7 @@ export class BotApi {
       }
       if (route === 'remote' && req.method === 'GET') {
         try {
+          await this.remote?.recordUpstreamHintFromRequest?.(req)
           sendJson(res, 200, await this.remote.status({ qr: url.searchParams.get('qr') !== '0' }))
         } catch (error) {
           sendJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
@@ -1150,6 +1151,9 @@ export class BotApi {
           sendJson(res, 400, { ok: false, error: 'invalid JSON' })
           return
         }
+        if (String(payload?.type ?? '').startsWith('remote.')) {
+          await this.remote?.recordUpstreamHintFromRequest?.(req)
+        }
         const result = await this.command(payload)
         sendJson(res, 200, { ok: true, state: this.publicState(), result })
         return
@@ -1494,7 +1498,11 @@ export class BotApi {
       case 'approval.decide': return this.approvals.decide(stringOr(payload.approvalId), stringOr(payload.decision))
       case 'question.decide': return this.approvals.decideQuestion(stringOr(payload.questionId), payload.answers)
       case 'remote.status': return this.remote.status({ qr: payload?.qr !== false })
-      case 'remote.up': return this.remote.up()
+      case 'remote.up': return this.remote.up({
+        source: stringOr(payload?.source) || undefined,
+        restart: Boolean(payload?.restart),
+      })
+      case 'remote.installCloudflared': return this.remote.installCloudflared(stringOr(payload?.source) || 'mirror')
       case 'remote.rotate': return this.remote.rotate()
       case 'remote.rotateApp': return this.remote.rotateApp()
       case 'remote.down': return this.remote.down()

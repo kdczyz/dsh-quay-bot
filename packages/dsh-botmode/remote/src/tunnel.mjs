@@ -15,6 +15,49 @@ import { ensureDir, httpRequest, readJson, sleep, writeJsonAtomic } from './util
 const execAsync = promisify(exec)
 const execFileAsync = promisify(execFile)
 const URL_RE = /https:\/\/[a-z0-9][a-z0-9-]*\.trycloudflare\.com/giu
+const FAKE_IP_RE = /\b198\.1[89]\.\d{1,3}\.\d{1,3}\b/u
+const QUIC_FAIL_LINE_RE = /(?:failed to dial a quic connection|unable to establish connection with cloudflare edge|quic.*(?:timeout|deadline exceeded|no recent network activity|handshake)|no recent network activity)/iu
+
+/** 检测 cloudflared 日志中是否出现 198.18.0.0/15（常见 VPN/TUN Fake-IP 保留网段）拦截特征。 */
+export function detectFakeIpInterception(text) {
+  return FAKE_IP_RE.test(String(text ?? ''))
+}
+
+/** 按行统计日志中 QUIC 建连失败次数（单行最多计一次）。 */
+export function countQuicFailures(text) {
+  const raw = String(text ?? '')
+  if (!raw) return 0
+  return raw.split(/\r?\n/u).filter((line) => QUIC_FAIL_LINE_RE.test(line)).length
+}
+
+/** 从本次 cloudflared 日志尾部提炼可读的故障原因，避免只报笼统的“等待 URL 超时”。 */
+export function summarizeTunnelLogError(text, { protocol = 'auto', timeoutMs = 45_000, logPath = '' } = {}) {
+  const raw = String(text ?? '')
+  const fakeIp = detectFakeIpInterception(raw)
+  const quicFails = countQuicFailures(raw)
+  const errLines = raw
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => /\bERR\b|\bFTL\b|failed|error|timeout|unauthorized/iu.test(line))
+  const lastErr = errLines.length > 0 ? errLines[errLines.length - 1].slice(0, 220) : ''
+
+  if (fakeIp) {
+    if (protocol === 'http2') {
+      return `cloudflared 建连超时：检测到 198.18.x（Fake-IP/VPN 透明代理）拦截，已自动切换 HTTP/2 仍无法直连，请将 cloudflared 设为直连或绕过 TUN 代理`
+    }
+    return `cloudflared QUIC 建连超时：检测到 198.18.x（Fake-IP/VPN 透明代理）拦截，正在切换 HTTP/2 重试`
+  }
+  if (quicFails > 0) {
+    if (protocol === 'http2') {
+      return `cloudflared 建连超时（已切换 HTTP/2 仍未成功）：${lastErr || '请检查本机网络或代理设置'}`
+    }
+    return `cloudflared QUIC 建连超时（UDP 7844 可能被防火墙或代理拦截），正在切换 HTTP/2 重试`
+  }
+  if (lastErr) {
+    return `等待 cloudflared URL 超时（${timeoutMs}ms）：${lastErr}`
+  }
+  return `等待 cloudflared URL 超时（${timeoutMs}ms）${logPath ? `，见 ${logPath}` : ''}`
+}
 
 export function cloudflaredBinaryName(platform = process.platform) {
   return platform === 'win32' ? 'cloudflared.exe' : 'cloudflared'
@@ -268,6 +311,9 @@ export class Tunnel {
     this.readyWaiters = []
     this.attached = false
     this.owner = null
+    this.configuredProtocol = config.public.protocol || 'auto'
+    this.activeProtocol = this.configuredProtocol === 'auto' ? null : this.configuredProtocol
+    this.pendingRestartDelayMs = null
     this.statePath = join(config.stateDir, 'tunnel.json')
   }
 
@@ -277,6 +323,7 @@ export class Tunnel {
       ensureDir(this.config.stateDir)
       writeJsonAtomic(this.statePath, {
         mode: this.config.public.mode,
+        protocol: this.activeProtocol || this.configuredProtocol || 'auto',
         port: this.config.listen.port,
         url: this.currentUrl,
         // attach 场景没有 child 句柄，真正的 pid 存在 owner 里，否则会写出 pid:null 导致之后无法收隧道
@@ -293,10 +340,11 @@ export class Tunnel {
   status() {
     return {
       mode: this.config.public.mode,
+      protocol: this.activeProtocol || this.configuredProtocol || 'auto',
       state: this.state,
       url: this.currentUrl,
       hostname: this.config.public.hostname,
-      pid: this.child?.pid ?? null,
+      pid: this.child?.pid ?? this.owner ?? null,
       attached: this.attached,
       persistAcrossRestart: this.config.tunnel.persistAcrossRestart !== false,
       restarts: this.restarts,
@@ -408,10 +456,11 @@ export class Tunnel {
 
   #args() {
     const target = `http://${this.config.listen.host}:${String(this.config.listen.port)}`
+    const protoArgs = this.activeProtocol ? ['--protocol', this.activeProtocol] : []
     if (this.config.public.mode === 'quick') {
-      return { args: ['tunnel', '--url', target, '--no-autoupdate'], env: {} }
+      return { args: ['tunnel', ...protoArgs, '--url', target, '--no-autoupdate'], env: {} }
     }
-    const args = ['tunnel', '--no-autoupdate', 'run']
+    const args = ['tunnel', ...protoArgs, '--no-autoupdate', 'run']
     const env = {}
     if (this.config.public.configFile) args.push('--config', this.config.public.configFile)
     if (this.token) args.push('--token', this.token)
@@ -467,10 +516,13 @@ export class Tunnel {
     child.on('exit', (code, signal) => {
       if (this.child === child) this.child = null
       if (this.stopped) return
-      this.state = 'exited'
-      this.lastError = `cloudflared exited code=${code} signal=${signal}`
-      this.logger.warn('cloudflared exited', { code, signal })
-      this.onState(this.state)
+      const expected = Boolean(child._dshExpectedRestart)
+      if (!expected) {
+        this.state = 'exited'
+        this.lastError = `cloudflared exited code=${code} signal=${signal}`
+        this.logger.warn('cloudflared exited', { code, signal })
+        this.onState(this.state)
+      }
       this.#scheduleRestart()
     })
     child.on('error', (error) => {
@@ -486,15 +538,30 @@ export class Tunnel {
       try {
         const url = await this.#waitForUrlFromLog(logPath, logOffset)
         this.currentUrl = url
+        this.lastError = null
         this.#persist()
         this.onUrl(url)
       } catch (error) {
         this.lastError = String(error?.message ?? error)
-        this.logger.error('cloudflared did not yield a URL', { error: this.lastError })
-        this.#restart('no-url')
+        const shouldFallbackHttp2 = this.configuredProtocol === 'auto' && this.activeProtocol !== 'http2'
+        if (shouldFallbackHttp2) {
+          this.activeProtocol = 'http2'
+          this.pendingRestartDelayMs = 500
+          this.logger.warn('quick tunnel failed under default/quic; switching to http2', {
+            reason: error?.quicBlocked ? 'quic-blocked' : 'no-url',
+            error: this.lastError,
+          })
+        } else {
+          this.logger.error('cloudflared did not yield a URL', {
+            protocol: this.activeProtocol || 'auto',
+            error: this.lastError,
+          })
+        }
+        this.#restart(shouldFallbackHttp2 ? 'fallback-http2' : 'no-url')
       }
     } else if (this.config.public.hostname) {
       this.currentUrl = `https://${this.config.public.hostname}`
+      this.lastError = null
       this.#persist()
       this.onUrl(this.currentUrl)
     }
@@ -502,18 +569,37 @@ export class Tunnel {
 
   /** 从 cloudflared 日志文件里等 quick 域名（子进程已 detach，不能依赖管道）。 */
   async #waitForUrlFromLog(logPath, offset = 0, timeoutMs = this.config.tunnel.urlWaitMs) {
-    const deadline = Date.now() + timeoutMs
+    const startedAt = Date.now()
+    const deadline = startedAt + timeoutMs
+    const fastFallbackAfterMs = Math.min(10_000, Math.max(2_000, Math.floor(timeoutMs / 4)))
+    let latestText = ''
     while (Date.now() < deadline) {
       if (this.stopped) throw new Error('tunnel stopped before URL was assigned')
-      const text = await readLogTail(logPath, undefined, offset)
-      const matches = [...text.matchAll(URL_RE)]
+      latestText = await readLogTail(logPath, undefined, offset)
+      const matches = [...latestText.matchAll(URL_RE)]
       if (matches.length > 0) return matches[matches.length - 1][0].replace(/\/+$/u, '')
-      if (this.lastError && /failed|error|unauthorized/iu.test(this.lastError)) {
-        // 继续等，cloudflared 会重试；只在超时时把最后一行错误带出去
+      // auto 模式下如果日志已明确出现 QUIC 建连失败（例如 198.18.x Fake-IP / VPN 拦截 UDP 7844），提前切 HTTP/2，避免干等 45s
+      if (this.configuredProtocol === 'auto' && this.activeProtocol !== 'http2') {
+        const quicFails = countQuicFailures(latestText)
+        const fakeIp = detectFakeIpInterception(latestText)
+        const elapsed = Date.now() - startedAt
+        if ((fakeIp && quicFails >= 1 && elapsed >= 2_500) || (quicFails >= 2 && elapsed >= fastFallbackAfterMs)) {
+          const err = new Error(summarizeTunnelLogError(latestText, {
+            protocol: this.activeProtocol || 'auto',
+            timeoutMs,
+            logPath,
+          }))
+          err.quicBlocked = true
+          throw err
+        }
       }
       await sleep(400)
     }
-    throw new Error(`等待 cloudflared URL 超时（${timeoutMs}ms），见 ${logPath}`)
+    throw new Error(summarizeTunnelLogError(latestText, {
+      protocol: this.activeProtocol || 'auto',
+      timeoutMs,
+      logPath,
+    }))
   }
 
   #startHealthLoop() {
@@ -546,10 +632,13 @@ export class Tunnel {
 
   #scheduleRestart() {
     if (this.stopped) return
-    const delay = Math.min(
-      this.config.tunnel.maxBackoffMs,
-      this.config.tunnel.restartBackoffMs * 2 ** Math.min(this.restarts, 6),
-    )
+    const delay = this.pendingRestartDelayMs != null
+      ? this.pendingRestartDelayMs
+      : Math.min(
+        this.config.tunnel.maxBackoffMs,
+        this.config.tunnel.restartBackoffMs * 2 ** Math.min(this.restarts, 6),
+      )
+    this.pendingRestartDelayMs = null
     this.restarts += 1
     this.state = 'backoff'
     this.onState(this.state)
@@ -565,8 +654,11 @@ export class Tunnel {
     if (this.stopped) return
     this.logger.warn('restarting tunnel', { reason })
     this.currentUrl = null
+    this.state = 'backoff'
+    this.onState(this.state)
     const child = this.child
     if (child) {
+      child._dshExpectedRestart = true
       try {
         child.kill('SIGTERM')
       } catch {}
@@ -589,23 +681,43 @@ export class Tunnel {
       return
     }
     const child = this.child
+    const ownerPid = this.owner
     this.child = null
-    if (this.attached || !child) return
+    this.owner = null
     if (keepProcess) {
-      // 保留 cloudflared（以及它的固定域名），只退出 relay
-      this.logger.info('keeping cloudflared alive for link reuse', { pid: child.pid, url: this.currentUrl })
+      if (!this.attached && child) {
+        // 保留 cloudflared（以及它的固定域名），只退出 relay
+        this.logger.info('keeping cloudflared alive for link reuse', { pid: child.pid, url: this.currentUrl })
+      }
       return
     }
-    child.kill('SIGTERM')
-    const exited = await Promise.race([
-      new Promise((resolve) => child.once('exit', () => resolve(true))),
-      sleep(5000).then(() => false),
-    ])
-    if (!exited) {
+    if (child) {
+      try { child.kill('SIGTERM') } catch {}
+      const exited = await Promise.race([
+        new Promise((resolve) => child.once('exit', () => resolve(true))),
+        sleep(5000).then(() => false),
+      ])
+      if (!exited) {
+        try { child.kill('SIGKILL') } catch {}
+      }
+    } else if (Number.isInteger(ownerPid) && ownerPid > 0 && ownerPid !== process.pid) {
+      try { process.kill(ownerPid, 'SIGTERM') } catch {}
+      for (let i = 0; i < 30; i += 1) {
+        try {
+          process.kill(ownerPid, 0)
+        } catch {
+          break
+        }
+        await sleep(100)
+      }
       try {
-        child.kill('SIGKILL')
+        process.kill(ownerPid, 0)
+        process.kill(ownerPid, 'SIGKILL')
       } catch {}
     }
+    this.currentUrl = null
+    this.attached = false
+    await rm(this.statePath, { force: true }).catch(() => {})
   }
 }
 

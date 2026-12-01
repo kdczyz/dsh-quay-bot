@@ -222,6 +222,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     }
     const challenge = sessions.consumeChallenge(nonce, kid)
     if (!challenge) return deny(res, 401, 'challenge_expired')
+    keys.reload()
     const identity = keys.identityById(kid) ?? keys.identity
     const proofBuffer = unb64u(proof)
     let matched = null
@@ -543,7 +544,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
         return
       }
-      await bridgePlainWebSocket(req, socket, head, `${url.pathname}${url.search}`)
+      await bridgePlainWebSocket(req, socket, head, `${url.pathname}${url.search}`, plain)
       return
     }
     if (url.pathname !== `${E2E_PREFIX}/ws`) {
@@ -637,6 +638,10 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
           return
         }
       }
+      if (closed) {
+        try { upstreamWs?.close(1000, 'relay closed') } catch {}
+        return
+      }
       upstreamWs.on('message', (payload, isText) => {
         if (closed) return
         sendData(isText ? 0x1 : 0x2, payload)
@@ -710,7 +715,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
   }
 
   /** App / 明文通道的 WS 直通：cookie 注入后把帧原样搬运，不做 L7 解析。 */
-  async function bridgePlainWebSocket(req, socket, head, pathQuery) {
+  async function bridgePlainWebSocket(req, socket, head, pathQuery, plainEntry = null) {
     const plainMaxPayload = Math.max(config.proxy.maxBodyBytes ?? 64 * 1024 * 1024, config.e2e.maxFrameBytes)
     const client = acceptUpgrade(req, socket, head, { maxPayload: plainMaxPayload })
     if (!client) return
@@ -722,6 +727,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     const shutdown = (code = 1000, reason = 'relay closed') => {
       if (closed) return
       closed = true
+      plainEntry?.sockets?.delete(shutdown)
       try {
         upstreamWs?.close(code, reason)
       } catch {}
@@ -729,6 +735,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         client.close(code, reason)
       } catch {}
     }
+    plainEntry?.sockets?.add(shutdown)
     client.on('message', (payload, isText) => {
       if (closed) return
       if (!upstreamWs) {
@@ -766,6 +773,10 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         shutdown(1011, 'upstream failed')
         return
       }
+    }
+    if (closed) {
+      try { upstreamWs?.close(1000, 'relay closed') } catch {}
+      return
     }
     stats.ws += 1
     upstreamWs.on('message', (payload, isText) => {
@@ -956,7 +967,14 @@ code{background:#22222a;padding:2px 6px;border-radius:6px;color:#cfcfe6}
       return deny(res, 401, looksEncrypted ? 'e2e_link_requires_browser' : 'bad_token')
     }
     const sid = b64u(newSessionId())
-    plainSessions.set(sid, { sid, createdAt: Date.now(), expiresAt: Date.now() + sessions_ttl, channel: viaApp ? 'app' : 'legacy' })
+    plainSessions.set(sid, {
+      sid,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + sessions_ttl,
+      channel: viaApp ? 'app' : 'legacy',
+      token: viaApp ? token : null,
+      sockets: new Set(),
+    })
     res.setHeader('set-cookie', [
       `${PLAIN_COOKIE}=${sid}; ${cookieAttributes(req, Math.floor(sessions_ttl / 1000))}`,
       // 清除可能残留的旧 E2E 会话 cookie，避免浏览器切到明文 ?token= 通道后仍被注入 shim.js
@@ -991,6 +1009,24 @@ code{background:#22222a;padding:2px 6px;border-radius:6px;color:#cfcfe6}
         aadExtra: Buffer.from('s2c'),
       })
       return session.ws.sendBinary(frame)
+    },
+    /** 吊销明文/App 直连会话并断开其活跃 WS（令牌轮换后旧设备必须重新扫码；保留已用新令牌登录的会话）。 */
+    revokePlainSessions(channel = null, { keepToken = null } = {}) {
+      let revoked = 0
+      for (const [sid, entry] of plainSessions.entries()) {
+        if (channel && entry.channel !== channel) continue
+        if (keepToken && entry.token && entry.token === keepToken) continue
+        plainSessions.delete(sid)
+        revoked += 1
+        if (entry.sockets) {
+          for (const closeSocket of [...entry.sockets]) {
+            try {
+              closeSocket(4001, 'token rotated')
+            } catch {}
+          }
+        }
+      }
+      return revoked
     },
     close() {
       return new Promise((resolve) => {

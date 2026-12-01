@@ -11,7 +11,7 @@
   dsh-remote doctor                       自检
  */
 import { spawn } from 'node:child_process'
-import { closeSync, existsSync, openSync } from 'node:fs'
+import { closeSync, existsSync, openSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -77,7 +77,7 @@ async function cmdUp() {
     const logFile = join(config.logs.dir, 'relay.log')
     const out = openSync(logFile, 'a')
     const scriptPath = fileURLToPath(import.meta.url)
-    const childEnv = process.versions?.electron
+    const childEnv = (process.versions?.electron || process.env.ELECTRON_RUN_AS_NODE)
       ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
       : process.env
     let child
@@ -307,7 +307,11 @@ async function cmdRotate() {
     const token = keyring.rotateAppToken()
     const runtime = readRuntime()
     const base = runtime?.publicUrl ?? config.proxy.publicUrl
-    console.log(token ? `${base}/?token=${token}` : '(隧道未就绪)')
+    const nextAppLink = base && token ? `${String(base).replace(/\/+$/, '')}/?token=${token}` : null
+    if (runtime && nextAppLink) {
+      writeJsonAtomic(runtimePath, { ...runtime, appLink: nextAppLink })
+    }
+    console.log(nextAppLink ?? '(隧道未就绪)')
     return
   }
   if (flags.has('--identity')) {
@@ -318,7 +322,12 @@ async function cmdRotate() {
   const next = keyring.rotatePsk(Date.now(), { force: true })
   console.log(`PSK 已轮换: kid=${next.kid}, 旧密钥进入 ${config.tokens.graceMinutes} 分钟宽限`)
   const runtime = readRuntime()
-  if (runtime?.publicUrl) console.log(`新链接: ${keyring.link(runtime.publicUrl)}（长驻进程会在 60s 内装载并推送）`)
+  if (runtime?.publicUrl) {
+    const nextLink = keyring.link(runtime.publicUrl)
+    writeJsonAtomic(runtimePath, { ...runtime, link: nextLink, pskKid: next.kid })
+    writeFileSync(linkPath, `${nextLink}\n`, { mode: 0o600 })
+    console.log(`新链接: ${nextLink}（长驻进程会自动装载并推送）`)
+  }
 }
 
 async function cmdDoctor() {

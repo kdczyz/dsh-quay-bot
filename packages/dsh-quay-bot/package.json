@@ -25,7 +25,7 @@
     "dsh": ">=0.2.2-rc.3"
   },
   "scripts": {
-    "test": "node test/host.test.mjs && node test/isolation.test.mjs && node test/governance-channels.test.mjs && node test/screen.test.mjs && node test/mac-vm.test.mjs && node test/avatar.test.mjs && node test/artifacts.test.mjs && node test/routines.test.mjs && node test/transcript.test.mjs && node test/live.test.mjs && node test/session-log.test.mjs && node test/context-text.test.mjs && node test/memory-reflection.test.mjs && node test/qr.test.mjs && node test/remote.test.mjs",
+    "test": "node test/host.test.mjs && node test/isolation.test.mjs && node test/governance-channels.test.mjs && node test/screen.test.mjs && node test/mac-vm.test.mjs && node test/avatar.test.mjs && node test/artifacts.test.mjs && node test/routines.test.mjs && node test/transcript.test.mjs && node test/live.test.mjs && node test/session-log.test.mjs && node test/context-text.test.mjs && node test/memory-reflection.test.mjs && node test/qr.test.mjs && node test/remote.test.mjs && node --test remote/test/*.test.mjs",
     "doctor": "node bin/doctor.mjs"
   },
   "bin": {
@@ -49,6 +49,9 @@
     "!botscreen/**/__pycache__/**",
     "!botscreen/**/*.pyc",
     "builtin-skills/**/*",
+    "remote/bin/**/*",
+    "remote/src/**/*",
+    "remote/package.json",
     "vendor/**/*",
     "vault/**/*",
     "host/**/*.js",

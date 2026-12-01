@@ -615,6 +615,9 @@ window.__ModuleLoader__.load({
         'remote.rotated': 'Key rotated, old link expires after the grace window',
         'remote.stop': 'Stop mapping',
         'remote.start': 'Start mapping',
+        'remote.restart': 'Restart mapping',
+        'remote.restarting': 'Restarting gateway and tunnel…',
+        'remote.tunnelNotReady': 'Cloudflare tunnel is not connected yet. Click "Restart mapping" or check VPN/proxy settings.',
         'remote.close': 'Close',
         'remote.notRunning': 'The gateway is not running yet.',
         'remote.failed': 'Gateway command failed',
@@ -1228,6 +1231,9 @@ window.__ModuleLoader__.load({
         'remote.rotated': '密钥已轮换，旧链接在宽限期后失效',
         'remote.stop': '停止映射',
         'remote.start': '启动映射',
+        'remote.restart': '重启映射',
+        'remote.restarting': '正在重启网关与隧道…',
+        'remote.tunnelNotReady': 'Cloudflare 隧道尚未连通，请点击「重启映射」或检查 VPN / 代理设置。',
         'remote.close': '关闭',
         'remote.notRunning': '网关尚未启动。',
         'remote.failed': '网关命令失败',
@@ -10529,7 +10535,22 @@ window.__ModuleLoader__.load({
               const next = await hostCommand('remote.rotateApp')
               setData(next)
               if (next && next.rotated) flash(t('remote.rotatedApp'))
+              else if (next && next.error === 'tunnel-not-ready') setError(t('remote.tunnelNotReady'))
               else if (next && next.error === 'app-bridge-disabled') setError(t('remote.appDisabled'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const restart = async () => {
+            setError('')
+            setBusy(t('remote.restarting'))
+            try {
+              const next = await hostCommand('remote.up', { restart: true })
+              setData(next)
+              syncRemoteError(next)
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
             } finally {
@@ -10562,6 +10583,9 @@ window.__ModuleLoader__.load({
             }
           }
 
+          const tunnelState = data && data.tunnel ? data.tunnel.state : null
+          const tunnelBroken = Boolean(data && data.running && tunnelState && (tunnelState === 'backoff' || tunnelState === 'error' || tunnelState === 'exited'))
+
           const chips = []
           if (data) {
             chips.push(h('span', { className: 'bm-remote-chip', 'data-ok': data.running ? 'true' : 'false' },
@@ -10571,7 +10595,13 @@ window.__ModuleLoader__.load({
                 data.healthy ? t('remote.healthy') : t('remote.unhealthy')))
             }
             if (data.tunnel && data.tunnel.mode) {
-              chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.tunnel')}: ${data.tunnel.mode} · ${data.tunnel.state || '-'}`))
+              const tunnelOk = data.tunnel.mode === 'none' || (data.tunnel.state === 'running' && Boolean(data.tunnel.url || data.publicUrl))
+              const protoPart = data.tunnel.protocol && data.tunnel.protocol !== 'auto' ? ` (${data.tunnel.protocol})` : ''
+              const retryPart = data.tunnel.restarts > 0 && !tunnelOk ? ` · #${data.tunnel.restarts}` : ''
+              chips.push(h('span', {
+                className: 'bm-remote-chip',
+                'data-ok': data.running ? (tunnelOk ? 'true' : 'false') : undefined,
+              }, `${t('remote.tunnel')}: ${data.tunnel.mode}${protoPart} · ${data.tunnel.state || '-'}${retryPart}`))
             }
             if (data.pid) chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.pid')}: ${data.pid}`))
           }
@@ -10581,9 +10611,11 @@ window.__ModuleLoader__.load({
           const emptyMessage = busy
             || (isStopped
               ? t('remote.stopped')
-              : (data && data.running && !data.appLink
-                ? t('remote.starting')
-                : (error ? t('remote.failed') : t('remote.starting'))))
+              : (tunnelBroken
+                ? t('remote.tunnelNotReady')
+                : (data && data.running && !data.appLink
+                  ? t('remote.tunnelStarting')
+                  : (error ? t('remote.failed') : t('remote.starting')))))
 
           const setupPane = h('div', { className: 'bm-remote-setup' },
             h('div', { className: 'bm-remote-setup-title' }, t('remote.setupTitle')),
@@ -10649,6 +10681,9 @@ window.__ModuleLoader__.load({
                 }, t('remote.copyApp')),
                 h('button', { type: 'button', className: 'bm-remote-btn', onClick: () => load(false), disabled: Boolean(busy) }, t('remote.refresh')),
                 h('button', { type: 'button', className: 'bm-remote-btn', onClick: rotateApp, disabled: Boolean(busy) || !(data && data.appLink) }, t('remote.rotateApp')),
+                data && data.running && !data.appLink && !needsCloudflared
+                  ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-primary': 'true', onClick: restart, disabled: Boolean(busy) }, t('remote.restart'))
+                  : null,
                 data && data.running
                   ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-danger': 'true', onClick: stop, disabled: Boolean(busy) }, t('remote.stop'))
                   : h('button', {

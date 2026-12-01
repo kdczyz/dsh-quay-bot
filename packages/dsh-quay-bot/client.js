@@ -587,6 +587,16 @@ window.__ModuleLoader__.load({
         'remote.subtitle': 'Publish this DSH gateway through a Cloudflare tunnel with end-to-end encryption.',
         'remote.appSubtitle': 'Publish this DSH gateway through a Cloudflare tunnel; scan the QR below with public-bot to connect.',
         'remote.starting': 'Starting the gateway…',
+        'remote.tunnelStarting': 'Connecting Cloudflare tunnel…',
+        'remote.setupTitle': 'Download cloudflared (first-time setup)',
+        'remote.setupDesc': 'cloudflared was not found on this machine (~15 MB, one-time download). Choose a download source to continue:',
+        'remote.sourceMirror': 'China Mirror',
+        'remote.sourceMirrorDesc': 'cdn.gh-proxy.com / hk.gh-proxy.com / ghfast.top (recommended in Mainland China)',
+        'remote.sourceOfficial': 'GitHub Official',
+        'remote.sourceOfficialDesc': 'github.com/cloudflare/cloudflared (recommended overseas or with proxy)',
+        'remote.downloadAndStart': 'Download & Start',
+        'remote.downloadingMirror': 'Downloading cloudflared from China mirror and starting tunnel…',
+        'remote.downloadingOfficial': 'Downloading cloudflared from GitHub official and starting tunnel…',
         'remote.rotating': 'Rotating the access key…',
         'remote.running': 'Online',
         'remote.stopped': 'Offline',
@@ -614,6 +624,10 @@ window.__ModuleLoader__.load({
         'remote.rotate': 'Rotate key',
         'remote.rotated': 'Key rotated, old link expires after the grace window',
         'remote.stop': 'Stop mapping',
+        'remote.start': 'Start mapping',
+        'remote.restart': 'Restart mapping',
+        'remote.restarting': 'Restarting gateway and tunnel…',
+        'remote.tunnelNotReady': 'Cloudflare tunnel is not connected yet. Click "Restart mapping" or check VPN/proxy settings.',
         'remote.close': 'Close',
         'remote.notRunning': 'The gateway is not running yet.',
         'remote.failed': 'Gateway command failed',
@@ -1196,6 +1210,16 @@ window.__ModuleLoader__.load({
         'remote.subtitle': '把本机 DSH 网关通过 Cloudflare 隧道发布出去，链路端到端加密。',
         'remote.appSubtitle': '把本机 DSH 网关通过 Cloudflare 隧道发布出去；用 public-bot 扫下方二维码即可连接。',
         'remote.starting': '正在启动网关…',
+        'remote.tunnelStarting': '正在建立 Cloudflare 隧道…',
+        'remote.setupTitle': '首次使用需下载 cloudflared 隧道组件',
+        'remote.setupDesc': '本机尚未安装 cloudflared（约 15 MB，仅首次需要下载）。请选择下载源：',
+        'remote.sourceMirror': '中国大陆镜像源',
+        'remote.sourceMirrorDesc': 'cdn.gh-proxy.com / hk.gh-proxy.com / ghfast.top（国内网络推荐）',
+        'remote.sourceOfficial': 'GitHub 官方源',
+        'remote.sourceOfficialDesc': 'github.com/cloudflare/cloudflared（海外网络或已开代理推荐）',
+        'remote.downloadAndStart': '下载并启动',
+        'remote.downloadingMirror': '正在从中国大陆镜像源下载 cloudflared 并启动隧道…',
+        'remote.downloadingOfficial': '正在从 GitHub 官方源下载 cloudflared 并启动隧道…',
         'remote.rotating': '正在轮换访问密钥…',
         'remote.running': '在线',
         'remote.stopped': '未启动',
@@ -1223,6 +1247,10 @@ window.__ModuleLoader__.load({
         'remote.rotate': '轮换密钥',
         'remote.rotated': '密钥已轮换，旧链接在宽限期后失效',
         'remote.stop': '停止映射',
+        'remote.start': '启动映射',
+        'remote.restart': '重启映射',
+        'remote.restarting': '正在重启网关与隧道…',
+        'remote.tunnelNotReady': 'Cloudflare 隧道尚未连通，请点击「重启映射」或检查 VPN / 代理设置。',
         'remote.close': '关闭',
         'remote.notRunning': '网关尚未启动。',
         'remote.failed': '网关命令失败',
@@ -1422,6 +1450,18 @@ window.__ModuleLoader__.load({
 .bm-remote-btn:disabled { opacity: 0.5; cursor: default; }
 .bm-remote-toast { font-size: 11.5px; color: #16a34a; margin-left: auto; }
 .bm-remote-empty { padding: 24px 8px; text-align: center; font-size: 12.5px; color: var(--dsw-alias-label-secondary, #9b9ba4); }
+.bm-remote-setup { display: flex; flex-direction: column; gap: 12px; padding: 4px 0; }
+.bm-remote-setup-title { font-size: 13.5px; font-weight: 600; color: var(--dsw-alias-label-primary, #e8e8ec); }
+.bm-remote-setup-desc { font-size: 12px; line-height: 17px; color: var(--dsw-alias-label-secondary, #9b9ba4); }
+.bm-remote-source-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.bm-remote-source-card { appearance: none; text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 11px 12px;
+  border-radius: 10px; border: 1px solid var(--dsw-alias-border-l2, #2a2a31); background: var(--dsw-alias-bg-layer-1, #1d1d24);
+  cursor: pointer; color: var(--dsw-alias-label-primary, #e8e8ec); transition: border-color .15s, background .15s; }
+.bm-remote-source-card:hover { background: var(--dsw-alias-interactive-bg-hover, #26262f); }
+.bm-remote-source-card[data-selected='true'] { border-color: #4d6bfe; box-shadow: inset 0 0 0 1px #4d6bfe; }
+.bm-remote-source-name { font-size: 13px; font-weight: 600; }
+.bm-remote-source-sub { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary, #9b9ba4); word-break: break-word; }
+.bm-remote-setup-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
     `
 
     const CSS = `
@@ -10882,6 +10922,7 @@ window.__ModuleLoader__.load({
           const [busy, setBusy] = useState('')
           const [error, setError] = useState('')
           const [toast, setToast] = useState('')
+          const [downloadSource, setDownloadSource] = useState('mirror')
           const toastTimer = useRef(null)
 
           const flash = (message) => {
@@ -10891,14 +10932,56 @@ window.__ModuleLoader__.load({
           }
           useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current) }, [])
 
-          const load = async (ensure = false) => {
+          const syncRemoteError = (next) => {
+            if (!next) return
+            if (next.appLink) {
+              setError('')
+              return
+            }
+            if (next.cloudflared && next.cloudflared.needsDownload) {
+              setError('')
+              return
+            }
+            const tunnelErr = next.tunnel && next.tunnel.lastError
+            if (tunnelErr) {
+              setError(String(tunnelErr))
+              return
+            }
             setError('')
-            setBusy(ensure ? t('remote.starting') : '')
+          }
+
+          const load = async (ensure = false, { silent = false } = {}) => {
+            if (!silent) {
+              setError('')
+              setBusy(ensure ? t('remote.starting') : '')
+            }
             try {
               let next = await hostRequest('remote')
-              if (ensure && (!next.running || !next.healthy)) next = await hostCommand('remote.up')
+              if (next && next.cloudflared && next.cloudflared.source) {
+                setDownloadSource(next.cloudflared.source === 'official' ? 'official' : 'mirror')
+              }
+              const needsDownload = Boolean(next && next.cloudflared && next.cloudflared.needsDownload)
+              // 首次未安装 cloudflared 时不静默自动下载，先让用户手动选择国内镜像源或官方源
+              if (ensure && !needsDownload && (!next.running || !next.healthy || !next.appLink)) {
+                setData(next)
+                next = await hostCommand('remote.up')
+              }
               setData(next)
-              if (!next.appLink) setError(t('remote.appDisabled'))
+              syncRemoteError(next)
+            } catch (failure) {
+              if (!silent) setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              if (!silent) setBusy('')
+            }
+          }
+
+          const downloadAndStart = async () => {
+            setError('')
+            setBusy(downloadSource === 'official' ? t('remote.downloadingOfficial') : t('remote.downloadingMirror'))
+            try {
+              const next = await hostCommand('remote.up', { source: downloadSource })
+              setData(next)
+              syncRemoteError(next)
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
             } finally {
@@ -10907,6 +10990,14 @@ window.__ModuleLoader__.load({
           }
 
           useEffect(() => { void load(true) }, [])
+          useEffect(() => {
+            if (!data || !data.running || data.appLink) return undefined
+            if (data.cloudflared && data.cloudflared.needsDownload) return undefined
+            const timer = window.setInterval(() => {
+              void load(false, { silent: true })
+            }, 1500)
+            return () => window.clearInterval(timer)
+          }, [data && data.running, data && data.appLink, data && data.cloudflared && data.cloudflared.needsDownload])
           useEffect(() => {
             const onKey = (event) => { if (event.key === 'Escape') onClose() }
             window.addEventListener('keydown', onKey)
@@ -10920,7 +11011,22 @@ window.__ModuleLoader__.load({
               const next = await hostCommand('remote.rotateApp')
               setData(next)
               if (next && next.rotated) flash(t('remote.rotatedApp'))
+              else if (next && next.error === 'tunnel-not-ready') setError(t('remote.tunnelNotReady'))
               else if (next && next.error === 'app-bridge-disabled') setError(t('remote.appDisabled'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const restart = async () => {
+            setError('')
+            setBusy(t('remote.restarting'))
+            try {
+              const next = await hostCommand('remote.up', { restart: true })
+              setData(next)
+              syncRemoteError(next)
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
             } finally {
@@ -10953,6 +11059,9 @@ window.__ModuleLoader__.load({
             }
           }
 
+          const tunnelState = data && data.tunnel ? data.tunnel.state : null
+          const tunnelBroken = Boolean(data && data.running && tunnelState && (tunnelState === 'backoff' || tunnelState === 'error' || tunnelState === 'exited'))
+
           const chips = []
           if (data) {
             chips.push(h('span', { className: 'bm-remote-chip', 'data-ok': data.running ? 'true' : 'false' },
@@ -10962,10 +11071,58 @@ window.__ModuleLoader__.load({
                 data.healthy ? t('remote.healthy') : t('remote.unhealthy')))
             }
             if (data.tunnel && data.tunnel.mode) {
-              chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.tunnel')}: ${data.tunnel.mode} · ${data.tunnel.state || '-'}`))
+              const tunnelOk = data.tunnel.mode === 'none' || (data.tunnel.state === 'running' && Boolean(data.tunnel.url || data.publicUrl))
+              const protoPart = data.tunnel.protocol && data.tunnel.protocol !== 'auto' ? ` (${data.tunnel.protocol})` : ''
+              const retryPart = data.tunnel.restarts > 0 && !tunnelOk ? ` · #${data.tunnel.restarts}` : ''
+              chips.push(h('span', {
+                className: 'bm-remote-chip',
+                'data-ok': data.running ? (tunnelOk ? 'true' : 'false') : undefined,
+              }, `${t('remote.tunnel')}: ${data.tunnel.mode}${protoPart} · ${data.tunnel.state || '-'}${retryPart}`))
             }
             if (data.pid) chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.pid')}: ${data.pid}`))
           }
+
+          const needsCloudflared = Boolean(data && data.cloudflared && data.cloudflared.needsDownload)
+          const isStopped = Boolean(data && !data.running && !busy && !needsCloudflared)
+          const emptyMessage = busy
+            || (isStopped
+              ? t('remote.stopped')
+              : (tunnelBroken
+                ? t('remote.tunnelNotReady')
+                : (data && data.running && !data.appLink
+                  ? t('remote.tunnelStarting')
+                  : (error ? t('remote.failed') : t('remote.starting')))))
+
+          const setupPane = h('div', { className: 'bm-remote-setup' },
+            h('div', { className: 'bm-remote-setup-title' }, t('remote.setupTitle')),
+            h('div', { className: 'bm-remote-setup-desc' }, t('remote.setupDesc')),
+            h('div', { className: 'bm-remote-source-grid' },
+              h('button', {
+                type: 'button',
+                className: 'bm-remote-source-card',
+                'data-selected': downloadSource === 'mirror' ? 'true' : 'false',
+                disabled: Boolean(busy),
+                onClick: () => setDownloadSource('mirror'),
+              },
+                h('span', { className: 'bm-remote-source-name' }, t('remote.sourceMirror')),
+                h('span', { className: 'bm-remote-source-sub' }, t('remote.sourceMirrorDesc'))),
+              h('button', {
+                type: 'button',
+                className: 'bm-remote-source-card',
+                'data-selected': downloadSource === 'official' ? 'true' : 'false',
+                disabled: Boolean(busy),
+                onClick: () => setDownloadSource('official'),
+              },
+                h('span', { className: 'bm-remote-source-name' }, t('remote.sourceOfficial')),
+                h('span', { className: 'bm-remote-source-sub' }, t('remote.sourceOfficialDesc')))),
+            h('div', { className: 'bm-remote-setup-actions' },
+              h('button', {
+                type: 'button',
+                className: 'bm-remote-btn',
+                'data-primary': 'true',
+                disabled: Boolean(busy),
+                onClick: downloadAndStart,
+              }, t('remote.downloadAndStart'))))
 
           const appPane = data && data.appLink
             ? h('div', { className: 'bm-remote-pane' },
@@ -10976,7 +11133,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'bm-remote-hint' }, t('remote.appLabel')),
               h('div', { className: 'bm-remote-link' }, data.appLink),
               h('div', { className: 'bm-remote-hint' }, t('remote.appHint')))
-            : h('div', { className: 'bm-remote-empty' }, busy || t('remote.appDisabled'))
+            : (needsCloudflared ? setupPane : h('div', { className: 'bm-remote-empty' }, emptyMessage))
 
           const dialog = h('div', {
             className: 'bm-modal-backdrop bm-remote-backdrop',
@@ -11000,7 +11157,18 @@ window.__ModuleLoader__.load({
                 }, t('remote.copyApp')),
                 h('button', { type: 'button', className: 'bm-remote-btn', onClick: () => load(false), disabled: Boolean(busy) }, t('remote.refresh')),
                 h('button', { type: 'button', className: 'bm-remote-btn', onClick: rotateApp, disabled: Boolean(busy) || !(data && data.appLink) }, t('remote.rotateApp')),
-                h('button', { type: 'button', className: 'bm-remote-btn', 'data-danger': 'true', onClick: stop, disabled: Boolean(busy) || !(data && data.running) }, t('remote.stop')),
+                data && data.running && !data.appLink && !needsCloudflared
+                  ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-primary': 'true', onClick: restart, disabled: Boolean(busy) }, t('remote.restart'))
+                  : null,
+                data && data.running
+                  ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-danger': 'true', onClick: stop, disabled: Boolean(busy) }, t('remote.stop'))
+                  : h('button', {
+                    type: 'button',
+                    className: 'bm-remote-btn',
+                    'data-primary': 'true',
+                    onClick: () => (needsCloudflared ? downloadAndStart() : load(true)),
+                    disabled: Boolean(busy),
+                  }, t('remote.start')),
                 toast ? h('span', { className: 'bm-remote-toast' }, toast) : null)))
 
           // 侧边栏存在 transform 祖先，fixed 定位会被拽回；挂到 body 才是真正的全屏浮层

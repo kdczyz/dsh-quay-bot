@@ -311,3 +311,31 @@ test('App 直连 token 无效时 401', async () => {
   const body = await response.json()
   assert.equal(body.error, 'bad_token')
 })
+
+test('App 令牌轮换后 revokePlainSessions 立即吊销既有 App cookie 与 WS 连接', async () => {
+  const oldToken = keys.appToken()
+  const exchange = await fetch(`${base}/?token=${oldToken}`, { redirect: 'manual' })
+  assert.equal(exchange.status, 303)
+  const cookie = (exchange.headers.get('set-cookie') ?? '').split(';')[0]
+  const ws = await connectWebSocket(`${base.replace('http://', 'ws://')}/api/remote.mux`, {
+    headers: { cookie, origin: base },
+  })
+  let wsClosed = false
+  ws.on('close', () => { wsClosed = true })
+
+  try {
+    keys.rotateAppToken()
+    const revoked = edge.revokePlainSessions('app')
+    assert.equal(revoked >= 1, true)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(wsClosed, true, 'existing app WS connection must be closed on token rotation')
+
+    const afterHttp = await fetch(`${base}/api/echo`, { headers: { cookie } })
+    assert.equal(afterHttp.status, 401, 'old app cookie must be rejected immediately after revocation')
+
+    const oldTokenRetry = await fetch(`${base}/?token=${oldToken}`, { redirect: 'manual' })
+    assert.equal(oldTokenRetry.status, 401, 'old app token must be rejected immediately')
+  } finally {
+    try { ws.close(1000, 'cleanup') } catch {}
+  }
+})

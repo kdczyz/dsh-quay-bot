@@ -238,6 +238,7 @@ export function apply(ctx) {
   ctx.effect(() => async () => { await memoryReflector.shutdown() }, 'botmode: memory reflection shutdown')
   ctx.effect(() => () => { void memory.shutdown() }, 'botmode: memory hub shutdown')
   ctx.effect(() => () => mcp.dispose(), 'botmode: mcp registry shutdown')
+  ctx.effect(() => async () => { await api.remote?.dispose?.() }, 'botmode: remote gateway shutdown')
   ctx.effect(() => installPurgeHungGuard(), 'botmode: purge hung-prompt isolation')
   ctx.effect(() => installSessionAndWorkspaceIsolation(ctx, store, ready, logger), 'botmode: session & workspace sidebar isolation')
 

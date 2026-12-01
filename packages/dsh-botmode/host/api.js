@@ -1422,7 +1422,10 @@ export class BotApi {
       case 'approval.decide': return this.approvals.decide(stringOr(payload.approvalId), stringOr(payload.decision))
       case 'question.decide': return this.approvals.decideQuestion(stringOr(payload.questionId), payload.answers)
       case 'remote.status': return this.remote.status({ qr: payload?.qr !== false })
-      case 'remote.up': return this.remote.up({ source: stringOr(payload?.source) || undefined })
+      case 'remote.up': return this.remote.up({
+        source: stringOr(payload?.source) || undefined,
+        restart: Boolean(payload?.restart),
+      })
       case 'remote.installCloudflared': return this.remote.installCloudflared(stringOr(payload?.source) || 'mirror')
       case 'remote.rotate': return this.remote.rotate()
       case 'remote.rotateApp': return this.remote.rotateApp()

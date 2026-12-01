@@ -15,7 +15,7 @@ import { createEdge } from './proxy.mjs'
 import { Tunnel } from './tunnel.mjs'
 import { ensureDir, httpRequest, writeJsonAtomic } from './util.mjs'
 
-export async function startSupervisor({ config, logger }) {
+export async function startSupervisor({ config, logger, registerSignals = true }) {
   assertConfig(config)
   ensureDir(config.stateDir)
   ensureDir(config.logs.dir)
@@ -81,36 +81,58 @@ export async function startSupervisor({ config, logger }) {
     },
     onState: (state) => {
       runtime.tunnelState = state
+      // 隧道断开 / 退避且当前无有效公网地址时，立即清空旧 publicUrl，避免继续暴露已失效的缓存链接
+      if (state !== 'running' && state !== 'disabled' && !tunnel.currentUrl) {
+        runtime.publicUrl = null
+      }
       persist()
     },
   })
 
   let rotationTimer = null
+  let keyringWatchTimer = null
   let renewTimer = null
 
+  const syncKeyringChanges = ({ checkScheduled = false } = {}) => {
+    keys.reload()
+    if (config.proxy.appBridge && runtime.publicUrl) {
+      const appLink = keys.appLink(runtime.publicUrl)
+      if (appLink !== runtime.appLink) {
+        const revoked = edge.revokePlainSessions?.('app', { keepToken: keys.appToken() }) ?? 0
+        runtime.appLink = appLink
+        persist()
+        logger.info('app link rotated', { appLink, revokedSessions: revoked })
+      }
+    }
+    const next = checkScheduled ? keys.rotatePsk() : keys.activePsk()
+    if (next && next.kid !== runtime.pskKid) {
+      // 推送新 PSK：WS 在线会话立即收到，HTTP 会话在下一次响应元数据里收到
+      for (const session of sessions.all()) {
+        sessions.setRenewal(session, next)
+        edge.pushRenewal(session, { kid: next.kid, psk: next.psk })
+      }
+      persist()
+      logger.info('psk rotated and pushed', { kid: next.kid, sessions: sessions.size })
+    }
+    if (checkScheduled) {
+      keys.rotateRelayIdentityIfDue()
+    }
+  }
+
   const startRotation = () => {
+    // 轻量 mtime 监听：外部或 Host 进程内轮换 keyring.json 后 1.5s 内即刻装载并吊销旧会话，不再苦等 60s
+    keyringWatchTimer = setInterval(() => {
+      try {
+        syncKeyringChanges({ checkScheduled: false })
+      } catch (error) {
+        logger.error('keyring watch failed', { error: String(error?.message ?? error) })
+      }
+    }, 1_500)
+    keyringWatchTimer.unref?.()
+
     rotationTimer = setInterval(() => {
       try {
-        keys.reload()
-        if (config.proxy.appBridge && runtime.publicUrl) {
-          const appLink = keys.appLink(runtime.publicUrl)
-          if (appLink !== runtime.appLink) {
-            runtime.appLink = appLink
-            persist()
-            logger.info('app link rotated', { appLink })
-          }
-        }
-        const next = keys.rotatePsk()
-        if (next && next.kid !== runtime.pskKid) {
-          // 推送新 PSK：WS 在线会话立即收到，HTTP 会话在下一次响应元数据里收到
-          for (const session of sessions.all()) {
-            sessions.setRenewal(session, next)
-            edge.pushRenewal(session, { kid: next.kid, psk: next.psk })
-          }
-          persist()
-          logger.info('psk rotated and pushed', { kid: next.kid, sessions: sessions.size })
-        }
-        keys.rotateRelayIdentityIfDue()
+        syncKeyringChanges({ checkScheduled: true })
       } catch (error) {
         logger.error('rotation failed', { error: String(error?.message ?? error) })
       }
@@ -134,13 +156,14 @@ export async function startSupervisor({ config, logger }) {
     renewTimer.unref?.()
   }
 
-  const shutdown = async (signal = 'manual') => {
+  const shutdown = async (signal = 'manual', { keepTunnel } = {}) => {
     logger.info('shutting down', { signal })
     if (existsSync(runtimePath)) rmSync(runtimePath, { force: true })
+    clearInterval(keyringWatchTimer)
     clearInterval(rotationTimer)
     clearInterval(renewTimer)
     try {
-      await tunnel.stop()
+      await tunnel.stop(keepTunnel === undefined ? {} : { keepProcess: keepTunnel })
     } catch {}
     try {
       upstream.stop()
@@ -154,13 +177,15 @@ export async function startSupervisor({ config, logger }) {
     logger.info('stopped')
   }
 
-  const onSignal = (signal) => {
-    shutdown(signal)
-      .catch((error) => logger.error('shutdown error', { error: String(error?.message ?? error) }))
-      .finally(() => process.exit(0))
+  if (registerSignals) {
+    const onSignal = (signal) => {
+      shutdown(signal)
+        .catch((error) => logger.error('shutdown error', { error: String(error?.message ?? error) }))
+        .finally(() => process.exit(0))
+    }
+    process.once('SIGINT', () => onSignal('SIGINT'))
+    process.once('SIGTERM', () => onSignal('SIGTERM'))
   }
-  process.once('SIGINT', () => onSignal('SIGINT'))
-  process.once('SIGTERM', () => onSignal('SIGTERM'))
 
   persist()
   try {

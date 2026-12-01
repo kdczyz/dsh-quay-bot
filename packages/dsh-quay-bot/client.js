@@ -128,6 +128,21 @@ window.__ModuleLoader__.load({
         'model.default': 'DSH default',
         'model.custom': 'Pinned',
         'model.unknown': 'not in the current catalog',
+        'model.select': 'Select model',
+        'model.search': 'Search models…',
+        'model.searchEmpty': 'No matching models.',
+        'model.followDefault': 'Follow DSH default',
+        'model.followDefaultSub': 'Follows DSH default ({model})',
+        'model.effort': 'Effort',
+        'model.effortDefault': 'Default',
+        'model.createDefaultNote': 'Every new Bot starts with the DSH default model. You can switch models anytime from the chat input box.',
+        'perm.label': 'Permission',
+        'perm.readOnly': 'Read Only',
+        'perm.readOnlyDesc': 'Inspect only; deny actions that require approval.',
+        'perm.workspaceWrite': 'Workspace Write',
+        'perm.workspaceWriteDesc': 'Write in workspace; ask approval for sensitive actions.',
+        'perm.fullAccess': 'Full access',
+        'perm.fullAccessDesc': 'Full access without approval prompts.',
         'pane.title': 'Bots',
         'pane.search': 'Search Bots',
         'pane.empty': 'No matching Bot',
@@ -722,6 +737,21 @@ window.__ModuleLoader__.load({
         'model.default': 'DSH 默认',
         'model.custom': '单独指定',
         'model.unknown': '不在当前模型目录里',
+        'model.select': '选择模型',
+        'model.search': '搜索模型…',
+        'model.searchEmpty': '没有匹配的模型',
+        'model.followDefault': '跟随 DSH 默认模型',
+        'model.followDefaultSub': '当前默认：{model}',
+        'model.effort': '推理等级',
+        'model.effortDefault': '默认',
+        'model.createDefaultNote': '所有新建 Bot 默认使用 DSH 默认模型，创建后可在聊天输入框随时切换指定模型。',
+        'perm.label': '权限',
+        'perm.readOnly': '仅可查看',
+        'perm.readOnlyDesc': '仅允许查看，拒绝需要审批的操作',
+        'perm.workspaceWrite': '工作区内修改',
+        'perm.workspaceWriteDesc': '在工作区内修改，敏感操作需审批确认',
+        'perm.fullAccess': '完全权限',
+        'perm.fullAccessDesc': '完全访问权限，自动执行操作且无需审批提示',
         'pane.title': 'Bot 会话',
         'pane.search': '搜索 Bot',
         'pane.empty': '没有匹配的 Bot',
@@ -1291,7 +1321,15 @@ window.__ModuleLoader__.load({
       if (!selection || !selection.reasoningEffort) return ''
       const entry = modelEntryOf(catalog, selection)
       const effort = entry && entry.reasoning ? entry.reasoning.efforts.find(item => item.id === selection.reasoningEffort) : undefined
-      return effort ? effort.name : selection.reasoningEffort
+      const raw = effort ? effort.name : selection.reasoningEffort
+      if (/^[a-z][a-z0-9_-]*$/.test(raw)) return raw.charAt(0).toUpperCase() + raw.slice(1)
+      return raw
+    }
+
+    function permissionPresetOf(approvalPolicy) {
+      if (approvalPolicy === 'always') return 'danger-full-access'
+      if (approvalPolicy === 'never') return 'read-only'
+      return 'workspace-write'
     }
 
     function modelVisionOf(catalog, selection) {
@@ -1715,12 +1753,51 @@ window.__ModuleLoader__.load({
         background: color-mix(in srgb, var(--dsw-alias-label-error) 8%, transparent);
         border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; }
       .bm-turn-notice { font-size: 11.5px; color: var(--dsw-alias-label-tertiary); }
-      .bm-compose { flex: none; border-top: 0.5px solid var(--dsw-alias-border-l2); padding: 10px 12px 12px;
-        display: flex; gap: 8px; align-items: flex-end; }
-      .bm-compose-col { flex-direction: column; align-items: stretch; }
-      .bm-compose-row { display: flex; gap: 8px; align-items: flex-end; width: 100%; }
-      .bm-compose-row textarea { flex: 1; }
-      .bm-attach-btn { flex: none; height: 34px; }
+      /* ---- Composer: official DSH card-style input (rounded, elevated) ---- */
+      .bm-compose { flex: none; padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 12px;
+        background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1));
+        border-radius: var(--dsw-radius-panel, 16px);
+        box-shadow: var(--dsw-elevation-soft, 0 1px 3px rgba(0,0,0,0.06));
+        border: 0.5px solid var(--dsw-alias-border-l2); position: relative; margin: 0 12px 12px; }
+      .bm-compose-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; width: 100%; }
+      .bm-compose-left { display: flex; align-items: center; gap: 12px; }
+      .bm-compose-right { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+      .bm-compose textarea { width: 100%; flex: 1 1 auto; resize: none; min-height: 24px; max-height: 120px;
+        font: inherit; font-size: 14px;
+        line-height: 24px; padding: 0; margin: 0; box-sizing: border-box; color: var(--dsw-alias-label-primary);
+        background: transparent; border: none; outline: none; display: block;
+        caret-color: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary));
+        overflow-y: auto; }
+      .bm-compose textarea::placeholder { color: var(--dsw-alias-label-caption); }
+      .bm-compose textarea:focus { outline: none; border: none; }
+      .bm-compose-scroll { display: block; width: 100%; min-width: 0; }
+      /* Clicking anywhere in the text row focuses the draft, like the official card. */
+      .bm-compose-scroll, .bm-compose-card { cursor: text; }
+      .bm-compose-card { display: flex; flex-direction: column; gap: 12px; }
+      .bm-compose-row, .bm-compose-row * { cursor: default; }
+      .bm-attach-btn { flex: none; width: 28px; height: 28px; padding: 0; border: none;
+        border-radius: 999px; background: var(--dsw-specific-selector, var(--dsw-alias-bg-layer-2));
+        color: var(--dsw-alias-label-primary); display: grid; place-items: center; cursor: pointer;
+        font-size: 18px; line-height: 1; }
+      .bm-attach-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-alias-bg-layer-3)); }
+      .bm-attach-btn:disabled { opacity: 0.5; cursor: default; }
+      .bm-send-btn { flex: none; width: 34px; height: 34px; padding: 0; border: none;
+        border-radius: 999px; background: var(--dsw-alias-button-info-fill, #3964FE);
+        color: var(--dsw-alias-label-on-color, #fff); display: grid; place-items: center; cursor: pointer;
+        transition: background-color 100ms ease; transform: translateY(-2px); }
+      .bm-send-btn:hover:not(:disabled) { background: var(--dsw-alias-button-info-hover, #5178FF); }
+      .bm-send-btn:disabled { opacity: 0.4; cursor: default; }
+      .bm-send-btn svg { width: 16px; height: 16px; }
+      .bm-stop-btn { flex: none; width: 34px; height: 34px; padding: 0; border: none;
+        border-radius: 999px; background: var(--dsw-alias-button-elevated-fill, var(--dsw-alias-bg-layer-2));
+        color: var(--dsw-alias-label-primary); display: grid; place-items: center; cursor: pointer;
+        font-size: 16px; line-height: 1; transform: translateY(-2px); }
+      .bm-stop-btn:hover { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-bg-layer-3)); }
+      .bm-mention-btn { flex: none; width: 28px; height: 28px; padding: 0; border: none;
+        border-radius: 999px; background: var(--dsw-specific-selector, var(--dsw-alias-bg-layer-2));
+        color: var(--dsw-alias-label-primary); display: grid; place-items: center; cursor: pointer;
+        font-weight: 700; font-size: 14px; line-height: 1; }
+      .bm-mention-btn:hover { background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-alias-bg-layer-3)); }
       .bm-attach-list { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
       .bm-attach-item { display: flex; align-items: center; gap: 7px; max-width: 240px; padding: 4px 6px 4px 4px;
         border-radius: 9px; background: var(--dsw-alias-bg-layer-1); border: 0.5px solid var(--dsw-alias-border-l2); }
@@ -1743,18 +1820,13 @@ window.__ModuleLoader__.load({
       .bm-drop-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
         font-size: 12px; color: var(--dsw-alias-brand-primary); pointer-events: none;
         background: color-mix(in srgb, var(--dsw-alias-bg-base) 72%, transparent); border-radius: inherit; }
-      .bm-compose { position: relative; }
       .bm-tool-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
       .bm-tool-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px;
         font-size: 10.5px; line-height: 16px; color: var(--dsw-alias-label-secondary);
         border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 999px;
         background: var(--dsw-alias-bg-layer-1); }
       .bm-msg-badge { margin-left: 6px; font-size: 10.5px; opacity: 0.7; }
-      .bm-compose textarea { flex: 1; resize: none; min-height: 34px; max-height: 160px; font: inherit; font-size: 13px;
-        line-height: 20px; padding: 7px 10px; box-sizing: border-box; color: var(--dsw-alias-label-primary);
-        background: var(--dsw-alias-bg-layer-1); border: 0.5px solid var(--dsw-alias-border-l2);
-        border-radius: var(--dsw-radius-md); }
-      .bm-compose textarea:focus { outline: none; border-color: var(--dsw-alias-border-selected); }
+
       .bm-chat-empty { margin: auto; text-align: center; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
       .bm-chat-error { margin: 0 16px 8px; }
       .bm-chat-tabs { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--dsw-radius-md);
@@ -1894,6 +1966,24 @@ window.__ModuleLoader__.load({
       .bm-file-icon { width: 32px; height: 32px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
         background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); color: var(--dsw-alias-brand-primary); font-weight: 700; font-size: 11px; flex: none; }
       .bm-inline-img { max-width: 100%; max-height: 320px; border-radius: 8px; border: 0.5px solid var(--dsw-alias-border-l2); margin: 4px 0; display: block; }
+      .bm-inline-media-link { display: inline-block; max-width: 100%; line-height: 0; margin: 4px 0; border-radius: 8px;
+        text-decoration: none; }
+      .bm-inline-media-link .bm-inline-img { margin: 0; }
+      .bm-inline-media-link:hover .bm-inline-img { border-color: var(--dsw-alias-border-selected); }
+      .bm-inline-video { max-width: 100%; max-height: 320px; border-radius: 8px; border: 0.5px solid var(--dsw-alias-border-l2); margin: 4px 0; display: block; }
+      .bm-inline-audio { display: block; margin: 4px 0; max-width: 100%; }
+      .bm-inline-file { display: inline-flex; align-items: center; gap: 8px; margin: 4px 0; padding: 6px 10px; max-width: 100%;
+        border-radius: 8px; border: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-card-fill);
+        color: var(--dsw-alias-label-primary); font-size: 12.5px; text-decoration: none; }
+      .bm-inline-file:hover { border-color: var(--dsw-alias-border-selected); }
+      .bm-inline-file-badge { flex: none; padding: 1px 6px; border-radius: 5px; font-size: 10px; font-weight: 700; line-height: 16px;
+        background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); color: var(--dsw-alias-brand-primary); }
+      .bm-inline-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-inline-link { color: var(--dsw-alias-brand-primary); text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
+      .bm-inline-link-file { color: var(--dsw-alias-label-primary); }
+      .bm-inline-code-link { text-decoration: none; cursor: pointer;
+        border-bottom: 1px dashed color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); }
+      .bm-inline-code-link:hover { color: var(--dsw-alias-brand-primary); }
       .bm-msg-streaming { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, var(--dsw-alias-border-l2)); }
       /* Colored @mention pill cards & upward @ Bot picker */
       .bm-mention-pill { --bm-mc: var(--dsw-alias-brand-primary); display: inline-flex; align-items: center; gap: 4px;
@@ -1907,10 +1997,8 @@ window.__ModuleLoader__.load({
       .bm-mention-rm { appearance: none; border: 0; background: transparent; color: inherit; opacity: 0.7;
         font: inherit; font-size: 13px; line-height: 1; padding: 0 0 0 2px; cursor: pointer; }
       .bm-mention-rm:hover { opacity: 1; }
-      .bm-compose-wrap { position: relative; flex: none; border-top: 0.5px solid var(--dsw-alias-border-l2); }
-      .bm-compose-wrap .bm-compose { border-top: 0; }
-      .bm-compose-mentions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px 0; }
-      .bm-mention-btn { flex: none; height: 34px; min-width: 34px; padding: 0 8px; font-weight: 700; font-size: 14px; }
+      .bm-compose-wrap { position: relative; flex: none; }
+      .bm-compose-mentions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 12px; }
       .bm-mention-pop { position: absolute; bottom: calc(100% + 6px); left: 12px; width: min(340px, calc(100% - 24px));
         max-height: 260px; overflow: auto; z-index: 45; border-radius: 11px; padding: 5px;
         border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-card-fill);
@@ -2281,6 +2369,182 @@ window.__ModuleLoader__.load({
       .bm-chat-dm .bm-chat-empty { margin: 40px auto; }
       .bm-chat-dm .bm-turn-error { max-width: none; }
       .bm-chat-dm .bm-turn-notice { font-size: 11.5px; color: var(--dsw-alias-label-tertiary); }
+
+      /* ---- DSH Full Visual Parity Overrides (Sidebar, Header, Chat Flow, Composer, Pickers, Right Rail) ---- */
+      .bm-page-split { background: var(--dsw-alias-bg-base); }
+      .bm-pane { width: 260px; background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
+        border-right: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2));
+        padding: 10px 8px 8px; gap: 6px; }
+      .bm-pane-head { padding: 2px 6px 4px; min-height: 30px; }
+      .bm-pane-title { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--dsw-alias-label-primary);
+        display: inline-flex; align-items: center; gap: 7px; }
+      .bm-new-bot-btn { appearance: none; width: 100%; height: 36px; padding: 0 12px; box-sizing: border-box;
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        border-radius: var(--dsw-radius-lg, 10px); border: 0.5px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-base, #fff); color: var(--dsw-alias-label-primary);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03); font: inherit; font-size: 13px; font-weight: 500;
+        cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease; flex: none; }
+      .bm-new-bot-btn:hover { background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-alias-bg-layer-2)); }
+      .bm-new-bot-btn svg { width: 15px; height: 15px; color: var(--dsw-alias-label-secondary); flex: none; }
+      .bm-pane .bm-search { background: transparent; border: 0.5px solid transparent; padding: 6px 10px;
+        font-size: 13px; border-radius: var(--dsw-radius-md, 8px);
+        transition: background-color 120ms ease, border-color 120ms ease; }
+      .bm-pane .bm-search:hover { background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-pane .bm-search:focus { background: var(--dsw-alias-bg-base, #fff); border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
+      .bm-pane .bm-section { font-size: 12px; line-height: 16px; font-weight: 400; text-transform: none;
+        letter-spacing: 0; color: var(--dsw-alias-label-tertiary); padding: 10px 8px 4px; }
+      .bm-pane .bm-section-add { font-size: 12px; border-radius: var(--dsw-radius-sm, 6px); padding: 2px 6px; }
+      .bm-pane .bm-section-add:hover { background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-pane .bm-frow { padding: 7px 10px; border-radius: var(--dsw-radius-md, 8px); gap: 9px;
+        transition: background-color 100ms ease; }
+      .bm-pane .bm-frow[data-active='true'] { background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-pane .bm-frow-name { font-size: 13px; line-height: 18px; font-weight: 500; }
+      .bm-pane .bm-frow-preview { font-size: 11.5px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
+      .bm-pane .bm-pane-foot { border-top: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2));
+        padding: 6px 2px 0; display: flex; gap: 4px; align-items: center; }
+      .bm-pane-foot-btn { appearance: none; border: 0; background: transparent; font: inherit;
+        font-size: 13px; line-height: 18px; height: 32px; padding: 0 10px; border-radius: var(--dsw-radius-md, 8px);
+        color: var(--dsw-alias-label-secondary); display: inline-flex; align-items: center; justify-content: center;
+        gap: 6px; cursor: pointer; flex: 1; white-space: nowrap; transition: background-color 100ms ease, color 100ms ease; }
+      .bm-pane-foot-btn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+      .bm-pane-foot-btn[data-active='true'] { background: var(--dsw-alias-interactive-bg-hover);
+        color: var(--dsw-alias-label-primary); font-weight: 500; }
+      .bm-pane-collapse { width: 28px; height: 28px; border-radius: var(--dsw-radius-sm, 6px);
+        color: var(--dsw-alias-label-secondary); }
+
+      /* Center conversation column: DSH ConversationRoot parity */
+      .bm-chat-dm { background: var(--dsw-alias-bg-base);
+        --dsh-chat-content-width: var(--dsh-chat-user-width, clamp(680px, 64%, 920px));
+        --dsh-composer-card-max-width: calc(var(--dsh-chat-content-width) + 32px); }
+      .bm-chat-dm .bm-chat-head { min-height: 48px; padding: 8px 20px; gap: 10px; box-sizing: border-box;
+        border-bottom: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2));
+        background: var(--dsw-alias-bg-base); }
+      .bm-chat-dm .bm-chat-title { flex-direction: row; align-items: baseline; gap: 8px; flex: 1; min-width: 0; }
+      .bm-chat-dm .bm-chat-title .bm-name { font-size: 14px; line-height: 20px; font-weight: 500;
+        color: var(--dsw-alias-label-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .bm-chat-dm .bm-chat-title .bm-role { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .bm-chat-dm .bm-chat-status { margin-left: 0; font-size: 12px; display: inline-flex; align-items: center; gap: 5px; }
+      .bm-chat-dm .bm-chat-tabs { background: transparent; border: 0; padding: 0; gap: 4px; }
+      .bm-chat-dm .bm-chat-tabs button { font-size: 13px; line-height: 20px; padding: 4px 10px;
+        border-radius: var(--dsw-radius-sm, 6px); color: var(--dsw-alias-label-tertiary); font-weight: 400; }
+      .bm-chat-dm .bm-chat-tabs button:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+      .bm-chat-dm .bm-chat-tabs button[data-active='true'] { background: var(--dsw-alias-interactive-bg-hover);
+        color: var(--dsw-alias-label-primary); font-weight: 500; }
+      .bm-icon-btn { appearance: none; border: 0; background: transparent; width: 28px; height: 28px; padding: 0;
+        border-radius: var(--dsw-radius-sm, 6px); color: var(--dsw-alias-label-secondary);
+        display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none;
+        transition: background-color 100ms ease, color 100ms ease; }
+      .bm-icon-btn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+      .bm-icon-btn[data-active='true'] { color: var(--dsw-alias-label-primary); }
+
+      /* Messages feed + DSH empty Hero */
+      .bm-chat-dm .bm-log { padding: 20px 24px 28px; scrollbar-gutter: stable; }
+      .bm-chat-dm .bm-flow { width: 100%; max-width: var(--dsh-chat-content-width, 748px); margin: 0 auto; }
+      .bm-chat-hero { margin: auto; padding: 56px 16px 32px; display: flex; flex-direction: column;
+        align-items: center; text-align: center; gap: 10px; max-width: 480px; }
+      .bm-chat-hero-title { margin: 0; font-size: 22px; line-height: 30px; font-weight: 600;
+        color: var(--dsw-alias-label-primary); display: inline-flex; align-items: center; gap: 10px; }
+      .bm-chat-hero-sub { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-tertiary); }
+
+      /* Sticky DSH Composer Seat & Card (InputBar.module.css parity) */
+      .bm-compose-seat { flex: none; padding: 4px 16px 14px; position: relative; z-index: 10;
+        background: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-bg-base) 0%, transparent) 0px, var(--dsw-alias-bg-base) 20px); }
+      .bm-compose-seat .bm-compose,
+      .bm-compose-wrap .bm-compose { width: 100%; max-width: var(--dsh-composer-card-max-width, 780px);
+        margin: 0 auto; box-sizing: border-box; padding: 10px 8px 6px; gap: 10px; overflow: visible;
+        border-radius: var(--dsw-radius-panel, 16px);
+        background: var(--dsw-specific-input-major, var(--dsw-alias-bg-base));
+        box-shadow: var(--dsw-elevation-soft, 0 2px 12px rgba(0, 0, 0, 0.06));
+        border: 0.5px solid var(--dsw-alias-border-l2); }
+      .bm-compose-wrap { padding: 4px 16px 14px; }
+      .bm-compose-wrap .bm-compose-mentions { max-width: var(--dsh-composer-card-max-width, 780px); margin: 0 auto 6px; padding: 0 4px; }
+      .bm-compose-seat .bm-compose-scroll,
+      .bm-compose-wrap .bm-compose-scroll { display: block; width: 100%; min-width: 0; padding: 2px 6px 0; box-sizing: border-box; }
+      .bm-compose-seat .bm-compose textarea,
+      .bm-compose-wrap .bm-compose textarea { width: 100%; min-height: 28px; max-height: 120px;
+        font-size: var(--dsh-content-font-size, 14px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); }
+      .bm-compose-seat .bm-compose-row,
+      .bm-compose-wrap .bm-compose-row { padding: 2px 2px 2px 4px; gap: 8px; align-items: center; }
+      .bm-compose-seat .bm-compose-left { gap: 6px; min-width: 0; }
+      .bm-compose-seat .bm-compose-right { gap: 8px; min-width: 0; margin-left: auto; }
+      .bm-attach-btn svg { width: 16px; height: 16px; }
+
+      /* Composer Permission & Model Pickers (PermissionSelect + ModelSelect parity) */
+      .bm-picker-anchor { position: relative; min-width: 0; display: inline-flex; align-items: center; }
+      .bm-perm-trigger, .bm-model-trigger { appearance: none; border: 0; background: transparent; outline: none;
+        border-radius: var(--dsw-radius-sm, 6px); height: 28px; min-width: 0; cursor: pointer;
+        color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 20px;
+        display: inline-flex; align-items: center; gap: 4px; padding: 0 5px 0 8px;
+        transition: background-color 100ms ease, color 100ms ease; }
+      .bm-perm-trigger { max-width: 210px; font-weight: 500; }
+      .bm-model-trigger { max-width: 340px; font-weight: 400; }
+      .bm-perm-trigger:hover:not(:disabled), .bm-model-trigger:hover:not(:disabled),
+      .bm-perm-trigger[aria-expanded='true'], .bm-model-trigger[aria-expanded='true'] {
+        background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-perm-trigger:disabled, .bm-model-trigger:disabled { color: var(--dsw-alias-label-dimmed, var(--dsw-alias-label-tertiary)); cursor: default; opacity: 0.65; }
+      .bm-perm-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; }
+      .bm-perm-icon svg { width: 14px; height: 14px; }
+      .bm-picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      .bm-picker-effort { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+        color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary)); flex-shrink: 1000; }
+      .bm-picker-chev { flex: none; display: inline-flex; color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary));
+        transition: transform 120ms ease; }
+      .bm-picker-chev[data-open='true'] { transform: rotate(180deg); }
+
+      .bm-pop-menu { position: absolute; bottom: calc(100% + 8px); z-index: 120; box-sizing: border-box;
+        background: var(--dsw-specific-menu, var(--dsw-alias-bg-base));
+        backdrop-filter: var(--dsw-menu-backdrop-filter, blur(16px));
+        border: 0.5px solid var(--dsw-alias-border-l2);
+        border-radius: var(--dsw-radius-lg, 12px);
+        box-shadow: var(--dsw-elevation-prominent, 0 12px 32px rgba(0, 0, 0, 0.14));
+        color: var(--dsw-alias-label-primary); padding: 4px; display: flex; flex-direction: column; overflow: hidden; }
+      .bm-perm-menu { left: 0; width: min(296px, calc(100vw - 32px)); }
+      .bm-model-menu { right: 0; width: min(356px, calc(100vw - 32px)); max-height: min(400px, 64vh); }
+      .bm-pop-opt { appearance: none; border: 0; background: transparent; font: inherit; width: 100%; box-sizing: border-box;
+        border-radius: var(--dsw-radius-md, 8px); min-height: 34px; padding: 6px 8px; text-align: left;
+        color: var(--dsw-alias-label-primary); cursor: pointer; display: flex; align-items: center; gap: 8px; }
+      .bm-pop-opt:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-pop-opt:disabled { opacity: 0.55; cursor: default; }
+      .bm-pop-opt-icon { flex: none; display: inline-flex; color: var(--dsw-alias-label-secondary); }
+      .bm-pop-opt-icon svg { width: 15px; height: 15px; }
+      .bm-pop-opt-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+      .bm-pop-opt-title { font-size: 13px; line-height: 18px; font-weight: 400; color: var(--dsw-alias-label-primary);
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-pop-opt[data-selected='true'] .bm-pop-opt-title { font-weight: 500; }
+      .bm-pop-opt-desc { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-tertiary);
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-pop-opt-check { flex: 0 0 14px; display: inline-flex; align-items: center; justify-content: center;
+        color: var(--dsw-alias-label-primary); }
+      .bm-pop-opt-check svg { width: 14px; height: 14px; }
+
+      .bm-model-search-row { flex: none; display: flex; align-items: center; gap: 4px; padding: 2px 2px 4px;
+        border-bottom: 0.5px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2)); margin-bottom: 3px; }
+      .bm-model-search { flex: 1; min-width: 0; appearance: none; border: 0; outline: none; background: transparent;
+        font: inherit; font-size: 12.5px; line-height: 18px; padding: 5px 8px; color: var(--dsw-alias-label-primary); }
+      .bm-model-search::placeholder { color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary)); }
+      .bm-model-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; padding: 2px 0; }
+      .bm-model-group-label { font-size: 11px; line-height: 16px; font-weight: 500; color: var(--dsw-alias-label-tertiary);
+        padding: 6px 8px 2px; }
+      .bm-model-sep { height: 0.5px; background: var(--dsw-alias-border-l1, var(--dsw-alias-border-l2)); margin: 4px 6px; flex: none; }
+      .bm-model-effort-bar { flex: none; border-top: 0.5px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2));
+        padding: 6px 8px 4px; margin-top: 3px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .bm-model-effort-label { font-size: 11.5px; color: var(--dsw-alias-label-tertiary); flex: none; }
+      .bm-model-effort-pills { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; margin-left: auto; }
+      .bm-effort-pill { appearance: none; border: 0; background: transparent; font: inherit; font-size: 11.5px;
+        line-height: 18px; padding: 2px 7px; border-radius: var(--dsw-radius-sm, 6px); cursor: pointer;
+        color: var(--dsw-alias-label-secondary); }
+      .bm-effort-pill:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+      .bm-effort-pill[data-active='true'] { background: var(--dsw-alias-interactive-bg-hover);
+        color: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)); font-weight: 500; }
+      .bm-pop-status { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); padding: 8px; text-align: center; }
+
+      /* Right Rail DSH parity */
+      .bm-right-rail { background: var(--dsw-alias-bg-base);
+        border-left: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
+      .bm-rail-tabs { height: 48px; border-bottom: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
+      .bm-rail-tab[data-active='true'] { color: var(--dsw-alias-state-business-primary, var(--dsw-alias-label-primary)); }
+      .bm-rail-tab[data-active='true']::after { background: var(--dsw-alias-state-business-primary, #3964FE); }
       ${REMOTE_CSS}
     `
 
@@ -3350,35 +3614,46 @@ window.__ModuleLoader__.load({
                       placeholder: t('form.reasoningDefault'),
                       onChange: event => setModel({ reasoningEffort: event.target.value }),
                     }))))
-          const modelBox = h('div', { className: 'bm-model-box' },
-            h('div', { className: 'bm-model-head' },
-              h('span', { className: 'bm-model-title' }, t('form.modelMode')),
-              h('div', { className: 'bm-seg' },
-                h('button', {
-                  type: 'button', 'data-active': mode === 'default',
-                  onClick: () => chooseMode('default'),
-                }, t('form.modelDefault')),
-                h('button', {
-                  type: 'button', 'data-active': mode === 'custom',
-                  onClick: () => chooseMode('custom'),
-                }, t('form.modelCustom'))),
-              props.onReloadModels && (models.status === 'error' || catalogReady)
-                ? h('button', {
-                  type: 'button', className: 'bm-btn small',
-                  onClick: () => props.onReloadModels(true),
-                }, t('form.modelRefresh'))
-                : null),
-            modelFields,
-            catalog && Array.isArray(catalog.failures) && catalog.failures.length > 0
-              ? h('div', { className: 'bm-model-hint' }, catalog.failures.map(failure => `${failure.name}: ${failure.message}`).join(' · '))
-              : null)
+          const modelBox = props.mode === 'create'
+            ? h('div', { className: 'bm-model-box' },
+              h('div', { className: 'bm-model-head' },
+                h('span', { className: 'bm-model-title' }, t('form.model'))),
+              h('div', { className: 'bm-model-default' },
+                h('div', { className: 'bm-model-hint' }, t('model.createDefaultNote')),
+                defaultSelection
+                  ? h('div', { className: 'bm-model-now' }, t('form.modelDefaultNow', {
+                    model: `${modelLabelOf(catalog, defaultSelection) || `${defaultSelection.provider}/${defaultSelection.model}`}${reasoningNameOf(catalog, defaultSelection) ? ` · ${reasoningNameOf(catalog, defaultSelection)}` : ''}`,
+                  }))
+                  : null))
+            : h('div', { className: 'bm-model-box' },
+              h('div', { className: 'bm-model-head' },
+                h('span', { className: 'bm-model-title' }, t('form.modelMode')),
+                h('div', { className: 'bm-seg' },
+                  h('button', {
+                    type: 'button', 'data-active': mode === 'default',
+                    onClick: () => chooseMode('default'),
+                  }, t('form.modelDefault')),
+                  h('button', {
+                    type: 'button', 'data-active': mode === 'custom',
+                    onClick: () => chooseMode('custom'),
+                  }, t('form.modelCustom'))),
+                props.onReloadModels && (models.status === 'error' || catalogReady)
+                  ? h('button', {
+                    type: 'button', className: 'bm-btn small',
+                    onClick: () => props.onReloadModels(true),
+                  }, t('form.modelRefresh'))
+                  : null),
+              modelFields,
+              catalog && Array.isArray(catalog.failures) && catalog.failures.length > 0
+                ? h('div', { className: 'bm-model-hint' }, catalog.failures.map(failure => `${failure.name}: ${failure.message}`).join(' · '))
+                : null)
           const submit = async (event) => {
             event.preventDefault()
             if (busy) return
             const name = String(draft.name || '').trim()
             if (name === '') return
-            const model = draft.model || EMPTY_MODEL
-            if ((model.provider === '') !== (model.model === '')) {
+            const model = props.mode === 'create' ? { ...EMPTY_MODEL } : (draft.model || EMPTY_MODEL)
+            if (props.mode !== 'create' && (model.provider === '') !== (model.model === '')) {
               setError(t('form.modelNeed'))
               return
             }
@@ -3389,6 +3664,7 @@ window.__ModuleLoader__.load({
               const value = {
                 ...draft,
                 name,
+                model,
                 ...(useCustomAvatar
                   ? {
                     color: (draft.avatar && draft.avatar.color) || draft.color,
@@ -3453,15 +3729,15 @@ window.__ModuleLoader__.load({
               }),
             }),
             modelBox,
-            h('label', { className: 'bm-label' }, t('form.approval'),
+            h('label', { className: 'bm-label' }, t('perm.label'),
               h('select', {
                 className: 'bm-input',
                 value: draft.approvalPolicy || 'ask',
                 onChange: event => setDraft({ ...draft, approvalPolicy: event.target.value }),
               },
-                h('option', { value: 'ask' }, t('approval.ask')),
-                h('option', { value: 'always' }, t('approval.allowAlways')),
-                h('option', { value: 'never' }, t('approval.denyAlways')))),
+                h('option', { value: 'never' }, t('perm.readOnly')),
+                h('option', { value: 'ask' }, t('perm.workspaceWrite')),
+                h('option', { value: 'always' }, t('perm.fullAccess')))),
             h('label', { className: 'bm-label' }, t('form.tools'),
               h('input', {
                 className: 'bm-input',
@@ -3725,6 +4001,37 @@ window.__ModuleLoader__.load({
           )
         }
 
+        // Host-injected context (memory recall, scene navigation, runtime reminders)
+        // is part of the prompt, not part of the conversation the user typed.
+        const INJECTED_CONTEXT_TAGS = [
+          'relevant-memories', 'scene-navigation', 'system-reminder', 'runtime-context',
+          'skill-catalog', 'time-context', 'memory-context', 'workspace-context',
+          'sibling-conversations', 'bot-context', 'user-core',
+        ]
+
+        const stripContextTagBlocks = (chunk) => {
+          let out = chunk
+          for (const tag of INJECTED_CONTEXT_TAGS) {
+            out = out.replace(new RegExp(`<${tag}(?:\\s[^>]*)?>[\\s\\S]*?<\\/${tag}>`, 'gi'), '')
+            out = out.replace(new RegExp(`<${tag}(?:\\s[^>]*)?>[\\s\\S]*$`, 'i'), '')
+            out = out.replace(new RegExp(`<\\/${tag}>`, 'gi'), '')
+          }
+          return out
+        }
+
+        /** Hide prompt-injected context blocks; text inside fenced code is untouched. */
+        function stripInjectedContext(text) {
+          const value = String(text ?? '')
+          if (value === '' || value.indexOf('<') === -1) return value
+          const segments = value.split(/(```[\s\S]*?```)/g)
+          return segments
+            .map((segment, index) => (index % 2 === 1 ? segment : stripContextTagBlocks(segment)))
+            .join('')
+            .replace(/[ \t]+\n/g, '\n')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim()
+        }
+
         function blocksText(blocks) {
           const parts = []
           for (const block of blocks || []) {
@@ -3741,10 +4048,12 @@ window.__ModuleLoader__.load({
           const blocks = []
           for (const block of content || []) {
             if (!block || typeof block !== 'object') continue
-            if (block.type === 'reasoning' && typeof block.text === 'string' && block.text.trim() !== '') {
-              blocks.push({ kind: 'reasoning', text: block.text })
-            } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '') {
-              blocks.push({ kind: 'text', text: block.text })
+            if (block.type === 'reasoning' && typeof block.text === 'string') {
+              const text = stripInjectedContext(block.text)
+              if (text !== '') blocks.push({ kind: 'reasoning', text })
+            } else if (block.type === 'text' && typeof block.text === 'string') {
+              const text = stripInjectedContext(block.text)
+              if (text !== '') blocks.push({ kind: 'text', text })
             } else if (block.type === 'tool-call') {
               blocks.push({
                 kind: 'tool',
@@ -3832,7 +4141,7 @@ window.__ModuleLoader__.load({
               if (!data.source || data.source.kind !== 'user') continue
               const parts = Array.isArray(data.content) ? data.content : []
               const images = parts.filter(part => part && part.type === 'image').length
-              const text = blocksText(parts.filter(part => !part || part.type !== 'image'))
+              const text = stripInjectedContext(blocksText(parts.filter(part => !part || part.type !== 'image')))
               if (text !== '' || images > 0) turns.push({ kind: 'user', key: `u${event.seq}`, text, images })
             } else if (event.type === 'assistant/message') {
               resetLive()
@@ -3908,7 +4217,80 @@ window.__ModuleLoader__.load({
 
         function safeImageSrc(value) {
           const trimmed = String(value || '').trim()
-          return /^(https?:\/\/|\/(?!\/)|data:image\/(png|jpeg|webp|gif);base64,)/i.test(trimmed) ? trimmed : undefined
+          return /^(https?:\/\/|\/(?!\/)|data:image\/(png|jpeg|webp|gif|avif);base64,)/i.test(trimmed) ? trimmed : undefined
+        }
+
+        /* ---- Local file paths → servable URLs -------------------------------
+           Agents quote real disk paths (`/home/<user>/.dsh/…`, `file://…`,
+           `~/shots/a.png`). Browsers cannot fetch those, so every embedded
+           screenshot rendered as a broken icon and every path was dead text.
+           The Host serves the same paths through `/botmode/api/files`, confined
+           to the Bot folders / room work dirs / DSH attachment store. */
+        const LOCAL_FILES_ROUTE = '/botmode/api/files'
+        const WEB_ROUTE_PREFIX_RE = /^\/(botmode|api|assets|static|_next|icons|favicon|node_modules)(\/|$)/i
+        const LOCAL_PATH_HINT_RE = /\/(?:\.dsh|attachments|objects|shots|screenshots|frames|media|outputs|exports|downloads|workspace|home|root|tmp|var|opt|srv|mnt|data)\//i
+        const FILE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif|svg|mp4|webm|mov|m4v|mp3|wav|ogg|m4a|flac|pdf|md|markdown|txt|log|csv|tsv|json|ya?ml|zip|tar|gz|docx?|xlsx?|pptx?|py|js|mjs|ts|sh|html?|sql|xml)$/i
+        const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i
+        const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v)$/i
+        const AUDIO_EXT_RE = /\.(mp3|wav|ogg|m4a|flac)$/i
+
+        function stripFileScheme(value) {
+          return String(value || '').trim().replace(/^file:\/\/(?:localhost)?/i, '')
+        }
+
+        function looksLikeLocalPath(value) {
+          const raw = stripFileScheme(value)
+          if (!raw || /\s/.test(raw)) return false
+          if (/^(https?:)?\/\//i.test(raw)) return false
+          if (raw.startsWith('~/')) return true
+          if (!raw.startsWith('/')) return false
+          if (/[?#]/.test(raw)) return false
+          if (WEB_ROUTE_PREFIX_RE.test(raw)) return false
+          if (FILE_EXT_RE.test(raw) || LOCAL_PATH_HINT_RE.test(raw)) return true
+          const segments = raw.split('/').filter(Boolean)
+          return segments.length >= 3 && /^[A-Za-z0-9._-]+$/.test(segments[segments.length - 1] || '')
+        }
+
+        function localFileHref(value, opts = {}) {
+          const raw = stripFileScheme(value)
+          if (!raw) return ''
+          const params = new URLSearchParams()
+          params.set('path', raw)
+          if (opts.botId) params.set('botId', opts.botId)
+          if (opts.inline === false) params.set('inline', '0')
+          return `${LOCAL_FILES_ROUTE}?${params.toString()}`
+        }
+
+        function fileBasename(value) {
+          const raw = stripFileScheme(value).replace(/\/+$/, '')
+          const parts = raw.split('/')
+          return parts[parts.length - 1] || raw
+        }
+
+        /* Images: inline local files, keep genuine same-origin app URLs. */
+        function resolveImageSrc(value) {
+          const trimmed = String(value || '').trim()
+          if (looksLikeLocalPath(trimmed)) return localFileHref(trimmed)
+          return safeImageSrc(trimmed)
+        }
+
+        /* Links: a local path becomes a download; media keeps inline preview. */
+        function fileHrefWithMode(value) {
+          const trimmed = String(value || '').trim()
+          if (!looksLikeLocalPath(trimmed)) return safeLinkHref(trimmed)
+          const previewable = IMAGE_EXT_RE.test(trimmed) || VIDEO_EXT_RE.test(trimmed)
+            || AUDIO_EXT_RE.test(trimmed) || /\.pdf$/i.test(trimmed)
+          return localFileHref(trimmed, { inline: previewable })
+        }
+
+        /* A code span that is really an address or a path must stay clickable. */
+        function resolveCodeHref(value) {
+          const raw = String(value || '').trim().replace(/[，。；、）)\]】]+$/, '')
+          if (!raw || /\s/.test(raw)) return undefined
+          if (/^https?:\/\/\S+$/i.test(raw)) return raw
+          if (looksLikeLocalPath(raw)) return fileHrefWithMode(raw)
+          if (/^\/(?!\/)\S*$/.test(raw) && (FILE_EXT_RE.test(raw) || /^\/(botmode|api)\//i.test(raw))) return raw
+          return undefined
         }
 
         const HTML_ARTIFACT_CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:;">'
@@ -4023,6 +4405,68 @@ window.__ModuleLoader__.load({
           return out
         }
 
+        const PLAIN_LINK_RE = /https?:\/\/[^\s<>"'`）)】\]，。；、]+|(?:~\/|\/)[A-Za-z0-9._\-\/]{2,}\.(?:png|jpe?g|webp|gif|bmp|avif|svg|mp4|webm|mov|mp3|wav|m4a|ogg|pdf|md|txt|csv|json|ya?ml|zip|docx?|xlsx?|pptx?|log|py|js|ts|sh|html?)/gi
+
+        /* Bare addresses and bare disk paths in prose stay clickable too. */
+        function renderAutolinks(text, keyPrefix) {
+          const source = String(text || '')
+          const nodes = []
+          let cursor = 0
+          let index = 0
+          for (const match of source.matchAll(PLAIN_LINK_RE)) {
+            const raw = match[0]
+            const start = match.index ?? 0
+            if (start > cursor) nodes.push(source.slice(cursor, start))
+            const href = /^https?:\/\//i.test(raw) ? raw : fileHrefWithMode(raw)
+            nodes.push(href
+              ? h('a', {
+                key: `${keyPrefix}-al${index++}`,
+                className: 'bm-inline-link',
+                href,
+                target: '_blank',
+                rel: 'noreferrer noopener',
+                title: raw,
+              }, raw)
+              : raw)
+            cursor = start + raw.length
+          }
+          if (cursor < source.length) nodes.push(source.slice(cursor))
+          return nodes
+        }
+
+        function MediaThumb(props) {
+          const [failed, setFailed] = useState(false)
+          const alt = props.alt || props.label || 'image'
+          const ext = (FILE_EXT_RE.exec(props.path || '') || [])[0] || ''
+          const badge = (ext ? ext.slice(1) : 'img').slice(0, 4).toUpperCase()
+          const href = props.href || props.src
+          if (failed) {
+            return h('a', {
+              className: 'bm-inline-file',
+              href,
+              target: '_blank',
+              rel: 'noreferrer noopener',
+              title: props.path || href,
+            },
+            h('span', { className: 'bm-inline-file-badge' }, badge),
+            h('span', { className: 'bm-inline-file-name' }, alt))
+          }
+          return h('a', {
+            className: 'bm-inline-media-link',
+            href,
+            target: '_blank',
+            rel: 'noreferrer noopener',
+            title: props.path || alt,
+          },
+          h('img', {
+            src: props.src,
+            alt,
+            className: 'bm-inline-img',
+            loading: 'lazy',
+            onError: () => setFailed(true),
+          }))
+        }
+
         function inlineMarkdown(text, keyPrefix, fmt = currentFormatSettings(), mentionMembers = null) {
           const nodes = []
           const pattern = /(!\[[^\]]*\]\([^)]+\)|\*\*[^*]+\*\*|`[^`]+`|\$[^$\n]+\$|\[[^\]]+\]\([^)]+\))/g
@@ -4030,11 +4474,13 @@ window.__ModuleLoader__.load({
           let index = 0
           const pushPlain = (slice, subKey) => {
             if (!slice) return
-            if (mentionMembers && mentionMembers.length > 0) {
-              nodes.push(...renderTextWithMentions(slice, subKey, mentionMembers))
-            } else {
-              nodes.push(slice)
-            }
+            const pieces = mentionMembers && mentionMembers.length > 0
+              ? renderTextWithMentions(slice, subKey, mentionMembers)
+              : [slice]
+            pieces.forEach((piece, pieceIndex) => {
+              if (typeof piece === 'string') nodes.push(...renderAutolinks(piece, `${subKey}-l${pieceIndex}`))
+              else nodes.push(piece)
+            })
           }
           for (const match of String(text || '').matchAll(pattern)) {
             if (match.index > cursor) pushPlain(text.slice(cursor, match.index), `${keyPrefix}-p${index}`)
@@ -4042,9 +4488,18 @@ window.__ModuleLoader__.load({
             const key = `${keyPrefix}-i${index++}`
             if (token.startsWith('![')) {
               const img = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(token)
-              const src = img ? safeImageSrc(img[2]) : undefined
+              const rawSrc = img ? img[2].trim() : ''
+              const src = img ? resolveImageSrc(rawSrc) : undefined
               if (src && fmt.multimodal) {
-                nodes.push(h('img', { key, src, alt: img[1] || 'image', className: 'bm-inline-img', loading: 'lazy' }))
+                const local = looksLikeLocalPath(rawSrc)
+                nodes.push(h(MediaThumb, {
+                  key,
+                  src,
+                  href: local ? fileHrefWithMode(rawSrc) : src,
+                  alt: (img[1] || '').trim() || (local ? fileBasename(rawSrc) : 'image'),
+                  label: local ? fileBasename(rawSrc) : '',
+                  path: rawSrc,
+                }))
               } else {
                 nodes.push(token)
               }
@@ -4055,17 +4510,39 @@ window.__ModuleLoader__.load({
                   ? renderTextWithMentions(inner, `${key}-b`, mentionMembers)
                   : inner))
             } else if (token.startsWith('`')) {
-              nodes.push(h('code', { key, className: 'bm-inline-code' }, token.slice(1, -1)))
+              const inner = token.slice(1, -1)
+              const codeHref = resolveCodeHref(inner)
+              nodes.push(codeHref
+                ? h('a', {
+                  key,
+                  className: 'bm-inline-code bm-inline-code-link',
+                  href: codeHref,
+                  target: '_blank',
+                  rel: 'noreferrer noopener',
+                  title: inner,
+                }, inner)
+                : h('code', { key, className: 'bm-inline-code' }, inner))
             } else if (token.startsWith('$') && token.endsWith('$') && fmt.diagramsAndMath) {
               nodes.push(h('span', { key, className: 'bm-math-inline' }, token.slice(1, -1)))
             } else {
               const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)
-              const href = link === null ? undefined : safeLinkHref(link[2])
-              if (href && fmt.multimodal && /\.(mp3|wav|ogg|m4a)(\?.*)?$/i.test(href)) {
-                nodes.push(h('audio', { key, controls: true, src: href, style: { display: 'block', margin: '4px 0', maxWidth: '100%' } }))
+              const rawHref = link === null ? '' : link[2].trim()
+              const href = link === null ? undefined : fileHrefWithMode(rawHref)
+              const local = looksLikeLocalPath(rawHref)
+              if (href && fmt.multimodal && (AUDIO_EXT_RE.test(rawHref) || AUDIO_EXT_RE.test(href))) {
+                nodes.push(h('audio', { key, controls: true, src: href, className: 'bm-inline-audio' }))
+              } else if (href && fmt.multimodal && (VIDEO_EXT_RE.test(rawHref) || VIDEO_EXT_RE.test(href))) {
+                nodes.push(h('video', { key, controls: true, src: href, className: 'bm-inline-video', preload: 'metadata' }))
               } else {
                 nodes.push(href
-                  ? h('a', { key, href, target: '_blank', rel: 'noreferrer noopener' }, link[1])
+                  ? h('a', {
+                    key,
+                    className: local ? 'bm-inline-link bm-inline-link-file' : 'bm-inline-link',
+                    href,
+                    target: '_blank',
+                    rel: 'noreferrer noopener',
+                    title: local ? rawHref : undefined,
+                  }, link[1])
                   : token)
               }
             }
@@ -4522,7 +4999,7 @@ window.__ModuleLoader__.load({
         function ReasoningRow(props) {
           const t = useT()
           const [open, setOpen] = useState(false)
-          const text = String(props.text || '')
+          const text = stripInjectedContext(String(props.text || ''))
           const summary = reasoningSummary(text)
           return h('div', { className: 'bm-row bm-row-think', 'data-running': props.running === true ? 'true' : undefined },
             h('button', {
@@ -4547,7 +5024,346 @@ window.__ModuleLoader__.load({
               ? h(ReasoningRow, { key: `r${index}`, text: block.text, running: props.turn.streaming === true && index === props.turn.blocks.length - 1 })
               : block.kind === 'tool'
                 ? h(ToolCallRow, { key: `t${index}`, call: block.call, name: block.name })
-                : h('div', { key: `x${index}`, className: 'bm-assistant-text' }, h(MarkdownText, { text: block.text }))))
+                : h('div', { key: `x${index}`, className: 'bm-assistant-text' },
+                  h(MarkdownText, { text: stripInjectedContext(block.text) }))))
+        }
+
+        function ChevronDownIcon({ size = 12 }) {
+          return h('svg', {
+            width: size, height: size, viewBox: '0 0 12 12', fill: 'none', 'aria-hidden': true,
+          }, h('path', {
+            d: 'M3 4.5L6 7.5L9 4.5',
+            stroke: 'currentColor', strokeWidth: '1.5', strokeLinecap: 'round', strokeLinejoin: 'round',
+          }))
+        }
+
+        function CheckIcon({ size = 14 }) {
+          return h('svg', {
+            width: size, height: size, viewBox: '0 0 14 14', fill: 'none', 'aria-hidden': true,
+          }, h('path', {
+            d: 'M2.75 7.25L5.75 10.25L11.25 4.25',
+            stroke: 'currentColor', strokeWidth: '1.5', strokeLinecap: 'round', strokeLinejoin: 'round',
+          }))
+        }
+
+        function PermissionShieldIcon({ preset, size = 14 }) {
+          const outline = 'M6.59624 2.14853C7.50155 1.80917 8.49914 1.80919 9.40444 2.14859L13.9245 3.84317V7.11961C13.9245 11.6089 10.5565 13.5975 8.00035 14.5779C5.44423 13.5975 2.07544 11.6089 2.07544 7.11961V3.84317L6.59624 2.14853Z'
+          if (preset === 'danger-full-access') {
+            return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+              h('path', { d: outline, stroke: 'currentColor', strokeWidth: '1.15', strokeLinejoin: 'round' }),
+              h('path', { d: 'M8 4.4V9.6', stroke: 'currentColor', strokeWidth: '1.2', strokeLinecap: 'round' }),
+              h('path', { d: 'M8 10.9V11.8', stroke: 'currentColor', strokeWidth: '1.3', strokeLinecap: 'round' }))
+          }
+          if (preset === 'read-only') {
+            return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+              h('path', { d: outline, stroke: 'currentColor', strokeWidth: '1.15', strokeLinejoin: 'round' }),
+              h('path', { d: 'M5.1 8.15L7.15 10.2C7.24 10.29 7.38 10.28 7.46 10.19L11.4 5.7', stroke: 'currentColor', strokeWidth: '1.15', strokeLinecap: 'round', strokeLinejoin: 'round' }))
+          }
+          return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+            h('path', { d: outline, stroke: 'currentColor', strokeWidth: '1.15', strokeLinejoin: 'round' }),
+            h('path', { d: 'M5.6 10.2L6.3 7.9L9.65 4.55L11.15 6.05L7.8 9.4L5.6 10.2Z', stroke: 'currentColor', strokeWidth: '1.05', strokeLinejoin: 'round' }))
+        }
+
+        function RailToggleIcon({ size = 16 }) {
+          return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+            h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 2, stroke: 'currentColor', strokeWidth: '1.25' }),
+            h('path', { d: 'M10.25 2.5V13.5', stroke: 'currentColor', strokeWidth: '1.25' }))
+        }
+
+        function SidebarToggleIcon({ size = 16 }) {
+          return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+            h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 2, stroke: 'currentColor', strokeWidth: '1.25' }),
+            h('path', { d: 'M5.75 2.5V13.5', stroke: 'currentColor', strokeWidth: '1.25' }))
+        }
+
+        function PlusCircleIcon({ size = 15 }) {
+          return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+            h('circle', { cx: 8, cy: 8, r: 6.25, stroke: 'currentColor', strokeWidth: '1.25' }),
+            h('path', { d: 'M8 5.25V10.75M5.25 8H10.75', stroke: 'currentColor', strokeWidth: '1.25', strokeLinecap: 'round' }))
+        }
+
+        function PermissionPicker(props) {
+          const t = useT()
+          const [open, setOpen] = useState(false)
+          const [saving, setSaving] = useState(false)
+          const rootRef = useRef(null)
+          const currentPreset = permissionPresetOf(props.bot && props.bot.approvalPolicy)
+          const options = [
+            { id: 'read-only', label: t('perm.readOnly'), desc: t('perm.readOnlyDesc') },
+            { id: 'workspace-write', label: t('perm.workspaceWrite'), desc: t('perm.workspaceWriteDesc') },
+            { id: 'danger-full-access', label: t('perm.fullAccess'), desc: t('perm.fullAccessDesc') },
+          ]
+          const current = options.find(opt => opt.id === currentPreset) || options[1]
+          useEffect(() => {
+            if (!open) return
+            const onDown = (event) => {
+              if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false)
+            }
+            const onKey = (event) => { if (event.key === 'Escape') setOpen(false) }
+            document.addEventListener('mousedown', onDown)
+            document.addEventListener('keydown', onKey)
+            return () => {
+              document.removeEventListener('mousedown', onDown)
+              document.removeEventListener('keydown', onKey)
+            }
+          }, [open])
+          const choose = async (presetId) => {
+            setOpen(false)
+            if (!props.bot || presetId === currentPreset || saving) return
+            setSaving(true)
+            try {
+              await hostCommand('bot.permission.set', { botId: props.bot.id, permissionPreset: presetId })
+              if (props.onError) props.onError('')
+            } catch (failure) {
+              if (props.onError) props.onError(failure && failure.message ? failure.message : String(failure))
+            } finally {
+              setSaving(false)
+            }
+          }
+          return h('div', { className: 'bm-picker-anchor', ref: rootRef, 'data-bm-popover': 'true' },
+            h('button', {
+              type: 'button',
+              className: 'bm-perm-trigger',
+              'aria-haspopup': 'menu',
+              'aria-expanded': open ? 'true' : 'false',
+              'aria-label': `${t('perm.label')}: ${current.label}`,
+              title: current.desc,
+              disabled: saving,
+              onClick: () => setOpen(v => !v),
+            },
+              h('span', { className: 'bm-perm-icon' }, h(PermissionShieldIcon, { preset: current.id, size: 14 })),
+              h('span', { className: 'bm-picker-label' }, current.label),
+              h('span', { className: 'bm-picker-chev', 'data-open': open ? 'true' : undefined }, h(ChevronDownIcon, { size: 12 }))),
+            open
+              ? h('div', { className: 'bm-pop-menu bm-perm-menu', role: 'menu', 'aria-label': t('perm.label') },
+                options.map(opt => h('button', {
+                  key: opt.id,
+                  type: 'button',
+                  role: 'menuitemradio',
+                  'aria-checked': opt.id === currentPreset ? 'true' : 'false',
+                  className: 'bm-pop-opt',
+                  'data-selected': opt.id === currentPreset ? 'true' : undefined,
+                  disabled: saving,
+                  onClick: () => { void choose(opt.id) },
+                },
+                  h('span', { className: 'bm-pop-opt-icon' }, h(PermissionShieldIcon, { preset: opt.id, size: 15 })),
+                  h('span', { className: 'bm-pop-opt-body' },
+                    h('span', { className: 'bm-pop-opt-title' }, opt.label),
+                    h('span', { className: 'bm-pop-opt-desc' }, opt.desc)),
+                  h('span', { className: 'bm-pop-opt-check' },
+                    opt.id === currentPreset ? h(CheckIcon, { size: 14 }) : null))))
+              : null)
+        }
+
+        function ModelPicker(props) {
+          const t = useT()
+          const [open, setOpen] = useState(false)
+          const [query, setQuery] = useState('')
+          const [saving, setSaving] = useState(false)
+          const rootRef = useRef(null)
+          const searchRef = useRef(null)
+          const models = props.models || { status: 'idle', catalog: null, error: '' }
+          const catalog = models.catalog
+          const groups = (catalog && Array.isArray(catalog.groups)) ? catalog.groups : []
+          const botModel = (props.bot && props.bot.model) || EMPTY_MODEL
+          const isPinned = Boolean(botModel.provider && botModel.model)
+          const effective = effectiveModelOf(catalog, botModel)
+          const effectiveEntry = modelEntryOf(catalog, effective)
+          const efforts = (effectiveEntry && effectiveEntry.reasoning && Array.isArray(effectiveEntry.reasoning.efforts))
+            ? effectiveEntry.reasoning.efforts
+            : []
+          const triggerLabel = modelLabelOf(catalog, effective)
+            || (isPinned ? botModel.model : t('model.default'))
+          const triggerEffort = reasoningNameOf(catalog, effective)
+          const defaultSel = catalog && catalog.default ? catalog.default : undefined
+          const defaultName = defaultSel
+            ? `${modelLabelOf(catalog, defaultSel) || defaultSel.model}${reasoningNameOf(catalog, defaultSel) ? ` · ${reasoningNameOf(catalog, defaultSel)}` : ''}`
+            : t('model.default')
+
+          useEffect(() => {
+            if (!open) return
+            if (models.status === 'idle' || models.status === 'error') {
+              if (props.onReloadModels) props.onReloadModels(false)
+            }
+            const timer = window.setTimeout(() => { if (searchRef.current) searchRef.current.focus() }, 20)
+            const onDown = (event) => {
+              if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false)
+            }
+            const onKey = (event) => { if (event.key === 'Escape') setOpen(false) }
+            document.addEventListener('mousedown', onDown)
+            document.addEventListener('keydown', onKey)
+            return () => {
+              window.clearTimeout(timer)
+              document.removeEventListener('mousedown', onDown)
+              document.removeEventListener('keydown', onKey)
+            }
+          }, [open])
+
+          const applyModel = async (nextModel, closeMenu = true) => {
+            if (!props.bot || saving) return
+            if (closeMenu) setOpen(false)
+            setSaving(true)
+            try {
+              await hostCommand('bot.model.set', { botId: props.bot.id, model: nextModel })
+              if (props.onError) props.onError('')
+            } catch (failure) {
+              if (props.onError) props.onError(failure && failure.message ? failure.message : String(failure))
+            } finally {
+              setSaving(false)
+            }
+          }
+
+          const pickDefault = () => {
+            void applyModel({ provider: '', model: '', reasoningEffort: '' }, true)
+          }
+
+          const pickModel = (providerId, item) => {
+            const curEffort = effective && effective.reasoningEffort ? effective.reasoningEffort : ''
+            const itemEfforts = (item && item.reasoning && Array.isArray(item.reasoning.efforts)) ? item.reasoning.efforts : []
+            const keepEffort = curEffort && itemEfforts.some(e => e.id === curEffort)
+              ? curEffort
+              : (item && item.reasoning && item.reasoning.defaultEffort ? item.reasoning.defaultEffort : '')
+            void applyModel({ provider: providerId, model: item.id, reasoningEffort: keepEffort }, true)
+          }
+
+          const pickEffort = (effortId) => {
+            if (!effective || !effective.provider || !effective.model) return
+            void applyModel({
+              provider: effective.provider,
+              model: effective.model,
+              reasoningEffort: effortId,
+            }, false)
+          }
+
+          const needle = query.trim().toLowerCase()
+          const filteredGroups = groups.map(group => {
+            const matched = (group.models || []).filter(item => {
+              if (!needle) return true
+              const hay = `${group.name || ''} ${group.id || ''} ${item.name || ''} ${item.id || ''}`.toLowerCase()
+              return hay.includes(needle)
+            })
+            return { ...group, models: matched }
+          }).filter(group => group.models.length > 0)
+          const showDefaultRow = !needle || `${t('model.followDefault')} ${defaultName} default`.toLowerCase().includes(needle)
+
+          return h('div', { className: 'bm-picker-anchor', ref: rootRef, 'data-bm-popover': 'true' },
+            h('button', {
+              type: 'button',
+              className: 'bm-model-trigger',
+              'aria-haspopup': 'menu',
+              'aria-expanded': open ? 'true' : 'false',
+              'aria-label': `${t('model.select')}: ${triggerLabel}${triggerEffort ? ` ${triggerEffort}` : ''}`,
+              title: describeModel(t, catalog, botModel, { optional: true }) || triggerLabel,
+              disabled: saving,
+              onClick: () => { setQuery(''); setOpen(v => !v) },
+            },
+              h('span', { className: 'bm-picker-label' }, triggerLabel),
+              triggerEffort ? h('span', { className: 'bm-picker-effort' }, triggerEffort) : null,
+              h('span', { className: 'bm-picker-chev', 'data-open': open ? 'true' : undefined }, h(ChevronDownIcon, { size: 12 }))),
+            open
+              ? h('div', { className: 'bm-pop-menu bm-model-menu', role: 'menu', 'aria-label': t('model.select') },
+                h('div', { className: 'bm-model-search-row' },
+                  h('input', {
+                    ref: searchRef,
+                    type: 'text',
+                    className: 'bm-model-search',
+                    value: query,
+                    placeholder: t('model.search'),
+                    onChange: event => setQuery(event.target.value),
+                  }),
+                  query
+                    ? h('button', {
+                      type: 'button',
+                      className: 'bm-icon-btn',
+                      title: t('card.cancel'),
+                      onClick: () => { setQuery(''); if (searchRef.current) searchRef.current.focus() },
+                    }, '×')
+                    : null,
+                  props.onReloadModels
+                    ? h('button', {
+                      type: 'button',
+                      className: 'bm-icon-btn',
+                      title: t('form.modelRefresh'),
+                      onClick: () => props.onReloadModels(true),
+                    }, h('svg', { width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+                      h('path', {
+                        d: 'M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.8V5.2H10.8',
+                        stroke: 'currentColor', strokeWidth: '1.35', strokeLinecap: 'round', strokeLinejoin: 'round',
+                      })))
+                    : null),
+                h('div', { className: 'bm-model-list' },
+                  showDefaultRow
+                    ? h(React.Fragment, null,
+                      h('button', {
+                        type: 'button',
+                        role: 'menuitemradio',
+                        'aria-checked': !isPinned ? 'true' : 'false',
+                        className: 'bm-pop-opt',
+                        'data-selected': !isPinned ? 'true' : undefined,
+                        disabled: saving,
+                        onClick: pickDefault,
+                      },
+                        h('span', { className: 'bm-pop-opt-body' },
+                          h('span', { className: 'bm-pop-opt-title' }, t('model.followDefault')),
+                          h('span', { className: 'bm-pop-opt-desc' }, t('model.followDefaultSub', { model: defaultName }))),
+                        h('span', { className: 'bm-pop-opt-check' }, !isPinned ? h(CheckIcon, { size: 14 }) : null)),
+                      filteredGroups.length > 0 ? h('div', { className: 'bm-model-sep' }) : null)
+                    : null,
+                  models.status === 'loading' && groups.length === 0
+                    ? h('div', { className: 'bm-pop-status' }, t('form.modelLoading'))
+                    : null,
+                  models.status === 'error' && groups.length === 0
+                    ? h('div', { className: 'bm-pop-status' }, t('form.modelError', { msg: models.error || '' }))
+                    : null,
+                  filteredGroups.length === 0 && !showDefaultRow
+                    ? h('div', { className: 'bm-pop-status' }, t('model.searchEmpty'))
+                    : filteredGroups.map(group => h(React.Fragment, { key: group.id },
+                      h('div', { className: 'bm-model-group-label' }, group.name),
+                      group.models.map(item => {
+                        const selected = isPinned && botModel.provider === group.id && botModel.model === item.id
+                        return h('button', {
+                          key: `${group.id}:${item.id}`,
+                          type: 'button',
+                          role: 'menuitemradio',
+                          'aria-checked': selected ? 'true' : 'false',
+                          className: 'bm-pop-opt',
+                          'data-selected': selected ? 'true' : undefined,
+                          disabled: saving,
+                          onClick: () => pickModel(group.id, item),
+                        },
+                          h('span', { className: 'bm-pop-opt-body' },
+                            h('span', { className: 'bm-pop-opt-title' }, item.name || item.id),
+                            item.vision === false
+                              ? h('span', { className: 'bm-pop-opt-desc' }, t('form.visionNo'))
+                              : null),
+                          h('span', { className: 'bm-pop-opt-check' }, selected ? h(CheckIcon, { size: 14 }) : null))
+                      })))),
+                efforts.length > 0 && effective
+                  ? h('div', { className: 'bm-model-effort-bar' },
+                    h('span', { className: 'bm-model-effort-label' }, t('model.effort')),
+                    h('div', { className: 'bm-model-effort-pills' },
+                      h('button', {
+                        type: 'button',
+                        className: 'bm-effort-pill',
+                        'data-active': !(effective.reasoningEffort) ? 'true' : undefined,
+                        disabled: saving,
+                        onClick: () => pickEffort(''),
+                      }, t('model.effortDefault')),
+                      efforts.map(ef => {
+                        const label = /^[a-z][a-z0-9_-]*$/.test(ef.name || ef.id)
+                          ? (ef.name || ef.id).charAt(0).toUpperCase() + (ef.name || ef.id).slice(1)
+                          : (ef.name || ef.id)
+                        return h('button', {
+                          key: ef.id,
+                          type: 'button',
+                          className: 'bm-effort-pill',
+                          'data-active': effective.reasoningEffort === ef.id ? 'true' : undefined,
+                          disabled: saving,
+                          onClick: () => pickEffort(ef.id),
+                        }, label)
+                      })))
+                  : null)
+              : null)
         }
 
         function ChatPane(props) {
@@ -4587,7 +5403,7 @@ window.__ModuleLoader__.load({
             const node = inputRef.current
             if (!node) return
             node.style.height = 'auto'
-            node.style.height = `${Math.min(160, node.scrollHeight)}px`
+            node.style.height = `${Math.min(120, node.scrollHeight)}px`
           }, [text])
           const dragCarriesFiles = (transfer) => {
             if (!transfer) return false
@@ -4605,7 +5421,12 @@ window.__ModuleLoader__.load({
             const notes = []
             const accepted = []
             for (const file of incoming) {
-              if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { notes.push(t('chat.attachType')); continue }
+              /* Some pickers hand over a file with an empty MIME (extensionless
+                 or custom builds); fall back to the filename before rejecting. */
+              const fileType = String(file.type || '').toLowerCase()
+              const typeOk = /^image\/(png|jpeg|jpg|webp|gif)$/.test(fileType)
+                || (fileType === '' && /\.(png|jpe?g|webp|gif)$/i.test(String(file.name || '')))
+              if (!typeOk) { notes.push(t('chat.attachType')); continue }
               if (file.size > ATTACH_MAX_BYTES) { notes.push(t('chat.attachSize')); continue }
               accepted.push({ id: newId(), file, url: URL.createObjectURL(file), name: file.name || 'image' })
             }
@@ -4922,26 +5743,24 @@ window.__ModuleLoader__.load({
             h(BotAvatarBadge, { bot: props.bot, size: 'sm' }),
             h('div', { className: 'bm-chat-title' },
               h('span', { className: 'bm-name' }, props.bot.name),
-              h('span', { className: 'bm-role' }, props.bot.role || '—')),
-            h('span', { className: 'bm-chat-status', 'data-running': running },
-              running ? t('chat.working') : t('chat.idle')),
-            h('span', {
-              className: 'bm-model-pill',
-              title: describeModel(t, catalog, props.bot.model, { optional: true }),
-            }, modelLabelOf(catalog, effectiveModelOf(catalog, props.bot.model))
-              || (props.bot.model && props.bot.model.provider && props.bot.model.model
-                ? `${props.bot.model.provider}/${props.bot.model.model}`
-                : t('model.default'))),
+              props.bot.role ? h('span', { className: 'bm-role' }, props.bot.role) : null),
+            running
+              ? h('span', { className: 'bm-chat-status', 'data-running': true },
+                h('span', { className: 'bm-live-dot' }),
+                t('chat.working'))
+              : null,
             h('div', { className: 'bm-chat-tabs' },
               h('button', { type: 'button', 'data-active': tab === 'chat', onClick: () => setTab('chat') }, t('chat.tab')),
               h('button', { type: 'button', 'data-active': tab === 'detail', onClick: () => setTab('detail') }, t('chat.detail'))),
             props.onToggleRail
               ? h('button', {
                 type: 'button',
-                className: 'bm-btn small',
+                className: 'bm-icon-btn',
+                'data-active': props.railOpen ? 'true' : undefined,
                 title: t('screen.panelToggle'),
+                'aria-label': t('screen.panelToggle'),
                 onClick: props.onToggleRail,
-              }, props.railOpen ? '◫' : '◨')
+              }, h(RailToggleIcon, { size: 16 }))
               : null)
           if (tab === 'detail') {
             return h('div', { className: 'bm-chat bm-chat-dm' }, head, h('div', { className: 'bm-detail-col' }, props.detail))
@@ -4957,10 +5776,14 @@ window.__ModuleLoader__.load({
             },
               h('div', { className: 'bm-flow' },
                 turns.length === 0 && echoed.length === 0 && !running && feedReady
-                  ? h('div', { className: 'bm-chat-empty' }, t('chat.empty', { name: props.bot.name }))
+                  ? h('div', { className: 'bm-chat-hero' },
+                    h('h2', { className: 'bm-chat-hero-title' },
+                      h(BotAvatarBadge, { bot: props.bot, size: 'md' }),
+                      props.bot.name),
+                    h('p', { className: 'bm-chat-hero-sub' }, props.bot.role || t('chat.empty', { name: props.bot.name })))
                   : null,
                 turns.map(turn => turn.kind === 'user'
-                  ? h('div', { key: turn.key, className: 'bm-msg bm-msg-user' }, turn.text,
+                  ? h('div', { key: turn.key, className: 'bm-msg bm-msg-user' }, stripInjectedContext(turn.text),
                     turn.images > 0 ? h('span', { className: 'bm-msg-badge' }, t('chat.imageCount', { count: turn.images })) : null)
                   : turn.kind === 'error'
                     ? h('div', { key: turn.key, className: 'bm-turn-error' }, turn.text)
@@ -4980,99 +5803,119 @@ window.__ModuleLoader__.load({
                   : null))
             ,
             error ? h('div', { className: 'bm-error bm-chat-error' }, error) : null,
-            h('form', {
-              className: 'bm-compose bm-compose-col',
-              onSubmit: send,
-              'data-drag': dragOver ? 'true' : undefined,
-              onDragOver: (event) => {
-                if (!dragCarriesFiles(event.dataTransfer)) return
-                event.preventDefault()
-                if (!dragOver) setDragOver(true)
+            h('div', { className: 'bm-compose-seat' },
+              h('form', {
+                className: 'bm-compose bm-compose-card',
+                onSubmit: send,
+                'data-drag': dragOver ? 'true' : undefined,
+                onClick: (event) => {
+                  const el = event.target
+                  if (el && el.closest && el.closest('button, input, textarea, a, select, [data-bm-popover]')) return
+                  if (inputRef.current) inputRef.current.focus()
+                },
+                onDragOver: (event) => {
+                  if (!dragCarriesFiles(event.dataTransfer)) return
+                  event.preventDefault()
+                  if (!dragOver) setDragOver(true)
+                },
+                onDragLeave: (event) => {
+                  if (event.currentTarget.contains(event.relatedTarget)) return
+                  setDragOver(false)
+                },
+                onDrop: (event) => {
+                  if (!dragCarriesFiles(event.dataTransfer)) return
+                  event.preventDefault()
+                  setDragOver(false)
+                  addFiles(event.dataTransfer && event.dataTransfer.files)
+                },
               },
-              onDragLeave: (event) => {
-                if (event.currentTarget.contains(event.relatedTarget)) return
-                setDragOver(false)
-              },
-              onDrop: (event) => {
-                if (!dragCarriesFiles(event.dataTransfer)) return
-                event.preventDefault()
-                setDragOver(false)
-                addFiles(event.dataTransfer && event.dataTransfer.files)
-              },
-            },
-              dragOver ? h('div', { className: 'bm-drop-hint' }, t('chat.attachDrop')) : null,
-              images.length > 0
-                ? h('div', { className: 'bm-attach-list' },
-                  images.map(image => h('div', { key: image.id, className: 'bm-attach-item' },
+                dragOver ? h('div', { className: 'bm-drop-hint' }, t('chat.attachDrop')) : null,
+                images.length > 0
+                  ? h('div', { className: 'bm-attach-list' },
+                    images.map(image => h('div', { key: image.id, className: 'bm-attach-item' },
+                      h('button', {
+                        type: 'button',
+                        className: 'bm-attach-thumb',
+                        title: t('chat.attachOpen'),
+                        onClick: () => { try { window.open(image.url, '_blank', 'noopener') } catch (_error) { /* popup blocked */ } },
+                      }, h('img', { src: image.url, alt: image.name })),
+                      h('span', { className: 'bm-attach-meta' },
+                        h('span', { className: 'bm-attach-name', title: image.name }, image.name),
+                        h('span', { className: 'bm-attach-size' }, formatBytes(image.file.size))),
+                      h('button', {
+                        type: 'button', className: 'bm-attach-remove', title: t('chat.attachRemove'),
+                        'aria-label': `${t('chat.attachRemove')}: ${image.name}`,
+                        onClick: () => removeImage(image.id),
+                      }, '×'))),
+                    h('div', { className: 'bm-attach-tools' },
+                      h('span', { className: 'bm-attach-count' }, `${images.length}/${ATTACH_LIMIT}`),
+                      images.length > 1
+                        ? h('button', { type: 'button', className: 'bm-btn small', onClick: clearImages }, t('chat.attachClear'))
+                        : null))
+                  : null,
+                /* Text area grows inside the card */
+                h('div', { className: 'bm-compose-scroll' },
+                  h('textarea', {
+                    ref: inputRef,
+                    value: text, rows: 1, placeholder: t('chat.placeholder', { name: props.bot.name }),
+                    onChange: event => setText(event.target.value),
+                    onPaste: (event) => {
+                      const files = []
+                      const items = event.clipboardData && event.clipboardData.items
+                      if (items) {
+                        for (const item of items) {
+                          if (item.kind !== 'file') continue
+                          const file = item.getAsFile()
+                          if (file) files.push(file)
+                        }
+                      }
+                      if (files.length === 0) return
+                      event.preventDefault()
+                      addFiles(files)
+                    },
+                    onCompositionStart: () => { composingRef.current = true },
+                    onCompositionEnd: () => {
+                      composingRef.current = false
+                      composingDoneAt.current = Date.now()
+                    },
+                    onKeyDown: (event) => {
+                      const native = event.nativeEvent || event
+                      if (native.isComposing || composingRef.current || event.keyCode === 229) return
+                      if (Date.now() - composingDoneAt.current < 60) return
+                      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(event) }
+                    },
+                  })),
+                /* Bottom toolbar: attach + permission left; model + send right (DSH parity) */
+                h('div', { className: 'bm-compose-row' },
+                  h('div', { className: 'bm-compose-left' },
                     h('button', {
                       type: 'button',
-                      className: 'bm-attach-thumb',
-                      title: t('chat.attachOpen'),
-                      onClick: () => { try { window.open(image.url, '_blank', 'noopener') } catch (_error) { /* popup blocked */ } },
-                    }, h('img', { src: image.url, alt: image.name })),
-                    h('span', { className: 'bm-attach-meta' },
-                      h('span', { className: 'bm-attach-name', title: image.name }, image.name),
-                      h('span', { className: 'bm-attach-size' }, formatBytes(image.file.size))),
-                    h('button', {
-                      type: 'button', className: 'bm-attach-remove', title: t('chat.attachRemove'),
-                      'aria-label': `${t('chat.attachRemove')}: ${image.name}`,
-                      onClick: () => removeImage(image.id),
-                    }, '×'))),
-                  h('div', { className: 'bm-attach-tools' },
-                    h('span', { className: 'bm-attach-count' }, `${images.length}/${ATTACH_LIMIT}`),
-                    images.length > 1
-                      ? h('button', { type: 'button', className: 'bm-btn small', onClick: clearImages }, t('chat.attachClear'))
-                      : null))
-                : null,
-              h('div', { className: 'bm-compose-row' },
-                h('button', {
-                  type: 'button',
-                  className: 'bm-btn small bm-attach-btn',
-                  disabled: vision === false || busy || images.length >= ATTACH_LIMIT,
-                  title: vision === false
-                    ? t('chat.attachVisionOnly')
-                    : images.length >= ATTACH_LIMIT ? t('chat.attachLimit') : t('chat.attachAdd'),
-                  onClick: () => { if (attachRef.current) attachRef.current.click() },
-                }, t('chat.attach')),
-                h('input', {
-                  ref: attachRef, type: 'file', hidden: true, multiple: true,
-                  accept: 'image/png,image/jpeg,image/webp,image/gif',
-                  onChange: (event) => { addFiles(event.target.files); event.target.value = '' },
-                }),
-                h('textarea', {
-                  ref: inputRef,
-                  value: text, rows: 1, placeholder: t('chat.placeholder', { name: props.bot.name }),
-                  onChange: event => setText(event.target.value),
-                  onPaste: (event) => {
-                    const files = []
-                    const items = event.clipboardData && event.clipboardData.items
-                    if (items) {
-                      for (const item of items) {
-                        if (item.kind !== 'file') continue
-                        const file = item.getAsFile()
-                        if (file) files.push(file)
-                      }
-                    }
-                    if (files.length === 0) return
-                    event.preventDefault()
-                    addFiles(files)
-                  },
-                  onCompositionStart: () => { composingRef.current = true },
-                  onCompositionEnd: () => {
-                    composingRef.current = false
-                    composingDoneAt.current = Date.now()
-                  },
-                  onKeyDown: (event) => {
-                    const native = event.nativeEvent || event
-                    // IME: an Enter that commits a candidate must never send.
-                    if (native.isComposing || composingRef.current || event.keyCode === 229) return
-                    if (Date.now() - composingDoneAt.current < 60) return
-                    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(event) }
-                  },
-                }),
-                running
-                  ? h('button', { type: 'button', className: 'bm-btn', onClick: stop }, t('chat.stop'))
-                  : h('button', { type: 'submit', className: 'bm-btn primary', disabled: busy || (text.trim() === '' && images.length === 0) }, busy ? t('form.busy') : t('chat.send')))))
+                      className: 'bm-attach-btn',
+                      disabled: vision === false || busy || images.length >= ATTACH_LIMIT,
+                      title: vision === false
+                        ? t('chat.attachVisionOnly')
+                        : images.length >= ATTACH_LIMIT ? t('chat.attachLimit') : t('chat.attachAdd'),
+                      onClick: () => { if (attachRef.current) attachRef.current.click() },
+                    }, h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
+                      h('path', { d: 'M10 4v12M4 10h12', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round' }))),
+                    h('input', {
+                      ref: attachRef, type: 'file', hidden: true, multiple: true,
+                      accept: 'image/png,image/jpeg,image/webp,image/gif',
+                      onChange: (event) => { addFiles(event.target.files); event.target.value = '' },
+                    }),
+                    h(PermissionPicker, { bot: props.bot, onError: setError })),
+                  h('div', { className: 'bm-compose-right' },
+                    h(ModelPicker, {
+                      bot: props.bot,
+                      models: props.models,
+                      onReloadModels: props.onReloadModels,
+                      onError: setError,
+                    }),
+                    running
+                      ? h('button', { type: 'button', className: 'bm-stop-btn', onClick: stop, title: t('chat.stop') }, '■')
+                      : h('button', { type: 'submit', className: 'bm-send-btn', disabled: busy || (text.trim() === '' && images.length === 0), title: t('chat.send') },
+                        h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
+                          h('path', { d: 'M10 16V4M4 10l6-6 6 6', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }))))))))
         }
 
 
@@ -5372,7 +6215,7 @@ window.__ModuleLoader__.load({
               h('span', null, bot.name),
               h('span', { className: 'bm-spin', style: { marginLeft: 'auto' } })),
             h('div', { className: 'bm-assistant-text' },
-              h(MarkdownText, { text: liveText, mentionMembers: props.mentionMembers }),
+              h(MarkdownText, { text: stripInjectedContext(liveText), mentionMembers: props.mentionMembers }),
               h('span', { className: 'bm-cursor' })))
         }
 
@@ -5401,6 +6244,13 @@ window.__ModuleLoader__.load({
           const inputRef = useRef(null)
           const stickRef = useRef(true)
           const group = props.group
+          /* Auto-resize textarea: 1 line floor, 5 lines cap, scroll past that */
+          useEffect(() => {
+            const node = inputRef.current
+            if (!node) return
+            node.style.height = 'auto'
+            node.style.height = `${Math.min(120, node.scrollHeight)}px`
+          }, [text])
           const settings = props.settings || {}
           const showActivityStrip = Boolean(settings.groupChat && settings.groupChat.showActivityStrip)
           const members = props.bots.filter(bot => (group.members || []).includes(bot.id))
@@ -5735,7 +6585,8 @@ window.__ModuleLoader__.load({
                   return h('div', { key: message.id, className: 'bm-turn-error' }, `${message.name}: ${message.text}`)
                 }
                 if (message.from === 'user') {
-                  return h('div', { key: message.id, className: 'bm-msg bm-msg-user' }, renderTextWithMentions(message.text, message.id, members))
+                  return h('div', { key: message.id, className: 'bm-msg bm-msg-user' },
+                    renderTextWithMentions(stripInjectedContext(message.text), message.id, members))
                 }
                 const authorBot = memberMap.get(message.from)
                 return h('div', { key: message.id, className: 'bm-msg bm-msg-bot' },
@@ -5745,7 +6596,7 @@ window.__ModuleLoader__.load({
                       : null,
                     h('span', null, message.name),
                     message.seq ? h('span', { className: 'bm-muted', style: { marginLeft: 'auto', fontWeight: 400 } }, `#${message.seq}`) : null),
-                  h(MarkdownText, { text: message.text, mentionMembers: members }))
+                  h(MarkdownText, { text: stripInjectedContext(message.text), mentionMembers: members }))
               }),
               // Real-time main reply streams rendered directly inline in `.bm-log` (zero tool calls, zero separate bottom cards)
               members.map(bot => h(RoomInlineStreamMessage, {
@@ -5802,63 +6653,74 @@ window.__ModuleLoader__.load({
                     onMouseDown: (e) => { e.preventDefault(); removeDraftMention(span) },
                   }, '×'))))
                 : null,
-              h('form', { className: 'bm-compose', onSubmit: send },
-                h('button', {
-                  type: 'button',
-                  className: 'bm-btn bm-mention-btn',
-                  title: t('group.mentionBtnTitle'),
-                  onMouseDown: (e) => { e.preventDefault(); toggleMentionButton() },
-                }, '@'),
-                h('textarea', {
-                  ref: inputRef,
-                  value: text, rows: 1,
-                  placeholder: running ? t('group.interjectPlaceholder') : t('group.placeholder'),
-                  onChange: (event) => {
-                    const nextVal = event.target.value
-                    setText(nextVal)
-                    syncMentionFromTarget(event.target, nextVal)
-                  },
-                  onClick: (event) => syncMentionFromTarget(event.target),
-                  onKeyUp: (event) => {
-                    if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'Enter' || event.key === 'Tab' || event.key === 'Escape') return
-                    syncMentionFromTarget(event.target)
-                  },
-                  onBlur: () => { setMentionQuery(null) },
-                  onCompositionStart: () => { composingRef.current = true },
-                  onCompositionEnd: () => {
-                    composingRef.current = false
-                    composingDoneAt.current = Date.now()
-                  },
-                  onKeyDown: (event) => {
-                    const native = event.nativeEvent || event
-                    if (native.isComposing || composingRef.current || event.keyCode === 229) return
-                    if (Date.now() - composingDoneAt.current < 60) return
-                    if (mentionQuery && mentionCandidates.length > 0) {
-                      if (event.key === 'ArrowDown') {
-                        event.preventDefault()
-                        setMentionIdx(i => (i + 1) % mentionCandidates.length)
-                        return
+              h('form', { className: 'bm-compose bm-compose-card', onSubmit: send,
+                onClick: (event) => {
+                  const el = event.target
+                  if (el && el.closest && el.closest('button, input, textarea, a, select')) return
+                  if (inputRef.current) inputRef.current.focus()
+                } },
+                h('div', { className: 'bm-compose-scroll' },
+                  h('textarea', {
+                    ref: inputRef,
+                    value: text, rows: 1,
+                    placeholder: running ? t('group.interjectPlaceholder') : t('group.placeholder'),
+                    onChange: (event) => {
+                      const nextVal = event.target.value
+                      setText(nextVal)
+                      syncMentionFromTarget(event.target, nextVal)
+                    },
+                    onClick: (event) => syncMentionFromTarget(event.target),
+                    onKeyUp: (event) => {
+                      if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'Enter' || event.key === 'Tab' || event.key === 'Escape') return
+                      syncMentionFromTarget(event.target)
+                    },
+                    onBlur: () => { setMentionQuery(null) },
+                    onCompositionStart: () => { composingRef.current = true },
+                    onCompositionEnd: () => {
+                      composingRef.current = false
+                      composingDoneAt.current = Date.now()
+                    },
+                    onKeyDown: (event) => {
+                      const native = event.nativeEvent || event
+                      if (native.isComposing || composingRef.current || event.keyCode === 229) return
+                      if (Date.now() - composingDoneAt.current < 60) return
+                      if (mentionQuery && mentionCandidates.length > 0) {
+                        if (event.key === 'ArrowDown') {
+                          event.preventDefault()
+                          setMentionIdx(i => (i + 1) % mentionCandidates.length)
+                          return
+                        }
+                        if (event.key === 'ArrowUp') {
+                          event.preventDefault()
+                          setMentionIdx(i => (i - 1 + mentionCandidates.length) % mentionCandidates.length)
+                          return
+                        }
+                        if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+                          event.preventDefault()
+                          insertMention(mentionCandidates[mentionIdx] || mentionCandidates[0])
+                          return
+                        }
+                        if (event.key === 'Escape') {
+                          event.preventDefault()
+                          setMentionQuery(null)
+                          return
+                        }
                       }
-                      if (event.key === 'ArrowUp') {
-                        event.preventDefault()
-                        setMentionIdx(i => (i - 1 + mentionCandidates.length) % mentionCandidates.length)
-                        return
-                      }
-                      if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
-                        event.preventDefault()
-                        insertMention(mentionCandidates[mentionIdx] || mentionCandidates[0])
-                        return
-                      }
-                      if (event.key === 'Escape') {
-                        event.preventDefault()
-                        setMentionQuery(null)
-                        return
-                      }
-                    }
-                    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(event) }
-                  },
-                }),
-                h('button', { type: 'submit', className: 'bm-btn primary', disabled: text.trim() === '' || busy }, t('group.send')))))
+                      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(event) }
+                    },
+                  })),
+                h('div', { className: 'bm-compose-row' },
+                  h('div', { className: 'bm-compose-left' },
+                    h('button', {
+                      type: 'button',
+                      className: 'bm-mention-btn',
+                      title: t('group.mentionBtnTitle'),
+                      onMouseDown: (e) => { e.preventDefault(); toggleMentionButton() },
+                    }, '@')),
+                  h('div', { className: 'bm-compose-right' },
+                    h('button', { type: 'submit', className: 'bm-send-btn', disabled: text.trim() === '' || busy, title: t('group.send') },
+                      h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
+                        h('path', { d: 'M10 16V4M4 10l6-6 6 6', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }))))))))
         }
 
         function MemoryHubPanel(props) {
@@ -9689,12 +10551,6 @@ window.__ModuleLoader__.load({
                   : null,
                 h('button', { className: 'bm-btn small danger', onClick: () => hostCommand('approval.decide', { approvalId: approval.id, decision: 'deny' }).catch(() => {}) }, t('approval.deny'))))),
             questions.map(question => h(QuestionCard, { key: question.id, entry: question })))
-          const paneChevron = h('svg', {
-            width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true,
-          }, h('path', {
-            d: paneCollapsed ? 'M9 6l6 6-6 6' : 'M15 6l-6 6 6 6',
-            stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round',
-          }))
           const paneToggleLabel = t(paneCollapsed ? 'pane.expand' : 'pane.collapse')
           const paneCollapseButton = h('button', {
             type: 'button',
@@ -9703,7 +10559,7 @@ window.__ModuleLoader__.load({
             'aria-label': paneToggleLabel,
             'aria-expanded': paneCollapsed ? 'false' : 'true',
             onClick: () => setPaneCollapsed(value => !value),
-          }, paneChevron)
+          }, h(SidebarToggleIcon, { size: 16 }))
           const paneRail = h('div', { className: 'bm-pane-rail' },
             visibleBots.length === 0
               ? h('span', { className: 'bm-pane-rail-empty' }, t('pane.empty'))
@@ -9758,13 +10614,16 @@ window.__ModuleLoader__.load({
             }, h(PanelIcon, { size: 17 })))
           const pane = h('aside', { className: 'bm-pane', 'data-collapsed': paneCollapsed ? 'true' : undefined },
             h('div', { className: 'bm-pane-head' },
-              paneCollapsed ? null : h('span', { className: 'bm-pane-title' }, t('pane.title')),
-              h('div', { className: 'bm-pane-actions' },
-                paneCollapsed ? null : h('button', { className: 'bm-btn small primary', onClick: () => setForm({ mode: 'create' }) }, t('page.new')),
-                paneCollapseButton)),
+              paneCollapsed ? null : h('span', { className: 'bm-pane-title' }, h(PanelIcon, { size: 16 }), t('pane.title')),
+              h('div', { className: 'bm-pane-actions' }, paneCollapseButton)),
             paneCollapsed
               ? paneRail
               : h(React.Fragment, null,
+                h('button', {
+                  type: 'button',
+                  className: 'bm-new-bot-btn',
+                  onClick: () => setForm({ mode: 'create' }),
+                }, h(PlusCircleIcon, { size: 15 }), t('page.new')),
                 h('input', {
                   className: 'bm-search', value: query, placeholder: t('pane.search'),
                   onChange: event => setQuery(event.target.value),
@@ -9786,11 +10645,15 @@ window.__ModuleLoader__.load({
               : h('div', { className: 'bm-pane-foot' },
                 h('button', {
                   type: 'button',
-                  className: `bm-btn small${isSettingsView ? ' primary' : ''}`,
-                  style: { display: 'inline-flex', alignItems: 'center', gap: '5px', flex: 1, justifyContent: 'center' },
+                  className: 'bm-pane-foot-btn',
+                  'data-active': isSettingsView ? 'true' : undefined,
                   onClick: () => openSettingsView('soul'),
                 }, h(SettingsIcon, { kind: 'gear' }), t('pane.settings')),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: toHarness }, t('foot.back'))))
+                h('button', {
+                  type: 'button',
+                  className: 'bm-pane-foot-btn',
+                  onClick: toHarness,
+                }, t('foot.back'))))
 
           const detailBody = activeBot
             ? h(BotDetail, {
@@ -9898,6 +10761,7 @@ window.__ModuleLoader__.load({
                     sessionId: activeSessionId,
                     bot: activeBot,
                     models,
+                    onReloadModels: (force) => { void loadModels(force) },
                     detail: detailBody,
                     railOpen,
                     onToggleRail: () => setRailOpen(v => !v),

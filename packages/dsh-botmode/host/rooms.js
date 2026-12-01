@@ -185,25 +185,32 @@ export class Rooms {
   }
 
   async save(roomId, draft) {
-    const error = this.validate(draft)
+    const existing = roomId && roomId !== '' ? this.store.room(roomId) : undefined
+    const effectiveDraft = existing && !Array.isArray(draft?.memberIds)
+      ? { ...draft, memberIds: existing.memberIds }
+      : draft
+    const error = this.validate(effectiveDraft)
     if (error !== '') throw new Error(error)
     return this.store.mutate((state) => {
       const now = new Date().toISOString()
-      const maxRounds = draft.maxRounds !== undefined
-        ? clampInt(draft.maxRounds, 0, 10_000, 0)
+      const maxRounds = effectiveDraft.maxRounds !== undefined
+        ? clampInt(effectiveDraft.maxRounds, 0, 10_000, 0)
         : undefined
-      const maxMessages = draft.maxMessages !== undefined
-        ? clampInt(draft.maxMessages, 0, 100_000, 0)
+      const maxMessages = effectiveDraft.maxMessages !== undefined
+        ? clampInt(effectiveDraft.maxMessages, 0, 100_000, 0)
         : undefined
       const defaultTokenLimit = state.settings?.groupChat?.defaultTokenLimit ?? DEFAULT_TOKEN_LIMIT
       const defaultIdleRoundLimit = state.settings?.groupChat?.defaultIdleRoundLimit ?? DEFAULT_IDLE_ROUND_LIMIT
-      const tokenLimit = draft.tokenLimit !== undefined
-        ? clampInt(draft.tokenLimit, 0, 1_000_000_000, defaultTokenLimit)
+      const tokenLimit = effectiveDraft.tokenLimit !== undefined
+        ? clampInt(effectiveDraft.tokenLimit, 0, 1_000_000_000, defaultTokenLimit)
         : undefined
-      const idleRoundLimit = draft.idleRoundLimit !== undefined
-        ? clampInt(draft.idleRoundLimit, 1, 100, defaultIdleRoundLimit)
+      const idleRoundLimit = effectiveDraft.idleRoundLimit !== undefined
+        ? clampInt(effectiveDraft.idleRoundLimit, 1, 100, defaultIdleRoundLimit)
         : undefined
-      const mode = draft.mode === 'everyone' || draft.mode === 'lead' ? draft.mode : 'auto'
+      const mode = effectiveDraft.mode === 'everyone' || effectiveDraft.mode === 'lead'
+        ? effectiveDraft.mode
+        : (effectiveDraft.mode === 'auto' ? 'auto' : (existing?.mode ?? 'auto'))
+      draft = effectiveDraft
       if (roomId && roomId !== '') {
         const room = state.rooms.find(item => item.id === roomId)
         if (!room) throw new Error('Unknown Group Room.')

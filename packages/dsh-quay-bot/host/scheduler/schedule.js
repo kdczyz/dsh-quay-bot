@@ -92,7 +92,7 @@ export const normalizeSchedule = (input, options = {}) => {
     if (parseCron(cron) === undefined || nextCronTime(cron, now, zone) === undefined) {
       fail('Invalid cron expression. Use five fields, e.g. "0 9 * * 1-5".')
     }
-    return { kind: 'cron', cron, tz: zone, exact: source.exact === true }
+    return { kind: 'cron', cron, tz: zone, exact: source.stagger === true ? false : source.exact !== false }
   }
   if (kind === 'every') {
     const everyMs = typeof source.everyMs === 'number' ? source.everyMs : parseDuration(source.every)

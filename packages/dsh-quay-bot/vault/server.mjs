@@ -25,14 +25,16 @@ import {
 } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const HOME = process.env.HOME || '/home/ubuntu'
+const HOME = process.env.HOME || homedir()
 const DIR = join(HOME, '.vault')
 const SOCK = join(DIR, 'vault.sock')
 const STATE_PATH = join(DIR, 'state.json')
 const MASTER_PATH = join(DIR, 'master.key')
-const BOTSCREEN = 'http://127.0.0.1:6200'
+const BOTSCREEN = (process.env.BOTSCREEN_URL || 'http://127.0.0.1:6200').replace(/\/+$/, '')
+const BOTSCREEN_ADMIN_TOKEN = String(process.env.BOTSCREEN_ADMIN_TOKEN || '').trim()
 const CARD_TTL_MS = 10 * 60 * 1000
 const MAX_BODY = 64 * 1024
 const MAX_AUDIT = 2000
@@ -170,11 +172,13 @@ function audit(action, extra = {}) {
 
 async function injectSecret(botId, secret, pressEnter = false) {
   const target = `${BOTSCREEN}/api/screens/${encodeURIComponent(botId)}/human_input`
+  const headers = { 'content-type': 'application/json' }
+  if (BOTSCREEN_ADMIN_TOKEN) headers['x-admin-token'] = BOTSCREEN_ADMIN_TOKEN
   let response
   try {
     response = await fetch(target, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers,
       body: JSON.stringify({ kind: 'secret_type', text: secret, press_enter: Boolean(pressEnter) }),
       signal: AbortSignal.timeout(30000),
     })

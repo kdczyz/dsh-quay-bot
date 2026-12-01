@@ -240,3 +240,33 @@ export async function resolveSafeWorkspaceFile(filePath, allowedRoots = []) {
   }
   return null
 }
+
+/**
+ * MIME for a local file whose name may carry no extension at all.
+ * DSH attachment objects are content-addressed and extensionless, so the
+ * extension is a hint and the magic bytes are the authority.
+ */
+export function sniffLocalFileMime(buffer, filename = '', explicit = '') {
+  if (explicit) return explicit
+  const b = buffer
+  const starts = (sig, at = 0) => b.length >= at + sig.length && sig.every((v, i) => b[at + i] === v)
+  if (starts([0x89, 0x50, 0x4e, 0x47])) return 'image/png'
+  if (starts([0xff, 0xd8, 0xff])) return 'image/jpeg'
+  if (starts([0x47, 0x49, 0x46, 0x38])) return 'image/gif'
+  if (starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8)) return 'image/webp'
+  if (starts([0x42, 0x4d])) return 'image/bmp'
+  if (starts([0x66, 0x74, 0x79, 0x70], 4)) return 'video/mp4'
+  if (starts([0x1a, 0x45, 0xdf, 0xa3])) return 'video/webm'
+  if (starts([0x4f, 0x67, 0x67, 0x53])) return 'audio/ogg'
+  if (starts([0x49, 0x44, 0x33]) || starts([0xff, 0xfb])) return 'audio/mpeg'
+  if (starts([0x25, 0x50, 0x44, 0x46])) return 'application/pdf'
+  return inferArtifactMimeType(filename, '', '')
+}
+
+/** Types a browser may render safely inside the same origin (SVG excluded to prevent script execution). */
+const INLINE_SAFE_MIME_RE =
+  /^(image\/(png|jpeg|webp|gif|bmp|avif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|ogg|wav|mp4|x-m4a|flac)|application\/pdf|text\/plain)/i
+
+export function isInlineSafeMime(mimeType = '') {
+  return INLINE_SAFE_MIME_RE.test(String(mimeType ?? '').trim())
+}

@@ -6,8 +6,10 @@
  * App sent", "paste it into a window" and "does this origin have an entry".
  */
 import { request } from 'node:http'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 
-const SOCKET_PATH = process.env.VAULT_SOCKET || '/home/ubuntu/.vault/vault.sock'
+const SOCKET_PATH = process.env.VAULT_SOCKET || join(homedir(), '.vault', 'vault.sock')
 const DEFAULT_TIMEOUT = 20_000
 
 export function vaultRpc(path, payload, { method = 'POST', timeout = DEFAULT_TIMEOUT } = {}) {

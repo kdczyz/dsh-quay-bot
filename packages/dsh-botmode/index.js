@@ -588,7 +588,17 @@ export function apply(ctx) {
     try {
       const approval = agent.ctx.get('approval')
       if (approval && typeof approval.setPolicy === 'function') {
-        approval.setPolicy(agent, bot.approvalPolicy === 'never' ? 'never' : 'ask')
+        // Always delegate to Bot Mode's `approval/request` handler (`approvals.ask`) so
+        // `always` / `ask` / `never` (deny) work consistently and hot updates take effect.
+        approval.setPolicy(agent, 'ask')
+      }
+      if (agent.session && typeof agent.session.append === 'function') {
+        const sandboxMode = bot.approvalPolicy === 'always'
+          ? 'danger-full-access'
+          : bot.approvalPolicy === 'never'
+            ? 'read-only'
+            : 'workspace-write'
+        try { agent.session.append('sandbox/mode', { mode: sandboxMode }) } catch (_err) { /* ignore in mock sessions */ }
       }
     } catch (error) {
       logger?.warn?.(`botmode: approval policy for ${bot.name} failed: ${String(error)}`)

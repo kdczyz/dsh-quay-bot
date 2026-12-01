@@ -20,6 +20,7 @@
  *   GET  artifacts/:id/download — REST alias for downloading an Agent reply artifact via gateway
  *   POST artifacts/bundle — download multiple Agent reply artifacts as a ZIP archive via gateway
  *   DELETE artifacts    — delete an Agent reply artifact (`?id=...` or `DELETE artifacts/:id`)
+ *   GET  files          — serve one local file inside the shared Bot workspace (`?path=...&inline=0`)
  *   POST image          — upload one image attachment
  *   GET  transcript     — fold one Bot Session log into readable chat turns (`?botId=`/`?roomId=`)
  *   GET  live           — SSE: Bot Session snapshot plus durable events and streamed chunks
@@ -27,7 +28,7 @@
  */
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   clampInt,
   defaultSettingsState,
@@ -40,7 +41,7 @@ import {
 import { seedInitialMemoryHub, syncBotFiles, syncTeamFiles } from './persona.js'
 import { nextCronTime } from './cron.js'
 import { normalizeRoutineSettings } from './scheduler/model.js'
-import { botModelCatalog } from './models.js'
+import { botModelCatalog, resolveBotSelection } from './models.js'
 import {
   avatarBundleScript,
   avatarCatalog,
@@ -55,10 +56,12 @@ import {
   buildContentDisposition,
   extractXmlArtifacts,
   inferArtifactMimeType,
+  isInlineSafeMime,
   isValidArtifactId,
   makeDeliverableArtifactId,
   resolveSafeWorkspaceFile,
   sanitizeArtifactFilename,
+  sniffLocalFileMime,
 } from './artifacts.js'
 import { collectLocalHostSystem } from './screen.js'
 import {
@@ -108,6 +111,17 @@ const MAX_ARTIFACT_JSON_BYTES = 32 * 1024 * 1024
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 const APPROVAL_POLICIES = ['ask', 'always', 'never']
+const PERMISSION_PRESETS = ['read-only', 'workspace-write', 'danger-full-access']
+const APPROVAL_FOR_PRESET = {
+  'read-only': 'never',
+  'workspace-write': 'ask',
+  'danger-full-access': 'always',
+}
+const SANDBOX_FOR_APPROVAL = {
+  never: 'read-only',
+  ask: 'workspace-write',
+  always: 'danger-full-access',
+}
 const PREFIX = '/botmode/api/'
 const SYSTEM_INFO_ROUTES = new Set([
   'system',
@@ -715,6 +729,44 @@ export class BotApi {
         sendJson(res, 200, { ok: true, ...result, state: this.publicState() })
         return
       }
+      if (route === 'files' && (req.method === 'GET' || req.method === 'HEAD')) {
+        await this.store.load()
+        const rawPath = stringOr(url.searchParams.get('path') || url.searchParams.get('file')).trim()
+        if (!rawPath) {
+          sendJson(res, 400, { ok: false, error: 'missing path' })
+          return
+        }
+        const botId = stringOr(url.searchParams.get('botId') || url.searchParams.get('bot_id')).trim()
+        const roomId = stringOr(url.searchParams.get('roomId') || url.searchParams.get('room_id')).trim()
+        const wantsInline = url.searchParams.get('inline') !== '0' && url.searchParams.get('download') !== '1'
+        try {
+          const roots = this.#allowedRootsForArtifact({ botId, roomId })
+          const resolved = await resolveSafeWorkspaceFile(rawPath, roots)
+          if (!resolved) {
+            sendJson(res, 404, { ok: false, error: 'file not found or outside the shared workspace' })
+            return
+          }
+          const buffer = await readFile(resolved.path)
+          const filename = sanitizeArtifactFilename(resolved.path, rawPath, 'file')
+          const mimeType = sniffLocalFileMime(buffer, resolved.path)
+          const inline = wantsInline && isInlineSafeMime(mimeType)
+          res.statusCode = 200
+          res.setHeader('content-type', mimeType)
+          res.setHeader('content-length', String(buffer.byteLength))
+          res.setHeader('content-disposition', buildContentDisposition(filename, inline))
+          res.setHeader('cache-control', 'private, max-age=30')
+          res.setHeader('x-content-type-options', 'nosniff')
+          res.setHeader('content-security-policy', "default-src 'none'; sandbox")
+          res.end(req.method === 'HEAD' ? Buffer.alloc(0) : buffer)
+        } catch (error) {
+          if (!res.headersSent) {
+            sendJson(res, error?.status || 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+          } else if (!res.writableEnded) {
+            res.end()
+          }
+        }
+        return
+      }
       if (route === 'artifacts' && req.method === 'GET') {
         await this.store.load()
         const botId = stringOr(url.searchParams.get('botId') || url.searchParams.get('bot_id')).trim()
@@ -1304,6 +1356,25 @@ export class BotApi {
     const type = stringOr(payload?.type)
     switch (type) {
       case 'bot.save': return this.saveBot(payload)
+      case 'bot.model.set': return this.saveBot({
+        botId: payload?.botId,
+        draft: {
+          ...(payload?.draft && typeof payload.draft === 'object' ? payload.draft : {}),
+          model: payload?.model ?? payload?.draft?.model ?? {
+            provider: payload?.provider,
+            model: payload?.modelId ?? payload?.modelName,
+            reasoningEffort: payload?.reasoningEffort,
+          },
+        },
+      })
+      case 'bot.permission.set': return this.saveBot({
+        botId: payload?.botId,
+        draft: {
+          ...(payload?.draft && typeof payload.draft === 'object' ? payload.draft : {}),
+          ...(payload?.permissionPreset !== undefined ? { permissionPreset: payload.permissionPreset } : {}),
+          ...(payload?.approvalPolicy !== undefined ? { approvalPolicy: payload.approvalPolicy } : {}),
+        },
+      })
       case 'bot.delete': return this.deleteBot(payload)
       case 'bot.avatar.save': return this.saveBotAvatar(payload)
       case 'bot.avatar.randomize': return this.randomizeBotAvatar(payload)
@@ -1794,6 +1865,11 @@ export class BotApi {
     for (const bot of this.store.state.bots ?? []) {
       if (bot?.dir && !roots.includes(bot.dir)) roots.push(bot.dir)
     }
+    /* DSH attachment objects live outside the Bot folders; Bot replies quote
+       them with `![alt](/home/<user>/.dsh/attachments/v1/objects/...)`, so the
+       store has to be servable or every embedded screenshot renders broken. */
+    const attachmentsRoot = join(dirname(this.store.root), 'attachments')
+    if (!roots.includes(attachmentsRoot)) roots.push(attachmentsRoot)
     return roots
   }
 
@@ -2559,21 +2635,51 @@ export class BotApi {
 
   async saveBot(payload) {
     const draft = payload?.draft ?? {}
-    const name = stringOr(draft.name).trim()
-    if (name === '') throw new Error('Give the Bot a name.')
     const botId = stringOr(payload.botId)
     const existing = botId === '' ? undefined : this.store.bot(botId)
     if (botId !== '' && !existing) throw new Error('Unknown Bot.')
+    const name = typeof draft.name === 'string'
+      ? draft.name.trim()
+      : (existing?.name ?? '').trim()
+    if (name === '') throw new Error('Give the Bot a name.')
     // All Bots stay flat under the single General (常规) section.
     const sectionId = 'general'
-    const model = {
-      provider: stringOr(draft?.model?.provider, existing?.model?.provider ?? '').trim(),
-      model: stringOr(draft?.model?.model, existing?.model?.model ?? '').trim(),
-      reasoningEffort: stringOr(draft?.model?.reasoningEffort, existing?.model?.reasoningEffort ?? '').trim(),
+    // Every newly created Bot starts on the DSH default model; subsequent edits
+    // (including switching from the chat composer) can pin or clear its model.
+    let model = { provider: '', model: '', reasoningEffort: '' }
+    if (existing) {
+      const draftModel = draft?.model && typeof draft.model === 'object' ? draft.model : undefined
+      const nextProvider = stringOr(draftModel?.provider, existing?.model?.provider ?? '').trim()
+      const nextModelId = stringOr(draftModel?.model, existing?.model?.model ?? '').trim()
+      const modelChanged = Boolean(
+        draftModel && (
+          nextProvider !== (existing?.model?.provider ?? '').trim()
+          || nextModelId !== (existing?.model?.model ?? '').trim()
+        ),
+      )
+      const nextEffort = typeof draftModel?.reasoningEffort === 'string'
+        ? draftModel.reasoningEffort.trim()
+        : (modelChanged ? '' : (existing?.model?.reasoningEffort ?? '').trim())
+      model = {
+        provider: nextProvider,
+        model: nextModelId,
+        reasoningEffort: nextProvider === '' && nextModelId === '' ? '' : nextEffort,
+      }
+      if ((model.provider === '') !== (model.model === '')) {
+        throw new Error('Choose both a provider and a model, or leave both empty for the DSH default.')
+      }
     }
-    if ((model.provider === '') !== (model.model === '')) {
-      throw new Error('Choose both a provider and a model, or leave both empty for the DSH default.')
+    let resolvedApproval
+    if (draft.permissionPreset !== undefined && draft.permissionPreset !== '') {
+      const presetKey = String(draft.permissionPreset).trim()
+      if (!PERMISSION_PRESETS.includes(presetKey)) {
+        throw new Error(`Unknown permission preset "${presetKey}".`)
+      }
+      resolvedApproval = APPROVAL_FOR_PRESET[presetKey]
+    } else if (APPROVAL_POLICIES.includes(draft.approvalPolicy)) {
+      resolvedApproval = draft.approvalPolicy
     }
+    const prevApproval = existing?.approvalPolicy ?? 'ask'
     const tools = {
       allow: Array.isArray(draft?.tools?.allow)
         ? [...new Set(draft.tools.allow.filter(item => typeof item === 'string' && item !== ''))]
@@ -2630,9 +2736,7 @@ export class BotApi {
         existing.order = Number.isFinite(draft.order) ? draft.order : existing.order
         existing.model = model
         existing.tools = tools
-        existing.approvalPolicy = APPROVAL_POLICIES.includes(draft.approvalPolicy)
-          ? draft.approvalPolicy
-          : existing.approvalPolicy
+        existing.approvalPolicy = resolvedApproval ?? existing.approvalPolicy
         if (draft.permissionRole === 'admin' || draft.permissionRole === 'worker') {
           existing.permissionRole = draft.permissionRole
         }
@@ -2678,7 +2782,7 @@ export class BotApi {
         sessionId: '',
         model,
         tools,
-        approvalPolicy: APPROVAL_POLICIES.includes(draft.approvalPolicy) ? draft.approvalPolicy : 'ask',
+        approvalPolicy: resolvedApproval ?? 'ask',
         permissionRole: draft.permissionRole === 'admin' ? 'admin' : 'worker',
         dailyTokenLimit: clampInt(draft.dailyTokenLimit, 0, 1_000_000_000, 0),
         tokenUsage: { day: '', tokens: 0 },
@@ -2706,6 +2810,28 @@ export class BotApi {
     }
     await this.syncAll()
     const finalBot = this.store.bot(bot.id) ?? liveBot
+    if (finalBot.sessionId) {
+      try {
+        const controller = this.ctx?.get?.('sessionController')
+        const resolved = await controller?.resolveAgent?.(finalBot.sessionId)
+        const selection = resolveBotSelection(this.ctx, finalBot)
+        if (resolved?.agent?.model && selection) {
+          const cur = resolved.agent.model.current?.()
+          const same = cur
+            && cur.provider === selection.provider
+            && cur.model === selection.model
+            && (cur.reasoningEffort ?? '') === (selection.reasoningEffort ?? '')
+          if (!same) resolved.agent.model.select(selection)
+        }
+        const permissionChanged = !existing || finalBot.approvalPolicy !== prevApproval
+        if (permissionChanged && resolved?.agent?.session && typeof resolved.agent.session.append === 'function') {
+          const targetSandbox = SANDBOX_FOR_APPROVAL[finalBot.approvalPolicy] || 'workspace-write'
+          try {
+            resolved.agent.session.append('sandbox/mode', { mode: targetSandbox })
+          } catch (_err) { /* session log may not be writable in tests */ }
+        }
+      } catch (_error) { /* best effort; Dispatcher.#applyModel enforces on next turn */ }
+    }
     await seedInitialMemoryHub(this.memory, this.store, finalBot).catch(() => undefined)
     void this.screen?.syncAvatar?.(finalBot.id, finalBot.avatar).catch(() => undefined)
     return { botId: finalBot.id, bot: finalBot }

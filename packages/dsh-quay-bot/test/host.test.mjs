@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { BotStore, isStrictSubpath } from '../host/store.js'
 import { nextCronTime, parseCron } from '../host/cron.js'
 import { Dispatcher, MAX_AGENT_HOPS } from '../host/dispatch.js'
@@ -1288,6 +1288,7 @@ agents.set('s_ops', fakeAgent('s_ops'))
     const opsSid = await dispatcher.ensureRoomSession(store.bot('bot_ops'), room.id)
 
     let opsFinishedWhileAdminWaitingApproval = false
+    let opsCompleted = false
     let adminTurnCount = 0
     agents.get(adminSid).setReply(async (prompt) => {
       adminTurnCount += 1
@@ -1302,16 +1303,18 @@ agents.set('s_ops', fakeAgent('s_ops'))
       }
       return '(pass)'
     })
-    agents.get(opsSid).setReply(() => {
+    agents.get(opsSid).setReply(async () => {
+      await waitUntil(() => approvals.list().length === 1, 500)
       if (approvals.list().length === 1) {
         opsFinishedWhileAdminWaitingApproval = true
       }
+      opsCompleted = true
       return '我在并行写监控配置，完全没被管理员的审批卡住！'
     })
 
     await rooms.send(room.id, '管理员发预发，运维配监控')
     // Wait until Ops finishes its turn and room enters `waiting_user` (`approval`) instead of settling prematurely!
-    const waitingApproval = await waitUntil(() => store.room(room.id).status === 'waiting_user', 3000)
+    const waitingApproval = await waitUntil(() => store.room(room.id).status === 'waiting_user' && opsCompleted, 3000)
     assert.equal(waitingApproval, true, `expected waiting_user while approval is pending, got ${store.room(room.id).status}`)
     assert.equal(store.room(room.id).pausedReason, 'approval')
     assert.equal(opsFinishedWhileAdminWaitingApproval, true, 'Parallel Bot MUST NOT be blocked by teammate approval')
@@ -1446,6 +1449,145 @@ agents.set('s_ops', fakeAgent('s_ops'))
   const logsRes = await settingsApi.command({ type: 'logs.read', roomId: artRoom.id, limit: 20 })
   assert.ok(Array.isArray(logsRes.entries))
   await settingsRooms.remove(artRoom.id)
+
+  // 12b-2. Local file serving: an Agent-quoted disk path must render in the
+  // chat instead of 404ing at the app root (broken image icon).
+  {
+    function fileReq(pathname) {
+      return { method: 'GET', url: pathname, headers: {} }
+    }
+    function fileRes() {
+      return {
+        statusCode: 200,
+        headers: {},
+        body: undefined,
+        setHeader(name, value) { this.headers[name] = String(value).toLowerCase() },
+        end(value) { this.body = value },
+      }
+    }
+    // A real PNG inside the Bot folder (the x-monitor shot case)
+    const shotDir = join(store.bot('bot_alpha').dir, 'x-monitor', 'shots')
+    await mkdir(shotDir, { recursive: true })
+    const pngBytes = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
+    const shotPath = join(shotDir, 'screen_2026-11-30_0458.jpg')
+    await writeFile(shotPath, pngBytes)
+    const shotRes = fileRes()
+    await settingsApi.handle(fileReq(`/botmode/api/files?path=${encodeURIComponent(shotPath)}`), shotRes)
+    assert.equal(shotRes.statusCode, 200, 'a Bot-folder file is servable')
+    assert.match(shotRes.headers['content-type'], /^image\//, 'mime comes from magic bytes, not the lying .jpg name')
+    assert.equal(Buffer.compare(shotRes.body, pngBytes), 0)
+    assert.match(shotRes.headers['content-disposition'], /^inline/, 'media stays inline so <img> can render it')
+
+    // Extensionless DSH attachment object (`/home/<user>/.dsh/attachments/v1/objects/…`)
+    const attachmentsRoot = join(dirname(root), 'attachments')
+    const objectDir = join(attachmentsRoot, 'v1', 'objects', 'test-fixture')
+    await mkdir(objectDir, { recursive: true })
+    const objectPath = join(objectDir, 'sha256-fixture-no-extension')
+    await writeFile(objectPath, pngBytes)
+    const objectRes = fileRes()
+    await settingsApi.handle(fileReq(`/botmode/api/files?path=${encodeURIComponent(objectPath)}`), objectRes)
+    assert.equal(objectRes.statusCode, 200, 'the DSH attachment store is a servable root')
+    assert.equal(objectRes.headers['content-type'], 'image/png', 'magic bytes resolve an extensionless object')
+    await rm(objectDir, { recursive: true, force: true })
+
+    // Non-previewable types download instead of rendering same-origin
+    const txtPath = join(store.bot('bot_alpha').dir, 'notes.html')
+    await writeFile(txtPath, '<script>alert(1)</script>')
+    const htmlRes = fileRes()
+    await settingsApi.handle(fileReq(`/botmode/api/files?path=${encodeURIComponent(txtPath)}`), htmlRes)
+    assert.equal(htmlRes.statusCode, 200)
+    assert.match(htmlRes.headers['content-disposition'], /^attachment/, 'HTML never renders inline from the Host origin')
+    assert.match(String(htmlRes.headers['content-security-policy'] || ''), /sandbox/, 'files response carries CSP sandbox')
+
+    // SVG and untrusted ?mime= overrides must NEVER render inline same-origin
+    const svgPath = join(store.bot('bot_alpha').dir, 'xss.svg')
+    await writeFile(svgPath, '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>')
+    const svgRes = fileRes()
+    await settingsApi.handle(fileReq(`/botmode/api/files?path=${encodeURIComponent(svgPath)}`), svgRes)
+    assert.equal(svgRes.statusCode, 200)
+    assert.match(svgRes.headers['content-disposition'], /^attachment/, 'SVG must download as attachment')
+    const spoofRes = fileRes()
+    await settingsApi.handle(fileReq(`/botmode/api/files?path=${encodeURIComponent(txtPath)}&mime=image/png`), spoofRes)
+    assert.equal(spoofRes.statusCode, 200)
+    assert.notEqual(spoofRes.headers['content-type'], 'image/png', 'untrusted ?mime= query override must be ignored')
+    await rm(svgPath, { force: true })
+
+    // Partial bot.save & bot.model.set: allow omitting name on update, clear stale reasoningEffort on model change, and hot-sync live session
+    await settingsApi.command({
+      type: 'bot.save',
+      botId: 'bot_alpha',
+      draft: { model: { provider: 'openai', model: 'gpt-5', reasoningEffort: 'high' } },
+    })
+    assert.equal(store.bot('bot_alpha').model.provider, 'openai')
+    assert.equal(store.bot('bot_alpha').model.model, 'gpt-5')
+    assert.equal(store.bot('bot_alpha').model.reasoningEffort, 'high')
+    await settingsApi.command({
+      type: 'bot.model.set',
+      botId: 'bot_alpha',
+      model: { provider: 'deepseek', model: 'deepseek-chat' },
+    })
+    assert.equal(store.bot('bot_alpha').model.provider, 'deepseek')
+    assert.equal(store.bot('bot_alpha').model.model, 'deepseek-chat')
+    assert.equal(store.bot('bot_alpha').model.reasoningEffort, '', 'switching models without effort clears stale effort')
+    await settingsApi.command({
+      type: 'bot.model.set',
+      botId: 'bot_alpha',
+      model: { provider: '', model: '', reasoningEffort: '' },
+    })
+    assert.equal(store.bot('bot_alpha').model.provider, '', 'empty model restores DSH default')
+    assert.equal(store.bot('bot_alpha').model.model, '')
+
+    // New Bots always start on DSH default model; subsequent bot.model.set & bot.permission.set switch freely
+    const freshCreated = await settingsApi.command({
+      type: 'bot.save',
+      draft: {
+        name: 'DefaultModelBot',
+        role: 'Tester',
+        model: { provider: 'openai', model: 'gpt-5', reasoningEffort: 'high' },
+      },
+    })
+    assert.deepEqual(freshCreated.bot.model, { provider: '', model: '', reasoningEffort: '' }, 'new Bot starts on DSH default model')
+    await settingsApi.command({
+      type: 'bot.model.set',
+      botId: freshCreated.botId,
+      model: { provider: 'openai', model: 'gpt-5', reasoningEffort: 'medium' },
+    })
+    assert.deepEqual(store.bot(freshCreated.botId).model, { provider: 'openai', model: 'gpt-5', reasoningEffort: 'medium' })
+    await settingsApi.command({
+      type: 'bot.permission.set',
+      botId: freshCreated.botId,
+      permissionPreset: 'danger-full-access',
+    })
+    assert.equal(store.bot(freshCreated.botId).approvalPolicy, 'always')
+    await settingsApi.command({
+      type: 'bot.permission.set',
+      botId: freshCreated.botId,
+      permissionPreset: 'read-only',
+    })
+    assert.equal(store.bot(freshCreated.botId).approvalPolicy, 'never')
+    await settingsApi.command({
+      type: 'bot.permission.set',
+      botId: freshCreated.botId,
+      permissionPreset: 'workspace-write',
+    })
+    assert.equal(store.bot(freshCreated.botId).approvalPolicy, 'ask')
+    await assert.rejects(
+      () => settingsApi.command({ type: 'bot.permission.set', botId: freshCreated.botId, permissionPreset: 'bogus' }),
+      /Unknown permission preset/i,
+    )
+    await settingsApi.command({ type: 'bot.delete', botId: freshCreated.botId })
+
+    // Outside every allowed root, and traversal, both refused
+    for (const bad of ['/etc/passwd', join(store.bot('bot_alpha').dir, '..', '..', '..', 'etc', 'passwd')]) {
+      const badRes = fileRes()
+      await settingsApi.handle(fileReq(`/botmode/api/files?path=${encodeURIComponent(bad)}`), badRes)
+      assert.equal(badRes.statusCode, 404, `refused: ${bad}`)
+    }
+    const missingRes = fileRes()
+    await settingsApi.handle(fileReq('/botmode/api/files'), missingRes)
+    assert.equal(missingRes.statusCode, 400)
+    await rm(shotPath, { force: true })
+  }
 }
 
 // --- 13. Autonomous Group Stability Fixes (diagnosed from 本机管理组) ---

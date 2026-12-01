@@ -56,16 +56,47 @@ const seqOf = (event, fallback) => {
   return Number.isInteger(seq) ? seq : fallback
 }
 
+const INJECTED_CONTEXT_TAGS = [
+  'relevant-memories', 'scene-navigation', 'system-reminder', 'runtime-context',
+  'skill-catalog', 'time-context', 'memory-context', 'workspace-context',
+  'sibling-conversations', 'bot-context', 'user-core',
+]
+
+const stripContextTagBlocks = (chunk) => {
+  let out = chunk
+  for (const tag of INJECTED_CONTEXT_TAGS) {
+    out = out.replace(new RegExp(`<${tag}(?:\\s[^>]*)?>[\\s\\S]*?<\\/${tag}>`, 'gi'), '')
+    out = out.replace(new RegExp(`<${tag}(?:\\s[^>]*)?>[\\s\\S]*$`, 'i'), '')
+    out = out.replace(new RegExp(`<\\/${tag}>`, 'gi'), '')
+  }
+  return out
+}
+
+/** Hide prompt-injected context blocks (memory recall, scene navigation, …). */
+export const stripInjectedContext = (text) => {
+  const value = String(text ?? '')
+  if (value === '' || !value.includes('<')) return value
+  const segments = value.split(/(```[\s\S]*?```)/g)
+  return segments
+    .map((segment, index) => (index % 2 === 1 ? segment : stripContextTagBlocks(segment)))
+    .join('')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 /** Assistant content parts become blocks: reasoning, prose and tool calls. */
 const blocksOf = (content, argumentChars) => {
   const blocks = []
   for (const part of partsOf(content)) {
-    if (part.type === REASONING && typeof part.text === 'string' && part.text.trim() !== '') {
-      blocks.push({ kind: 'reasoning', text: clip(part.text, DEFAULT_REASONING_CHARS) })
+    if (part.type === REASONING && typeof part.text === 'string') {
+      const text = stripInjectedContext(part.text)
+      if (text !== '') blocks.push({ kind: 'reasoning', text: clip(text, DEFAULT_REASONING_CHARS) })
       continue
     }
-    if (part.type === TEXT && typeof part.text === 'string' && part.text.trim() !== '') {
-      blocks.push({ kind: 'text', text: part.text })
+    if (part.type === TEXT && typeof part.text === 'string') {
+      const text = stripInjectedContext(part.text)
+      if (text !== '') blocks.push({ kind: 'text', text })
       continue
     }
     if (part.type === TOOL_CALL) {
@@ -103,7 +134,7 @@ export const foldTranscript = (events, options = 120) => {
       // 'user' is the only source that carries something the reader typed;
       // every other kind is a Host injection replaying into the prompt.
       if (userSourceOf(data) !== 'user') continue
-      const text = textOf(data.content)
+      const text = stripInjectedContext(textOf(data.content))
       const images = imageCountOf(data.content)
       if (text === '' && images === 0) continue
       turns.push({

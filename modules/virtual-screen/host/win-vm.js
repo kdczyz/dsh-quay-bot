@@ -376,8 +376,9 @@ async function defaultRunWslAsync(args, { timeoutMs = 30_000, input = null } = {
   }
 }
 
-const WSL_NOT_INSTALLED_RE = /(?:0x8007019e|WindowsSubsystemForLinux|not\s+installed|not\s+enabled|未安装|未安裝|没有安装|沒有安裝|未启用|未啟用|wsl(?:\.exe)?\s+--install)/iu
-const WSL_VIRT_DISABLED_RE = /(?:0x80370102|HCS_E_HYPERV_NOT_INSTALLED|virtual\s+machine\s+platform|虚拟机平台|虛擬機器平台|虚拟化|虛擬化|BIOS)/iu
+// NOTE: Never match `'wsl.exe --install <Distro>'` from Microsoft's "no installed distributions" help message!
+const WSL_NOT_INSTALLED_RE = /(?:0x8007019e|WindowsSubsystemForLinux|not\s+installed|not\s+enabled|未安装适用于\s*Linux|未安裝適用於\s*Linux|没有安装适用于\s*Linux|沒有安裝適用於\s*Linux|子系统未安装|子系統未安裝|未启用|未啟用)/iu
+const WSL_VIRT_DISABLED_RE = /(?:0x80370102|HCS_E_HYPERV_NOT_INSTALLED|WSL_E_HYPERV_NOT_INSTALLED|virtual\s+machine\s+platform|nested\s+virtualization|虚拟机平台|虛擬機器平台|嵌套虚拟化|虚拟化|虛擬化|BIOS)/iu
 const WSL_KERNEL_UPDATE_RE = /(?:0x800701bc|kernel\s+component|内核组件|核心元件|wsl(?:\.exe)?\s+--update)/iu
 const WSL_NO_DISTRO_RE = /(?:no\s+installed\s+distributions|没有已安装的分发|沒有已安裝的發佈)/iu
 
@@ -515,50 +516,53 @@ export function detectWinVmSupport({
   const detailSample = (listCombined || statusCombined || verCombined).replace(/\s+/g, ' ').slice(0, 220)
 
   if (!listRes.ok) {
-    if (WSL_VIRT_DISABLED_RE.test(listCombined)) {
-      return {
-        ...base,
-        ...versionInfo,
-        status: 'virtualization_disabled',
-        reason: 'Windows 硬件虚拟化或「虚拟机平台」未启用，无法运行 WSL2 虚拟屏',
-        fixHint: '请在 BIOS 开启虚拟化并执行：wsl --install --no-distribution',
-        diagnosticDetail: detailSample,
-      }
-    }
-    if (WSL_NOT_INSTALLED_RE.test(listCombined)) {
-      return {
-        ...base,
-        ...versionInfo,
-        status: 'needs_wsl_install',
-        reason: '当前系统尚未启用 WSL2 子系统（点击「一键启用 WSL2」即可自动安装）',
-        fixHint: '点击「一键启用 WSL2」自动启用，或以管理员执行：wsl --install --no-distribution',
-        diagnosticDetail: detailSample,
-      }
-    }
-    if (WSL_KERNEL_UPDATE_RE.test(listCombined)) {
-      return {
-        ...base,
-        ...versionInfo,
-        status: 'needs_wsl_update',
-        reason: '当前 Windows 需要更新 WSL2 内核组件（点击「一键启用 WSL2」即可自动更新）',
-        fixHint: '点击「一键启用 WSL2」自动更新，或以管理员执行：wsl --update',
-        diagnosticDetail: detailSample,
-      }
-    }
-    // Note: `wsl --list --verbose` exits non-zero when 0 distros are installed yet,
-    // which is completely normal on a fresh WSL2 setup ("Windows Subsystem for Linux has no installed distributions").
+    // Check "no installed distributions" FIRST! On Windows 11 with WSL 2/3 already installed
+    // and 0 distros, `wsl --list --verbose` exits non-zero and prints help text mentioning
+    // `'wsl.exe --install <Distro>'`, which must NEVER be misclassified as WSL not installed.
     const noDistroYet = WSL_NO_DISTRO_RE.test(listCombined)
-    if (!noDistroYet && !verRes.ok && !statusDefaultV2) {
-      const timedOut = listRes.errnoCode === 'ETIMEDOUT' || verRes.errnoCode === 'ETIMEDOUT'
-      return {
-        ...base,
-        ...versionInfo,
-        status: 'needs_wsl_update',
-        reason: timedOut
-          ? 'WSL2 服务响应超时，请点击「一键启用 WSL2」自动修复或稍后重试'
-          : `当前 WSL 版本较旧或未完成初始化，请点击「一键启用 WSL2」自动更新${detailSample ? `（${detailSample.slice(0, 80)}）` : ''}`,
-        fixHint: '点击「一键启用 WSL2」自动更新，或以管理员执行：wsl --update',
-        diagnosticDetail: detailSample,
+    if (!noDistroYet) {
+      if (WSL_VIRT_DISABLED_RE.test(listCombined)) {
+        return {
+          ...base,
+          ...versionInfo,
+          status: 'virtualization_disabled',
+          reason: 'Windows 硬件虚拟化或「虚拟机平台」未启用（若在 Parallels/VMware 虚拟机内，请在虚拟机设置开启「嵌套虚拟化」）',
+          fixHint: '物理机请在 BIOS 开启 VT-x/AMD-V；Parallels/VMware 请在虚拟机 CPU 高级设置勾选「启用嵌套虚拟化」',
+          diagnosticDetail: detailSample,
+        }
+      }
+      if (!verRes.ok && WSL_NOT_INSTALLED_RE.test(listCombined)) {
+        return {
+          ...base,
+          ...versionInfo,
+          status: 'needs_wsl_install',
+          reason: '当前系统尚未启用 WSL2 子系统（点击「一键启用 WSL2」即可自动安装）',
+          fixHint: '点击「一键启用 WSL2」自动启用，或以管理员执行：wsl --install --no-distribution',
+          diagnosticDetail: detailSample,
+        }
+      }
+      if (WSL_KERNEL_UPDATE_RE.test(listCombined)) {
+        return {
+          ...base,
+          ...versionInfo,
+          status: 'needs_wsl_update',
+          reason: '当前 Windows 需要更新 WSL2 内核组件（点击「一键启用 WSL2」即可自动更新）',
+          fixHint: '点击「一键启用 WSL2」自动更新，或以管理员执行：wsl --update',
+          diagnosticDetail: detailSample,
+        }
+      }
+      if (!verRes.ok && !statusDefaultV2) {
+        const timedOut = listRes.errnoCode === 'ETIMEDOUT' || verRes.errnoCode === 'ETIMEDOUT'
+        return {
+          ...base,
+          ...versionInfo,
+          status: 'needs_wsl_update',
+          reason: timedOut
+            ? 'WSL2 服务响应超时，请点击「一键启用 WSL2」自动修复或稍后重试'
+            : `当前 WSL 版本较旧或未完成初始化，请点击「一键启用 WSL2」自动更新${detailSample ? `（${detailSample.slice(0, 80)}）` : ''}`,
+          fixHint: '点击「一键启用 WSL2」自动更新，或以管理员执行：wsl --update',
+          diagnosticDetail: detailSample,
+        }
       }
     }
   }
@@ -811,6 +815,7 @@ export class WinVmManager {
   #provisioning = null
   #lastMirrorProbe = null
   #provisionPromise = null
+  #wslSetupPromise = null
   #runningChild = null
   #bridge = null
   #idleTimer = null
@@ -904,6 +909,14 @@ export class WinVmManager {
    * One-click zero-config Windows WSL2 bootstrap (elevated UAC `wsl --install --no-distribution` or `wsl --update`).
    */
   async autoInstallWsl({ runElevated = null } = {}) {
+    if (this.#wslSetupPromise) return this.#wslSetupPromise
+    this.#wslSetupPromise = this.#autoInstallWslInner({ runElevated }).finally(() => {
+      this.#wslSetupPromise = null
+    })
+    return this.#wslSetupPromise
+  }
+
+  async #autoInstallWslInner({ runElevated = null } = {}) {
     const info = this.platformInfo({ refresh: true })
     if (!info.isWin) {
       return { ok: false, status: 'not-win32', rebootRequired: false, message: '仅支持在 Windows 宿主机上自动启用 WSL2' }
@@ -926,24 +939,6 @@ export class WinVmManager {
     const wslArgs = isDistroV1
       ? ['--set-version', this.#distro, '2']
       : (isUpdate ? ['--update'] : ['--install', '--no-distribution'])
-    const invokeElevated = async (args) => {
-      if (typeof runElevated === 'function') {
-        await runElevated(args)
-        return
-      }
-      const argList = args.map(a => `'${a}'`).join(',')
-      await execFileAsync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-WindowStyle', 'Hidden',
-          '-Command',
-          `$p = Start-Process -FilePath 'wsl.exe' -ArgumentList @(${argList}) -Verb RunAs -PassThru -Wait; exit $p.ExitCode`,
-        ],
-        { timeout: 300_000, windowsHide: true },
-      )
-    }
     this.#setProvisioning({
       phase: 'installing_wsl',
       message: isDistroV1
@@ -953,34 +948,36 @@ export class WinVmManager {
       error: '',
     })
     try {
-      await invokeElevated(wslArgs)
-    } catch (err) {
-      // If `wsl --update` fails because inbox WSL features are not enabled yet, automatically retry `wsl --install --no-distribution`.
-      if (isUpdate && !isDistroV1) {
-        try {
-          this.#setProvisioning({
-            phase: 'installing_wsl',
-            message: '正在自动启用 Windows WSL2 子系统组件（请确认 UAC 提示）…',
-            percent: 8,
-            error: '',
-          })
-          await invokeElevated(['--install', '--no-distribution'])
-        } catch (fallbackErr) {
-          const msg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)
-          this.#setProvisioning({ phase: 'error', error: `自动启用 WSL2 失败：${msg}` })
-          return { ok: false, status: info.status, rebootRequired: false, message: `自动启用 WSL2 失败（可能取消了管理员授权）：${msg}`, fixHint: info.fixHint || '' }
-        }
+      if (typeof runElevated === 'function') {
+        await runElevated(wslArgs)
       } else {
-        const msg = err instanceof Error ? err.message : String(err)
-        this.#setProvisioning({ phase: 'error', error: `自动启用 WSL2 失败：${msg}` })
-        return { ok: false, status: info.status, rebootRequired: false, message: `自动启用 WSL2 失败（可能取消了管理员授权）：${msg}`, fixHint: info.fixHint || '' }
+        const argList = wslArgs.map(a => `'${a}'`).join(',')
+        await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-WindowStyle', 'Hidden',
+            '-Command',
+            `$p = Start-Process -FilePath 'wsl.exe' -ArgumentList @(${argList}) -Verb RunAs -PassThru -Wait; exit $p.ExitCode`,
+          ],
+          { timeout: 300_000, windowsHide: true },
+        )
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      this.#setProvisioning({ phase: 'error', error: `自动启用 WSL2 失败：${msg}` })
+      return { ok: false, status: info.status, rebootRequired: false, message: `自动启用 WSL2 失败（可能取消了管理员授权）：${msg}`, fixHint: info.fixHint || '' }
     }
 
     const after = this.platformInfo({ refresh: true })
     if (after.supported) {
       this.#setProvisioning({ phase: 'wsl_ready', message: 'WSL2 已就绪，正在继续准备虚拟屏镜像…', percent: 10, error: '' })
       return { ok: true, status: after.status, rebootRequired: false, message: 'WSL2 已自动就绪' }
+    }
+    if (after.status === 'virtualization_disabled') {
+      this.#setProvisioning({ phase: 'error', error: after.reason || '硬件虚拟化或嵌套虚拟化未开启' })
+      return { ok: false, status: after.status, rebootRequired: false, message: after.reason || '硬件虚拟化或嵌套虚拟化未开启', fixHint: after.fixHint || '' }
     }
     this.#setProvisioning({
       phase: 'reboot_required',
@@ -1169,7 +1166,19 @@ export class WinVmManager {
         { timeoutMs: 300_000 },
       )
       if (!importRes.ok) {
-        throw new Error(`wsl --import ${this.#distro} 失败: ${importRes.stderr || importRes.stdout || `exit ${importRes.code}`}`)
+        const rawErr = `${importRes.stderr || ''}\n${importRes.stdout || ''}`.trim()
+        if (WSL_VIRT_DISABLED_RE.test(rawErr) || /HCS_E_HYPERV_NOT_INSTALLED|0x80370102|0x80370114/iu.test(rawErr)) {
+          const virtMsg = 'WSL2 启动失败：当前环境未开启硬件虚拟化（物理机请在 BIOS 启用 VT-x/AMD-V；若在 Parallels Desktop / VMware 虚拟机中运行，请先关闭虚拟机并在「硬件 → CPU 与内存 → 高级」中勾选「启用嵌套虚拟化」）'
+          this.#platformInfo = {
+            ...this.#platformInfo,
+            supported: false,
+            status: 'virtualization_disabled',
+            reason: virtMsg,
+            fixHint: 'Parallels Desktop：关机后在虚拟机配置 → 硬件 → CPU 与内存 → 高级 → 启用嵌套虚拟化',
+          }
+          throw new Error(virtMsg)
+        }
+        throw new Error(`wsl --import ${this.#distro} 失败: ${rawErr || `exit ${importRes.code}`}`)
       }
 
       if (process.env.BOTSCREEN_KEEP_WSL_TARBALL !== '1') {

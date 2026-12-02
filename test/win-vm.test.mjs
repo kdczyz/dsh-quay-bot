@@ -183,6 +183,25 @@ const noopLogger = { info() {}, warn() {}, error() {}, debug() {} }
   })
   assert.equal(stubNotInstalled.supported, false)
   assert.equal(stubNotInstalled.status, 'needs_wsl_install')
+
+  // 4j. Windows 11 with WSL 3.0.5.0 installed and 0 distros (`wsl --list --verbose` help mentions `'wsl.exe --install <Distro>'`) -> MUST be needs_import (NEVER needs_wsl_install UAC loop!)
+  const win11ZeroDistroZh = detectWinVmSupport({
+    platform: 'win32',
+    arch: 'arm64',
+    release: '10.0.26300',
+    runWslSync: (args) => {
+      if (args[0] === '--version') return { ok: true, code: 0, stdout: 'WSL 版本: 3.0.5.0\n内核版本: 6.18.58.1-1\nWSLg 版本: 1.0.79\n', stderr: '' }
+      return {
+        ok: false,
+        code: 1,
+        stdout: "适用于 Linux 的 Windows 子系统没有已安装的分发。\n可以通过以下方法解决此问题，安装一个分发:\n\n使用 'wsl.exe --list --online' 列出可用的分发\n和 'wsl.exe --install <Distro>' 进行安装。",
+        stderr: '',
+      }
+    },
+  })
+  assert.equal(win11ZeroDistroZh.supported, true)
+  assert.equal(win11ZeroDistroZh.status, 'needs_import')
+  assert.equal(win11ZeroDistroZh.wslVersion, '3.0.5.0')
 }
 
 // 5. Pure-JS POSIX tar builder (verified with real `tar -xf` + CRLF->LF normalization on .sh)

@@ -44,6 +44,10 @@ const HOP_BY_HOP = new Set([
   'upgrade',
   'content-length',
   'accept-encoding',
+  'sec-websocket-extensions',
+  'sec-websocket-key',
+  'sec-websocket-version',
+  'sec-websocket-accept',
 ])
 
 const STRIP_RESPONSE = new Set(['set-cookie', 'content-length', 'content-encoding', 'transfer-encoding', 'connection'])

@@ -357,7 +357,13 @@ test('/gw/* 路由：直通本机 BotScreen 网关（HTTP 预览/健康 + WS 双
     res.end('not found')
   })
   fakeGateway.on('upgrade', (req, socket, head) => {
-    seenHeaders.push({ url: req.url, ws: true, adminToken: req.headers['x-admin-token'], cookie: req.headers.cookie })
+    seenHeaders.push({
+      url: req.url,
+      ws: true,
+      adminToken: req.headers['x-admin-token'],
+      cookie: req.headers.cookie,
+      wsExtensions: req.headers['sec-websocket-extensions'],
+    })
     const client = acceptUpgrade(req, socket, head)
     if (!client) return
     client.sendText(JSON.stringify({ type: 'meta', w: 1280, h: 720 }))
@@ -402,8 +408,9 @@ test('/gw/* 路由：直通本机 BotScreen 网关（HTTP 预览/健康 + WS 双
     assert.equal(forbiddenRes.status, 403)
 
     // 3. /gw/ws/screens/<bot>/stream?bin=1&fmt=webp 双向 WS 透传（public-bot 虚拟屏核心链路）
+    //    即使客户端携带 Sec-WebSocket-Extensions: permessage-deflate，中继也必须剥离，防止上游发 RSV1=1 触发 1011
     const ws = await connectWebSocket(`${gwBase.replace('http://', 'ws://')}/gw/ws/screens/bot_01/stream?bin=1&fmt=webp`, {
-      headers: { cookie },
+      headers: { cookie, 'Sec-WebSocket-Extensions': 'permessage-deflate' },
     })
     const received = []
     ws.on('message', (payload, isText) => received.push({ text: payload.toString('utf8'), isText }))
@@ -415,6 +422,8 @@ test('/gw/* 路由：直通本机 BotScreen 网关（HTTP 预览/健康 + WS 双
     assert.equal(received.some((m) => m.isText && m.text.includes('"type":"meta"')), true)
     assert.equal(received.some((m) => !m.isText && m.text === 'DSH1fake-frame'), true)
     assert.equal(received.some((m) => m.isText && m.text.includes('ack:{"kind":"move"')), true)
+    const wsSeen = seenHeaders.find((h) => h.ws)
+    assert.equal(wsSeen?.wsExtensions, undefined, 'relay must strip sec-websocket-extensions before upstream handshake')
   } finally {
     await gwEdge.close()
     await new Promise((resolve) => fakeGateway.close(resolve))

@@ -267,7 +267,15 @@ export function connectWebSocket(target, { headers = {}, timeoutMs = 15_000, max
     for (const [name, value] of Object.entries(defaults)) merged.set(name.toLowerCase(), [name, value])
     for (const [name, value] of Object.entries(headers ?? {})) {
       const key = name.toLowerCase()
-      if (key === 'sec-websocket-key' || key === 'sec-websocket-version' || value === undefined || value === null) continue
+      // 禁用扩展协商（本实现不解压缩 permessage-deflate，若透传会导致上游发 RSV1=1 帧触发 1011 断流）
+      if (
+        key === 'sec-websocket-key'
+        || key === 'sec-websocket-version'
+        || key === 'sec-websocket-extensions'
+        || key === 'sec-websocket-accept'
+        || value === undefined
+        || value === null
+      ) continue
       merged.set(key, [name, value])
     }
     const headerLines = [...merged.values()].map(([name, value]) => `${name}: ${value}`)

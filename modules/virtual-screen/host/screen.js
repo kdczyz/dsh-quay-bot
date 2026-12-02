@@ -635,6 +635,37 @@ function isPortListening(host, port, timeoutMs = 400) {
   })
 }
 
+function isLinuxLocalGatewayStale(pid) {
+  if (os.platform() !== 'linux') return false
+  const numPid = Number(pid || 0)
+  if (!Number.isInteger(numPid) || numPid <= 0) return false
+  try {
+    const cmdline = readFileSync(`/proc/${numPid}/cmdline`, 'utf8')
+    if (!cmdline.includes('botscreen')) return false
+  } catch {
+    return false
+  }
+  try {
+    const cwd = readlinkSync(`/proc/${numPid}/cwd`)
+    if (cwd.endsWith(' (deleted)')) return true
+  } catch {
+    // ignore permission or transient proc read failures
+  }
+  try {
+    const envRaw = readFileSync(`/proc/${numPid}/environ`, 'utf8')
+    const pyEntry = envRaw.split('\0').find(item => item.startsWith('PYTHONPATH='))
+    if (pyEntry) {
+      const dirs = pyEntry.slice('PYTHONPATH='.length).split(':').map(d => d.trim()).filter(Boolean)
+      if (dirs.length > 0 && !dirs.some(dir => existsSync(join(dir, 'botscreen', 'iconlayer.py')))) {
+        return true
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return false
+}
+
 export class ScreenBridge {
   #tokens = new Map() // botId -> agent_token
   #epochs = new Map() // botId -> epoch
@@ -1302,6 +1333,18 @@ export class ScreenBridge {
             gatewayUrl: this.gatewayUrl,
             error: '检测到插件目录已更新，正在同步最新虚拟屏模块到 WSL2 实例',
           }
+        }
+      }
+      if (!this.isManagedVmLocal() && this.#autoSpawn && this.isLocalGateway() && isLinuxLocalGatewayStale(data?.pid)) {
+        this.#gatewayAvailable = false
+        return {
+          available: false,
+          outdated: true,
+          staleMount: true,
+          foundVersion: apiVersion,
+          pid: Number(data?.pid || 0),
+          gatewayUrl: this.gatewayUrl,
+          error: '检测到插件目录已更新（旧 BotScreen 进程路径已失效），正在自动重启本地虚拟屏网关',
         }
       }
       const available = data?.ok !== false

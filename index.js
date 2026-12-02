@@ -140,19 +140,21 @@ async function handleScreenWsUpgrade({ req, socket, head, screen, connection, lo
       refuse(503, 'Service Unavailable'); return
     }
 
-    // 3) 解析上游 Python 网关地址
+    // 3) 解析上游 Python 网关地址（必须沿用客户端 Sec-WebSocket-Key，使上游 101 响应中的 Sec-WebSocket-Accept 与客户端校验一致；
+    //    且不转发 Sec-WebSocket-Extensions，避免客户端与上游协商 permessage-deflate 状态不一致）
+    const clientWsKey = String(req.headers?.['sec-websocket-key'] || '').trim()
+    if (!clientWsKey) { refuse(400, 'Bad Request'); return }
     const gw = new URL(screen.gatewayUrl || 'http://127.0.0.1:6200')
     const upstreamHost = gw.hostname || '127.0.0.1'
     const upstreamPort = Number(gw.port || 6200)
     const fmt = url.searchParams.get('fmt') === 'jpeg' ? 'jpeg' : 'webp'
     const upstreamPath = `/ws/screens/${encodeURIComponent(botId)}/stream?fmt=${fmt}&bin=1`
-    const wsKey = randomBytes(16).toString('base64')
     const auth = screen.adminToken ? `X-Admin-Token: ${screen.adminToken}\r\n` : ''
     const handshake =
       `GET ${upstreamPath} HTTP/1.1\r\n` +
       `Host: ${upstreamHost}:${upstreamPort}\r\n` +
       `Upgrade: websocket\r\nConnection: Upgrade\r\n` +
-      `Sec-WebSocket-Key: ${wsKey}\r\nSec-WebSocket-Version: 13\r\n` +
+      `Sec-WebSocket-Key: ${clientWsKey}\r\nSec-WebSocket-Version: 13\r\n` +
       auth + '\r\n'
 
     // 4) 连上游；握手成功后把已读到的 head 与后续字节全部透传

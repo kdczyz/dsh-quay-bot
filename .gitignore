@@ -8,3 +8,4 @@ __pycache__/
 *.tgz
 /dist/
 .venv/
+.fix-backups/

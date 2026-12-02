@@ -21,12 +21,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build universal2 dsh-botvm
         run: |
-          chmod +x native/mac-vm/build-universal.sh
-          native/mac-vm/build-universal.sh
+          chmod +x modules/virtual-screen/native/mac-vm/build-universal.sh
+          modules/virtual-screen/native/mac-vm/build-universal.sh
       - uses: actions/upload-artifact@v4
         with:
           name: dsh-botvm-darwin-universal
-          path: native/mac-vm/dist/dsh-botvm-darwin-universal.tar.gz
+          path: modules/virtual-screen/native/mac-vm/dist/dsh-botvm-darwin-universal.tar.gz
 
   build-rootfs-linux:
     strategy:
@@ -43,12 +43,12 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends e2fsprogs file
       - name: Build Linux MicroVM image (${{ matrix.arch }})
         run: |
-          chmod +x vm-image/build-vm-image.sh
-          ARCH=${{ matrix.arch }} vm-image/build-vm-image.sh
+          chmod +x modules/virtual-screen/vm-image/build-vm-image.sh
+          ARCH=${{ matrix.arch }} modules/virtual-screen/vm-image/build-vm-image.sh
       - uses: actions/upload-artifact@v4
         with:
           name: botscreen-vm-linux-${{ matrix.arch }}
-          path: vm-image/dist/botscreen-vm-linux-${{ matrix.arch }}.tar.gz
+          path: modules/virtual-screen/vm-image/dist/botscreen-vm-linux-${{ matrix.arch }}.tar.gz
 
   publish-manifest:
     needs: [build-botvm-macos, build-rootfs-linux]

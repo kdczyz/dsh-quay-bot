@@ -9,12 +9,12 @@ Bot mode for DSH: isolated Bot identities, concurrent Group Rooms, a pluggable t
 plus a bundled, screenshot-and-click capable BotScreen virtual desktop and a Remote entry point. Install the plugin and it runs; no separate <code>pip install</code> or itemized <code>apt install</code>.</p>
 
 <p>
-  <a href="./packages/dsh-quay-bot/package.json"><img src="https://img.shields.io/badge/version-1.0.1-2563EB?style=flat-square" alt="Version" /></a>
+  <a href="./package.json"><img src="https://img.shields.io/badge/version-1.0.18-2563EB?style=flat-square" alt="Version" /></a>
   <img src="https://img.shields.io/badge/DSH-%E2%89%A50.2.2--rc.3-4D6BFE?style=flat-square" alt="DSH" />
   <img src="https://img.shields.io/badge/Node-22.13%2B-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node" />
   <img src="https://img.shields.io/badge/BotScreen-Linux-FCC624?style=flat-square&logo=linux&logoColor=black" alt="Platform" />
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python" />
-  <a href="./packages/dsh-quay-bot/LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat-square" alt="License" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat-square" alt="License" /></a>
 </p>
 
 <p>
@@ -64,7 +64,7 @@ Quay Bot maps each of those onto **real DeepSeek Harness primitives** instead of
 - **Per-Bot model binding**: follow the DSH default (empty binding, re-read every turn) or pin a provider/model plus thinking level. The live model catalog marks whether each model accepts image input; text-only models are rejected at enqueue time.
 - **Image messages**: up to 6 PNG/JPEG/WebP/GIF files per message, ≤ 12 MB each, only when the Bot's current model declares `image` input. Add them from the picker, paste, or drag-and-drop; each card shows its thumbnail, name and size with per-item removal and clear-all, and an Enter that commits an IME candidate never sends.
 
-![Bot team and group chat](./screenshots/bot-group-chat.png)
+![Bot team and group chat](./docs/images/bot-group-chat.png)
 
 ### Group Room: 2–6 concurrent Bots
 
@@ -96,7 +96,7 @@ Quay Bot maps each of those onto **real DeepSeek Harness primitives** instead of
 - **Human takeover that behaves**: a console click or any key/pointer event switches to `HUMAN_TAKEOVER`, and agent input returns **423 Locked** (by default screenshots too). `screen_request_help` enters `NEED_HUMAN` and pushes an alert; `wait_human_release` blocks until release.
 - **Self-laid desktop shell**: xfwm4 / openbox, picom compositing, pcmanfm wallpaper, dual tint2 (top bar + rounded translucent dock) and a custom icon layer (python-xlib + PIL single-window composition, double-click executes without the `.desktop` trust dance).
 
-![BotScreen: two independent virtual screens, 1280×720 each](./shots/desktops.png)
+![BotScreen: two independent virtual screens, 1280×720 each](./docs/images/desktops.png)
 
 ### Remote entry point
 
@@ -118,16 +118,9 @@ Quay Bot maps each of those onto **real DeepSeek Harness primitives** instead of
 
 ---
 
-## Two distribution packages
+## Package & modular layout
 
-Same source, two ways to install:
-
-| Package | Role | Version | Install | Differences |
-|---|---|---|---|---|
-| **`dsh-quay-bot`** | Public release (npm / market index) | `1.0.1` | `dsh plugin install dsh-quay-bot` | Ships `vendor/wheels` (linux x86_64 + aarch64, CPython 3.12) and `vendor/pip`, offline-first bootstrap, bundled BotScreen, `builtin-skills/**`, `market/index.json`, `bin/doctor.mjs` |
-| **`@local/dsh-botmode`** | Local dev package (raw sources) | `0.7.4` | `dsh plugin --profile desktop install ./packages/dsh-botmode` | Runs ESM sources directly; toggle `include:botmode` to reload. Uses the host Python environment |
-
-State root, data formats and `teamId=dsh-botmode` are identical, so existing Bots, rooms and memory plugins carry over. **Do not enable both in one profile** — both patch `include:botmode`.
+The repository ships as a single unified package **`dsh-quay-bot`** (`v1.0.18`), organized by functional domain under `modules/` with bundled `modules/virtual-screen/vendor/{pip,wheels}`, BotScreen virtual desktop, built-in skills (`modules/bot-core/skills/**`), `market/index.json`, and `bin/doctor.mjs`.
 
 ---
 
@@ -167,35 +160,28 @@ flowchart LR
 ```
 
 <details>
-<summary><strong>Repository layout</strong></summary>
+<summary><strong>Repository layout (modular blocks)</strong></summary>
 
 ```text
 .
-├── packages/
-│   ├── dsh-botmode/                 # local dev package @local/dsh-botmode
-│   │   ├── index.js                 # Host entry: services, tools, commands, HTTP, approval bridge
-│   │   ├── client.js                # Client module: Bot page, rooms, screen, artifacts, settings, i18n
-│   │   ├── host/                    # store / dispatch / rooms / routines / memory / channels …
-│   │   ├── avatar/                  # avatar engine (TS sources + dist bundle + 19-entry catalog)
-│   │   ├── builtin-skills/          # 7 built-in team skills
-│   │   ├── remote/                  # embedded dsh-remote (Cloudflare tunnel + E2E proxy)
-│   │   ├── botscreen/               # bundled Python gateway (same source as repo root)
-│   │   └── test/                    # 9 headless suites + remote/test
-│   └── dsh-quay-bot/                # public package dsh-quay-bot
-│       ├── vendor/{pip,wheels}      # offline pip + dual-arch wheels
-│       ├── market/index.json        # plugin market index (format 1)
-│       ├── bin/doctor.mjs           # npx dsh-quay-bot self-check
-│       └── docs/DETAIL.md           # rooms / memory / Remote design notes
-├── botscreen/                       # BotScreen Python package (gateway, driver, state machine, audit)
-├── web/index.html                   # BotScreen console (static, build-free)
-├── deploy/                          # systemd units, cgroup setup, sample MCP config
-├── tools/                           # desktop asset generation, CDP checks, smoke tests
-├── install.sh                       # BotScreen one-shot installer (deps + KasmVNC + cgroup + zram)
-├── BOTSCREEN.md                     # virtual-screen design doc (state machine / API / measurements)
-├── README.md / README.en.md         # project introduction (Chinese / English)
-└── docs/
-    ├── BOTMODE.md                  # Bot mode implementation details (Host API / commands / layout)
-    └── images/quay-bot-logo.png    # project logo
+├── package.json                           # Unified plugin package manifest
+├── cordis.patch.yml                       # DSH bundle patch
+├── index.js                               # Host entry: services, tools, commands, HTTP, approval bridge
+├── client.js                              # Built Web Client bundle (generated via npm run build:ui)
+├── bin/doctor.mjs                         # npx dsh-quay-bot self-check CLI
+├── locale/                                # Plugin locales (en.json / zh.json)
+├── market/index.json                      # Plugin market index (format 1)
+├── modules/                               # Functional domain modules
+│   ├── avatar/                            # 1. Bot avatar module (Host service + Avatar Forge src/gallery/dist)
+│   ├── remote/                            # 2. Remote access module (Host controller + QR + dsh-remote proxy/tunnel)
+│   ├── virtual-screen/                    # 3. Virtual screen module (Host screen & macOS VM + botscreen + native + vm-image + vendor + web + deploy + tools)
+│   ├── bot-core/                          # 4. Bot core module (persona, runtime, rooms, memory, mcp, skills, security/vault)
+│   ├── scheduler/                         # 5. Scheduled routines & cron module
+│   ├── settings/                          # 6. Persistent settings store & notification channels
+│   ├── api/                               # 7. Host HTTP API gateway module
+│   └── ui/                                # 8. Frontend UI module (15 modular sources + zero-dep build script)
+├── test/                                  # Headless unit & integration suites
+└── docs/                                  # Architecture docs, design specs & images
 ```
 
 **Key mapping**: `bot_NN` → X `:(100+n)`, WS `(6100+n)`, RFB `(5950+n)` (loopback only), cgroup `/sys/fs/cgroup/botscreen/bot_NN`, data `/data/botscreen/bot_NN/{home,downloads,audit,runtime}`.
@@ -214,26 +200,21 @@ flowchart LR
 - **root or passwordless sudo** for the first screen-dependency install (`sudo` missing prints a copy-paste command and never blocks other features)
 - **cgroup v2 unified** for freeze (`install.sh` checks it and points at `systemd.unified_cgroup_hierarchy=1`)
 
-### Install the plugin (recommended: public package)
+### Install the plugin (npm / GitHub / local source)
 
 ```bash
 dsh plugin install dsh-quay-bot
-# Desktop: Plugin Manager → Install → dsh-quay-bot
-# Or add packages/dsh-quay-bot/market/index.json as an index source in Discover
+# Desktop: Plugin Manager → Install → dsh-quay-bot (or this GitHub repo URL)
+# Or add market/index.json as an index source in Discover
+# Local source install:
+dsh plugin --profile desktop install .
 ```
 
-Then open **Bot mode** from the sidebar robot icon or the bottom button.
-
-### Or install the local dev package from source
-
-```bash
-dsh plugin --profile desktop install ./packages/dsh-botmode
-# After edits: toggle include:botmode off/on in Plugin Manager; client-only changes need a refresh
-```
+Then open **Bot mode** from the sidebar robot icon or the bottom button. After editing `modules/ui/src/*.js`, run `npm run build:ui` to rebuild `client.js`.
 
 ### What happens on first boot
 
-`host/screen.js` prepares the screen stack itself, in a fixed, skippable order:
+`modules/virtual-screen/host/screen.js` prepares the screen stack itself, in a fixed, skippable order:
 
 1. Probe `127.0.0.1:6200/healthz` and reuse a healthy gateway;
 2. Find Python: `BOTSCREEN_PYTHON` → `$DSH_HOME/botmode/screen-venv` → bundled `.venv` → repo `.venv` → `python3` (used in place if its import probe passes);
@@ -262,6 +243,7 @@ npx dsh-quay-bot --fix-hint # only the commands you need to run
 ### Standalone BotScreen (works without the plugin)
 
 ```bash
+cd modules/virtual-screen
 ./install.sh                       # deps + KasmVNC/Xvfb + venv + cgroup v2 + zram + dirs + self-check
 .venv/bin/python -m botscreen      # start the gateway
 open http://127.0.0.1:6200/        # console: takeover, files, audit, host metrics
@@ -269,13 +251,12 @@ open http://127.0.0.1:6200/        # console: takeover, files, audit, host metri
 sudo ./deploy/install-systemd.sh   # install as a system service (/opt/botscreen, boot-enabled)
 ```
 
-Paste [`deploy/mcp.json`](./deploy/mcp.json) into any MCP client; `python -m botscreen.mcp_server` also runs the gateway surface as a standalone MCP server.
+Paste [`modules/virtual-screen/deploy/mcp.json`](./modules/virtual-screen/deploy/mcp.json) into any MCP client; `python -m botscreen.mcp_server` also runs the gateway surface as a standalone MCP server.
 
 ### Tests
 
 ```bash
-cd packages/dsh-quay-bot  && npm test     # 9 headless suites
-cd packages/dsh-botmode   && npm test     # 9 headless suites + remote/test
+npm run build:ui && npm test       # rebuild UI bundle & run all headless + remote suites
 ```
 
 Coverage: cron parsing, store and identity files, session isolation and FIFO, models and image capability, room-protocol pure functions and the multi-round state machine, `message_agent` guards, Memory Hub (including fallback paths), approval policies, isolation and dual-mode precedence, inbound/outbound channels, artifacts, avatars, QR, Remote proxy, venv bootstrap and system dependency detection.
@@ -356,7 +337,7 @@ The BotScreen gateway (`127.0.0.1:6200`) exposes its own surface: admin `/api/sc
 
 ## Measured resources and performance
 
-On a single 4 vCPU host (numbers recorded in [BOTSCREEN.md](./BOTSCREEN.md)):
+On a single 4 vCPU host (numbers recorded in [BOTSCREEN.md](./docs/BOTSCREEN.md)):
 
 | Metric | Value |
 |---|---|
@@ -389,10 +370,10 @@ Capacity rule of thumb: the binding constraints are PIDs, the WS port range and 
 ## Documentation
 
 - [Bot mode implementation details](./docs/BOTMODE.md) — Host API, command table, persisted state, directory rules, test coverage
-- [BotScreen design doc](./BOTSCREEN.md) — state machine and leases, REST/MCP surface, pitfalls, capacity measurements, Hermes comparison
-- [Rooms / memory / Remote design notes](./packages/dsh-botmode/docs/DETAIL.md)
-- [Public package notes](./packages/dsh-quay-bot/README.md) — dependency bootstrap, doctor, market index, relationship to the dev package
-- [Market index](./packages/dsh-quay-bot/market/index.json) · [systemd unit](./deploy/botscreen.service) · [MCP config](./deploy/mcp.json) · [console source](./web/index.html)
+- [BotScreen design doc](./docs/BOTSCREEN.md) — state machine and leases, REST/MCP surface, pitfalls, capacity measurements, Hermes comparison
+- [Rooms / memory / Remote design notes](./docs/DETAIL.md)
+- [Vault design notes](./docs/vault.md)
+- [Market index](./market/index.json) · [systemd unit](./modules/virtual-screen/deploy/botscreen.service) · [MCP config](./modules/virtual-screen/deploy/mcp.json) · [console source](./modules/virtual-screen/web/index.html)
 
 ---
 
@@ -414,7 +395,7 @@ Capacity rule of thumb: the binding constraints are PIDs, the WS port range and 
 ## Contributing
 
 1. Fork the repo and create a feature branch;
-2. Run the package tests before pushing: `cd packages/<pkg> && npm test`;
+2. Run tests before pushing: `npm test` (run `npm run build:ui` after editing `modules/ui/src/`);
 3. Screen-related changes should include before/after freeze screenshots and the `cgroup.freeze` state; protocol changes should state the DSH version they target;
 4. Open a PR describing motivation, blast radius and verification.
 
@@ -424,4 +405,4 @@ When filing an issue, include the DSH version, the plugin package and version, t
 
 ## License
 
-Released under the **MIT License**; see [LICENSE](./packages/dsh-quay-bot/LICENSE) for the full text.
+Released under the **MIT License**; see [LICENSE](./LICENSE) for the full text.

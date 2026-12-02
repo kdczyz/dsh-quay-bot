@@ -9,12 +9,12 @@ DSH 的 Bot 团队模式：独立 Bot 身份、Group Room 并发群聊、可插�
 外加一套随包自带、可截图可点击的 BotScreen 虚拟桌面和 Remote 远程入口——装上就能用，不必另装 Python 依赖或逐个 <code>apt install</code>。</p>
 
 <p>
-  <a href="./packages/dsh-quay-bot/package.json"><img src="https://img.shields.io/badge/version-1.0.1-2563EB?style=flat-square" alt="Version" /></a>
+  <a href="./package.json"><img src="https://img.shields.io/badge/version-1.0.18-2563EB?style=flat-square" alt="Version" /></a>
   <img src="https://img.shields.io/badge/DSH-%E2%89%A50.2.2--rc.3-4D6BFE?style=flat-square" alt="DSH" />
   <img src="https://img.shields.io/badge/Node-22.13%2B-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node" />
   <img src="https://img.shields.io/badge/BotScreen-Linux-FCC624?style=flat-square&logo=linux&logoColor=black" alt="Platform" />
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python" />
-  <a href="./packages/dsh-quay-bot/LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat-square" alt="License" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat-square" alt="License" /></a>
 </p>
 
 <p>
@@ -64,7 +64,7 @@ Quay Bot 就是把这四件事**逐项落到 DeepSeek Harness 的真能力上**�
 - **模型与能力可单独绑定**：默认跟随 DSH 默认模型（空绑定，每轮重读），也可指定 provider/model、思考档位；模型目录会标出每个模型是否支持图片输入，纯文本模型在 Host 入队前就被拒。
 - **图片对话**：每条消息最多 6 张 PNG/JPEG/WebP/GIF、每张 ≤ 12 MB，需该 Bot 当前模型声明 `image` 输入能力。支持文件选择、直接粘贴、拖拽入框三种添加方式，附件卡片显示缩略图 / 文件名 / 体积并支持单张移除与一键清空；回车发送走输入法安全判定，选中候选词的那次回车不会误发。
 
-![Bot 团队与群聊](./screenshots/bot-group-chat.png)
+![Bot 团队与群聊](./docs/images/bot-group-chat.png)
 
 ### Group Room：2–6 人并发群聊
 
@@ -96,7 +96,7 @@ Quay Bot 就是把这四件事**逐项落到 DeepSeek Harness 的真能力上**�
 - **人类抢占有礼有节**：控制台一键接管或任意键鼠事件即切 `HUMAN_TAKEOVER`，Agent 键鼠返回 **423 Locked**（默认连截图一起拒）；`screen_request_help` 进入 `NEED_HUMAN` 并推送告警，`wait_human_release` 阻塞等交还。
 - **桌面壳自铺**：xfwm4 / openbox + picom 合成 + pcmanfm 壁纸 + 双 tint2（顶栏 + 圆角半透明 dock）+ 自研图标层（python-xlib + PIL 单窗口合成，双击直接执行、不走 `.desktop` 信任机制）。
 
-![BotScreen：两张独立虚拟屏，各自 1280×720](./shots/desktops.png)
+![BotScreen：两张独立虚拟屏，各自 1280×720](./docs/images/desktops.png)
 
 ### Remote 远程入口
 
@@ -112,22 +112,15 @@ Quay Bot 就是把这四件事**逐项落到 DeepSeek Harness 的真能力上**�
 
 ### 隔离与治理：Harness 模式 ↔ Bot 模式
 
-- **五道边界**（`host/isolation.js`，不改 DSH 宿主文件）：提示词隔离（剥掉 Harness 模式与第三方注入段，Bot 步骤期间用 `AsyncLocalStorage` 抑制）、工具隔离（Bot 专属工具只注册在各自 scoped `agent.ctx`）、Skills 与 MCP 双模式反向优先级、会话与 UI 隔离（Bot 会话/目录不出现在普通侧边栏与搜索里）。
+- **五道边界**（`modules/bot-core/persona/isolation.js`，不改 DSH 宿主文件）：提示词隔离（剥掉 Harness 模式与第三方注入段，Bot 步骤期间用 `AsyncLocalStorage` 抑制）、工具隔离（Bot 专属工具只注册在各自 scoped `agent.ctx`）、Skills 与 MCP 双模式反向优先级、会话与 UI 隔离（Bot 会话/目录不出现在普通侧边栏与搜索里）。
 - **Bot 侧 MCP 注册表**：`$DSH_HOME/botmode/mcp.json`，Bot 模式优先 Bot MCP，Harness 模式优先原生 MCP，同名冲突会被标记而不是互相覆盖。
 - **审批与治理**：`approval/request`（once / session / always / deny）与 `ask_user_question` 由 Host 桥接；群聊里局部挂起不误杀其他并行成员，私聊无人值守 **2 分钟自动拒绝**；Bot 角色分 Worker / Admin，带每日 Token 预算与全局默认值。
 
 ---
 
-## 两种发行包
+## 发行包与模块结构
 
-同一套源码，两种装法：
-
-| 包 | 定位 | 版本 | 安装方式 | 差异 |
-|---|---|---|---|---|
-| **`dsh-quay-bot`** | 公开发布包（npm / 插件市场索引） | `1.0.1` | `dsh plugin install dsh-quay-bot` | 自带 `vendor/wheels`（linux x86_64 + aarch64 / CPython 3.12）与 `vendor/pip`，离线优先自举；内置 BotScreen、`builtin-skills/**`、`market/index.json`、`bin/doctor.mjs` |
-| **`@local/dsh-botmode`** | 本地开发包（源码直发） | `0.7.4` | `dsh plugin --profile desktop install ./packages/dsh-botmode` | 直接跑 ESM 源码，改完关再开 `include:botmode` 即重载；依赖宿主机 Python 环境 |
-
-两者的状态根、数据格式与 `teamId=dsh-botmode` 完全一致，已有 Bot / 房间 / 记忆库可原样沿用；**同一个 profile 里不要同时启用两个包**（都会插入 `include:botmode`）。
+仓库已统一为单一主包 **`dsh-quay-bot`**（v1.0.18），源码按功能区块划分在 `modules/` 下，开箱自带 `modules/virtual-screen/vendor/{pip,wheels}`（离线优先自举）、内置 BotScreen 虚拟桌面、`modules/bot-core/skills/**`、`market/index.json` 与 `bin/doctor.mjs`，支持 npm、插件市场、GitHub 地址与本地目录直装。
 
 ---
 
@@ -167,35 +160,35 @@ flowchart LR
 ```
 
 <details>
-<summary><strong>仓库结构</strong></summary>
+<summary><strong>仓库结构（模块化区块目录）</strong></summary>
 
 ```text
 .
-├── packages/
-│   ├── dsh-botmode/                 # 本地开发包 @local/dsh-botmode
-│   │   ├── index.js                 # Host 入口：服务 / 工具 / 命令 / HTTP / 审批桥
-│   │   ├── client.js                # Client 模块：Bot 页、群聊、屏幕、产物、设置、i18n
-│   │   ├── host/                    # store / dispatch / rooms / routines / memory / channels …
-│   │   ├── avatar/                  # 形象引擎（TS 源码 + dist 产物 + 19 款 catalog）
-│   │   ├── builtin-skills/          # 7 个内置团队技能
-│   │   ├── remote/                  # 内嵌 dsh-remote（Cloudflare 隧道 + E2E 代理）
-│   │   ├── botscreen/               # 随包 Python 网关（与根目录同源）
-│   │   └── test/                    # 9 个无头测试 + remote/test
-│   └── dsh-quay-bot/                # 公开发布包 dsh-quay-bot
-│       ├── vendor/{pip,wheels}      # 离线 pip + 双架构 wheel
-│       ├── market/index.json        # 插件市场索引（format 1）
-│       ├── bin/doctor.mjs           # npx dsh-quay-bot 自检
-│       └── docs/DETAIL.md           # 群聊/记忆/Remote 设计细则
-├── botscreen/                       # BotScreen Python 包（网关 / 驱动 / 状态机 / 审计）
-├── web/index.html                   # BotScreen 控制台（零构建静态页）
-├── deploy/                          # systemd 单元、cgroup 初始化、MCP 配置样例
-├── tools/                           # 桌面素材生成、CDP 自测、冒烟测试
-├── install.sh                       # BotScreen 一键安装（依赖 + KasmVNC + cgroup + zram + 自检）
-├── BOTSCREEN.md                     # 虚拟屏子系统设计文档（状态机 / API / 实测数据）
-├── README.md / README.en.md         # 项目介绍（中文 / English）
-└── docs/
-    ├── BOTMODE.md                  # Bot 模式实现细则（Host API / 命令 / 目录规范）
-    └── images/quay-bot-logo.png    # 项目标志
+├── package.json                           # 唯一插件包清单（支持 npm / GitHub 直装）
+├── cordis.patch.yml                       # DSH 插件挂载配置
+├── index.js                               # Host 入口：服务 / 工具 / 命令 / HTTP / 审批桥
+├── client.js                              # 前端 UI 构建产物（由 npm run build:ui 生成）
+├── bin/doctor.mjs                         # npx dsh-quay-bot 环境自检 CLI
+├── locale/                                # 插件多语言文案 (en.json / zh.json)
+├── market/index.json                      # 插件市场索引（format 1）
+├── modules/                               # 按功能区块划分的核心模块
+│   ├── avatar/                            # 1. Bot 形象模块（Host 服务 + Avatar Forge 源码/图库/dist）
+│   ├── remote/                            # 2. Remote 远程模块（Host 控制面 + QR + dsh-remote 隧道代理）
+│   ├── virtual-screen/                    # 3. 虚拟屏模块（Host 屏幕与 macOS VM + botscreen + native + vm-image + vendor + web + deploy + tools）
+│   ├── bot-core/                          # 4. Bot 核心功能模块
+│   │   ├── persona/                       #    人格、隔离、模型解析
+│   │   ├── runtime/                       #    调度、对话折叠、实时流、日志、产物、图片引用
+│   │   ├── rooms/                         #    多 Bot 群聊状态机、协议与写锁
+│   │   ├── memory/                        #    团队记忆中心与复盘（含多 Provider）
+│   │   ├── mcp/                           #    Bot 侧 MCP 服务注册与分发
+│   │   ├── skills/                        #    7 个内置团队 Skills 提示词库
+│   │   └── security/                      #    人工审批与密码箱（vault）
+│   ├── scheduler/                         # 5. 定时任务模块（Routines / Cron / 调度与投递）
+│   ├── settings/                          # 6. 设置与通道模块（持久化配置库 + Webhook/IM 通知）
+│   ├── api/                               # 7. Host HTTP API 网关模块
+│   └── ui/                                # 8. 前端 UI 模块（15 个区块源码 + 零依赖构建脚本）
+├── test/                                  # 无头单元与集成测试套件
+└── docs/                                  # 设计文档、实施细则与配图
 ```
 
 **关键映射**：`bot_NN` → X `: (100+n)`、WS `(6100+n)`、RFB `(5950+n)`（仅 loopback）、cgroup `/sys/fs/cgroup/botscreen/bot_NN`、数据 `/data/botscreen/bot_NN/{home,downloads,audit,runtime}`。
@@ -214,26 +207,21 @@ flowchart LR
 - 首次装虚拟屏依赖需要 **root 或无密码 sudo**（`sudo` 缺失时会打印可复制的安装命令，不阻断其它功能）
 - **cgroup v2 unified**（冻结能力依赖；`install.sh` 会检查并提示 `systemd.unified_cgroup_hierarchy=1`）
 
-### 装插件（推荐：公开发布包）
+### 装插件（npm / GitHub / 本地源码）
 
 ```bash
 dsh plugin install dsh-quay-bot
-# 桌面端：Plugin Manager → Install → 输入 dsh-quay-bot
-# 或在 Discover 页把 packages/dsh-quay-bot/market/index.json 的 URL 加成索引源后直接搜索安装
+# 桌面端：Plugin Manager → Install → 输入 dsh-quay-bot 或本仓库地址
+# 或在 Discover 页把 market/index.json 的 URL 加成索引源后直接搜索安装
+# 本地开发直装：
+dsh plugin --profile desktop install .
 ```
 
-装完在侧边栏点机器人图标或底部 **Bot 模式** 进入。
-
-### 或从源码装本地开发包
-
-```bash
-dsh plugin --profile desktop install ./packages/dsh-botmode
-# 改完代码：Plugin Manager 里关掉再打开 include:botmode 重载 Host；Client 改动刷新页面即可
-```
+装完在侧边栏点机器人图标或底部 **Bot 模式** 进入。改动前端 `modules/ui/src/*.js` 后执行 `npm run build:ui` 重新生成 `client.js`。
 
 ### 首次启动做了什么
 
-`host/screen.js` 会自己把虚拟屏底座备好，顺序固定、每步可跳过：
+`modules/virtual-screen/host/screen.js` 会自己把虚拟屏底座备好，顺序固定、每步可跳过：
 
 1. 探活 `127.0.0.1:6200/healthz`，已就绪就直接复用；
 2. 找 Python：`BOTSCREEN_PYTHON` → `$DSH_HOME/botmode/screen-venv` → 插件内 `.venv` → 仓库 `.venv` → `python3`（导入探针通过就原地用）；
@@ -262,6 +250,7 @@ npx dsh-quay-bot --fix-hint # 只输出需要执行的命令
 ### 独立部署 BotScreen（不装插件也能用）
 
 ```bash
+cd modules/virtual-screen
 ./install.sh                       # 依赖 + KasmVNC/Xvfb + venv + cgroup v2 + zram + 目录 + 自检
 .venv/bin/python -m botscreen      # 启动网关
 open http://127.0.0.1:6200/        # 控制台（含接管、文件、审计、宿主指标）
@@ -269,13 +258,12 @@ open http://127.0.0.1:6200/        # 控制台（含接管、文件、审计、�
 sudo ./deploy/install-systemd.sh   # 装成系统服务（/opt/botscreen + 开机自启）
 ```
 
-MCP 客户端可直接粘 [`deploy/mcp.json`](./deploy/mcp.json)；网关也可以 `python -m botscreen.mcp_server` 单独作为 MCP server 起。
+MCP 客户端可直接粘 [`modules/virtual-screen/deploy/mcp.json`](./modules/virtual-screen/deploy/mcp.json)；网关也可以 `python -m botscreen.mcp_server` 单独作为 MCP server 起。
 
 ### 测试
 
 ```bash
-cd packages/dsh-quay-bot  && npm test     # 9 个无头测试
-cd packages/dsh-botmode   && npm test     # 9 个无头测试 + remote/test
+npm run build:ui && npm test       # 构建前端 UI 并运行全部无头测试 + remote 专项测试
 ```
 
 覆盖：cron 解析、store 与身份文件、会话隔离与 FIFO、模型与图片能力、群聊协议纯函数与多轮状态机、`message_agent` 护栏、Memory Hub（含降级路径）、审批策略、隔离与双模式优先级、入站出站通道、产物、形象、二维码、Remote 代理、venv 自举与系统依赖探测。
@@ -357,7 +345,7 @@ BotScreen 网关（`127.0.0.1:6200`）另有一套 API：管理面 `/api/screens
 
 ## 实测资源与性能
 
-同一台 4 vCPU 主机上（数据来自 [BOTSCREEN.md](./BOTSCREEN.md) 的真机记录）：
+同一台 4 vCPU 主机上（数据来自 [BOTSCREEN.md](./docs/BOTSCREEN.md) 的真机记录）：
 
 | 指标 | 数值 |
 |---|---|
@@ -390,10 +378,10 @@ BotScreen 网关（`127.0.0.1:6200`）另有一套 API：管理面 `/api/screens
 ## 相关文档
 
 - [Bot 模式实现细则](./docs/BOTMODE.md) —— Host API、命令表、持久状态、目录规范、测试覆盖
-- [BotScreen 设计文档](./BOTSCREEN.md) —— 状态机与租约、REST/MCP 面、踩坑记录、容量实测、与 Hermes 对照
-- [群聊 / 记忆 / Remote 设计细则](./packages/dsh-botmode/docs/DETAIL.md)
-- [公开发布包说明](./packages/dsh-quay-bot/README.md) —— 自举依赖、doctor、市场索引、与本地开发包的关系
-- [插件市场索引](./packages/dsh-quay-bot/market/index.json) · [系统服务单元](./deploy/botscreen.service) · [MCP 配置样例](./deploy/mcp.json) · [控制台源码](./web/index.html)
+- [BotScreen 设计文档](./docs/BOTSCREEN.md) —— 状态机与租约、REST/MCP 面、踩坑记录、容量实测、与 Hermes 对照
+- [群聊 / 记忆 / Remote 设计细则](./docs/DETAIL.md)
+- [密码箱设计说明](./docs/vault.md)
+- [插件市场索引](./market/index.json) · [系统服务单元](./modules/virtual-screen/deploy/botscreen.service) · [MCP 配置样例](./modules/virtual-screen/deploy/mcp.json) · [控制台源码](./modules/virtual-screen/web/index.html)
 
 ---
 
@@ -415,7 +403,7 @@ BotScreen 网关（`127.0.0.1:6200`）另有一套 API：管理面 `/api/screens
 ## 参与贡献
 
 1. Fork 并创建特性分支；
-2. 改动后至少跑一遍对应包的测试：`cd packages/<pkg> && npm test`；
+2. 改动后至少跑一遍测试：`npm test`（改动 `modules/ui/src/` 时先运行 `npm run build:ui`）；
 3. 涉及虚拟屏的改动请附「冻结前 / 冻结后」截图与 `cgroup.freeze` 状态，涉及协议的改动请注明对齐的 DSH 版本；
 4. 提 PR 时说明动机、影响面与验证过程。
 
@@ -425,4 +413,4 @@ BotScreen 网关（`127.0.0.1:6200`）另有一套 API：管理面 `/api/screens
 
 ## 开源协议
 
-本项目基于 **MIT License** 开源，完整条款见 [LICENSE](./packages/dsh-quay-bot/LICENSE)。
+本项目基于 **MIT License** 开源，完整条款见 [LICENSE](./LICENSE)。

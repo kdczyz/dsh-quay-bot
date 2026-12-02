@@ -1,0 +1,84 @@
+name: Build Windows WSL2 Assets (Track W1)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. wsl-v1)"
+        required: true
+        default: "wsl-v1"
+  push:
+    tags:
+      - "wsl-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-wsl-rootfs:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Windows WSL2 rootfs (${{ matrix.arch }})
+        run: |
+          chmod +x modules/virtual-screen/vm-image/build-wsl-image.sh
+          ARCH=${{ matrix.arch }} modules/virtual-screen/vm-image/build-wsl-image.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: botscreen-wsl-linux-${{ matrix.arch }}
+          path: modules/virtual-screen/vm-image/dist/botscreen-wsl-linux-${{ matrix.arch }}.tar.gz
+
+  publish-manifest:
+    needs: [build-wsl-rootfs]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate manifest.json
+        env:
+          TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const tag = process.env.TAG || "wsl-v1";
+            const repo = process.env.REPO || "kdczyz/dsh-quay-bot";
+            const files = [
+              ["wsl_amd64", "botscreen-wsl-linux-amd64.tar.gz"],
+              ["wsl_arm64", "botscreen-wsl-linux-arm64.tar.gz"],
+            ];
+            const artifacts = {};
+            for (const [key, filename] of files) {
+              const buf = fs.readFileSync("dist/" + filename);
+              const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+              artifacts[key] = { filename, size: buf.length, sha256 };
+            }
+            const manifest = {
+              schemaVersion: 1,
+              releaseTag: tag,
+              repo,
+              generatedAt: new Date().toISOString(),
+              artifacts,
+            };
+            fs.writeFileSync("dist/manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+          cat dist/manifest.json
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/wsl-v') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.release_tag || github.ref_name }}
+          files: |
+            dist/manifest.json
+            dist/botscreen-wsl-linux-amd64.tar.gz
+            dist/botscreen-wsl-linux-arm64.tar.gz

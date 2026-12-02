@@ -34,10 +34,12 @@ from .config import (
     WINDOW_MANAGER,
     X_BACKEND,
     XVFB_BIN,
+    browser_launch_spec,
     display_for,
     paths_for,
     rfb_port_for,
     ws_port_for,
+    wsl1_browser_install_status,
 )
 from .desktop import DesktopShell
 from .driver import ScreenDriver
@@ -879,7 +881,12 @@ class ScreenWorker:
                 break
             time.sleep(0.08)
 
-    def _spawn_app(self, argv: List[str], cwd: Optional[str] = None) -> int:
+    def _spawn_app(
+        self,
+        argv: List[str],
+        cwd: Optional[str] = None,
+        extra_env: Optional[dict] = None,
+    ) -> int:
         env = dict(os.environ)
         env.update(
             HOME=self.paths.home,
@@ -889,6 +896,8 @@ class ScreenWorker:
             XDG_DATA_HOME=os.path.join(self.paths.home, ".local", "share"),
             XDG_CACHE_HOME=os.path.join(self.paths.home, ".cache"),
         )
+        if extra_env:
+            env.update(extra_env)
         run_cwd = cwd if (cwd and os.path.isdir(cwd)) else self.paths.home
         with open(os.path.join(self.paths.runtime, "apps.log"), "ab", buffering=0) as log:
             proc = subprocess.Popen(
@@ -913,32 +922,31 @@ class ScreenWorker:
         cwd: Optional[str] = None,
         path: Optional[str] = None,
     ) -> dict:
-        """在虚拟屏内拉起常用应用（隔离 HOME 与 Chrome Profile，严格位于顶部导航栏下方）。"""
+        """在虚拟屏内拉起常用应用（隔离 HOME 与浏览器 Profile，严格位于顶部导航栏下方）。"""
         kind = (app or "chrome").strip().lower()
         top_offset = TOPBAR_HEIGHT + 12 if DESKTOP_SHELL else 0
         bottom_pad = DOCK_MARGIN_BOTTOM + 8 if DESKTOP_SHELL else 0
         win_w = SCREEN_WIDTH - 80 if DESKTOP_SHELL else SCREEN_WIDTH
         win_h = max(360, SCREEN_HEIGHT - top_offset - bottom_pad) if DESKTOP_SHELL else SCREEN_HEIGHT
-        if kind in ("chrome", "browser"):
-            exe = next(
-                (shutil.which(n) for n in ("google-chrome", "chromium", "chromium-browser") if shutil.which(n)),
-                None,
+        extra_env: Optional[dict] = None
+        if kind in ("chrome", "browser", "firefox"):
+            argv, extra_env, engine = browser_launch_spec(
+                self.paths.home,
+                url=url,
+                x=40,
+                y=top_offset,
+                width=win_w,
+                height=win_h,
             )
-            if not exe:
-                raise RuntimeError("未找到 google-chrome / chromium 可执行文件")
-            ensure_chrome_session_prefs(self.paths.home, mark_clean_exit=False)
-            argv = [
-                exe,
-                "--no-sandbox",
-                "--disable-gpu",
-                "--no-first-run",
-                "--disable-dev-shm-usage",
-                f"--user-data-dir={os.path.join(self.paths.home, '.config', 'google-chrome')}",
-                f"--window-position=40,{top_offset}",
-                f"--window-size={win_w},{win_h}",
-            ]
-            if url:
-                argv.append(url)
+            if engine == "missing_wsl1_browser":
+                st = wsl1_browser_install_status()
+                if st == "installing":
+                    raise RuntimeError("WSL1 兼容浏览器（Firefox ESR）正在后台自动安装，请约 20 秒后再试")
+                raise RuntimeError("WSL1 模式不支持 Chromium，且未安装 firefox-esr（请重启虚拟屏自动安装）")
+            if not argv:
+                raise RuntimeError("未找到 google-chrome / chromium / firefox-esr 可执行文件")
+            if engine == "chrome":
+                ensure_chrome_session_prefs(self.paths.home, mark_clean_exit=False)
         elif kind in ("terminal", "xterm", "shell"):
             xfce_term = shutil.which("xfce4-terminal")
             if xfce_term:
@@ -949,7 +957,7 @@ class ScreenWorker:
                 exe = shutil.which("xterm") or shutil.which("x-terminal-emulator")
                 if not exe:
                     raise RuntimeError("未找到终端可执行文件")
-                argv = [exe, "-fa", "Monospace", "-fs", "11", f"-geometry", f"110x28+60+{top_offset + 8}"]
+                argv = [exe, "-fa", "Monospace", "-fs", "11", "-geometry", f"110x28+60+{top_offset + 8}"]
         elif kind in ("files", "pcmanfm", "thunar"):
             exe = next((shutil.which(n) for n in ("pcmanfm", "thunar", "nautilus", "nemo") if shutil.which(n)), None)
             if not exe:
@@ -958,7 +966,7 @@ class ScreenWorker:
             argv = [exe, target]
         else:
             raise ValueError(f"不支持的应用类型: {app}")
-        pid = self._spawn_app(argv, cwd=cwd)
+        pid = self._spawn_app(argv, cwd=cwd, extra_env=extra_env)
         return {"ok": True, "app": kind, "pid": pid, "url": url}
 
     async def _wait_ready(self) -> None:

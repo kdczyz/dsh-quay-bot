@@ -23,16 +23,24 @@ import tempfile
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .config import DOCK_MARGIN_BOTTOM, SCREEN_HEIGHT, SCREEN_WIDTH, SHARED_XAUTHORITY, TOPBAR_HEIGHT
+from .config import (
+    DOCK_MARGIN_BOTTOM,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+    SHARED_XAUTHORITY,
+    TOPBAR_HEIGHT,
+    browser_launch_spec,
+)
 
 TERMINAL_NAMES = {"xterm", "xfce4-terminal", "lxterminal", "gnome-terminal", "konsole", "alacritty", "urxvt"}
 FILEMGR_NAMES = {"pcmanfm", "thunar", "nautilus", "nemo", "dolphin"}
-CHROME_NAMES = {"google-chrome", "chrome", "chromium", "chromium-browser"}
+CHROME_NAMES = {"google-chrome", "chrome", "chromium", "chromium-browser", "firefox", "firefox-esr", "navigator"}
 SKIP_CLASSES = {
     "botscreen-desktop",
     "botscreen-topbar",
     "botscreen-dock",
     "botscreen-menu",
+    "botscreen-toast",
     "xfdesktop",
     "tint2",
     "xfce4-panel",
@@ -598,32 +606,26 @@ def restore_session(worker, timeout: float = 3.5) -> Dict[str, Any]:
     other_entries = [w for w in saved_windows if w.get("kind") != "chrome"]
     expected_total = len(saved_windows)
 
-    # 1. Chrome 统一一次拉起 `--restore-last-session`，完整还原全部标签页与窗口
+    # 1. 浏览器统一一次拉起（Chrome `--restore-last-session` / Firefox `browser.startup.page=3`）
     if chrome_entries:
-        ensure_chrome_session_prefs(worker.paths.home, mark_clean_exit=True)
         first = chrome_entries[0]
-        exe = next(
-            (shutil.which(n) for n in ("google-chrome", "chromium", "chromium-browser") if shutil.which(n)),
-            None,
+        x = max(0, int(first.get("x", 40)))
+        y = max(TOPBAR_HEIGHT, int(first.get("y", TOPBAR_HEIGHT + 16)))
+        w = max(400, int(first.get("width", SCREEN_WIDTH - 80)))
+        h = max(300, int(first.get("height", SCREEN_HEIGHT - TOPBAR_HEIGHT - 40)))
+        argv, extra_env, engine = browser_launch_spec(
+            worker.paths.home,
+            restore_session=True,
+            x=x,
+            y=y,
+            width=w,
+            height=h,
         )
-        if exe:
-            x = max(0, int(first.get("x", 40)))
-            y = max(TOPBAR_HEIGHT, int(first.get("y", TOPBAR_HEIGHT + 16)))
-            w = max(400, int(first.get("width", SCREEN_WIDTH - 80)))
-            h = max(300, int(first.get("height", SCREEN_HEIGHT - TOPBAR_HEIGHT - 40)))
-            argv = [
-                exe,
-                "--no-sandbox",
-                "--disable-gpu",
-                "--no-first-run",
-                "--disable-dev-shm-usage",
-                "--restore-last-session",
-                f"--user-data-dir={os.path.join(worker.paths.home, '.config', 'google-chrome')}",
-                f"--window-position={x},{y}",
-                f"--window-size={w},{h}",
-            ]
+        if argv:
+            if engine == "chrome":
+                ensure_chrome_session_prefs(worker.paths.home, mark_clean_exit=True)
             try:
-                worker._spawn_app(argv)
+                worker._spawn_app(argv, extra_env=extra_env)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -632,26 +634,20 @@ def restore_session(worker, timeout: float = 3.5) -> Dict[str, Any]:
         kind = entry.get("kind")
         try:
             if kind == "chrome_app" and entry.get("app_url"):
-                exe = next(
-                    (shutil.which(n) for n in ("google-chrome", "chromium", "chromium-browser") if shutil.which(n)),
-                    None,
+                x = max(0, int(entry.get("x", 80)))
+                y = max(TOPBAR_HEIGHT, int(entry.get("y", TOPBAR_HEIGHT + 24)))
+                w = max(320, int(entry.get("width", 900)))
+                h = max(240, int(entry.get("height", 600)))
+                argv, extra_env, _engine = browser_launch_spec(
+                    worker.paths.home,
+                    app_url=entry["app_url"],
+                    x=x,
+                    y=y,
+                    width=w,
+                    height=h,
                 )
-                if exe:
-                    x = max(0, int(entry.get("x", 80)))
-                    y = max(TOPBAR_HEIGHT, int(entry.get("y", TOPBAR_HEIGHT + 24)))
-                    w = max(320, int(entry.get("width", 900)))
-                    h = max(240, int(entry.get("height", 600)))
-                    worker._spawn_app([
-                        exe,
-                        "--no-sandbox",
-                        "--disable-gpu",
-                        "--no-first-run",
-                        "--disable-dev-shm-usage",
-                        f"--user-data-dir={os.path.join(worker.paths.home, '.config', 'google-chrome')}",
-                        f"--window-position={x},{y}",
-                        f"--window-size={w},{h}",
-                        f"--app={entry['app_url']}",
-                    ])
+                if argv:
+                    worker._spawn_app(argv, extra_env=extra_env)
             elif kind == "terminal":
                 cwd = entry.get("cwd") or worker.paths.home
                 if not os.path.isdir(cwd):

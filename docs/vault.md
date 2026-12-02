@@ -67,18 +67,20 @@ bot : 只收到 { ok, entryId, fingerprint }
 
 | 方法 | 路径 | 调用方 | 返回 |
 |---|---|---|---|
-| POST | `/card` | bot tool | `cardId, publicKey, expiresAt` |
+| POST | `/card` | bot tool / App 补卡 | `cardId, publicKey, expiresAt`；可带 `targetEntryId` 钉住一条记录 |
 | GET | `/card?cardId=` | App | 卡片元数据 + 公钥 |
-| POST | `/entry` | App | `entryId, fingerprint, username` |
-| POST | `/fill` | bot tool / App | `{ok, entryId, fingerprint}`，**无明文** |
+| POST | `/entry` | App | `entryId, fingerprint, username`；`mode:'new'` 或卡片带 `targetEntryId` 时不动旧条目 |
+| POST | `/fill` | bot tool / App | `{ok, entryId, fingerprint}`，**无明文**；可带 `entryId` 指定同源多账号中的哪一个 |
 | GET | `/status?origin=` | bot tool | `{present, username}` |
-| GET | `/list` | App 管理页 | 条目元数据（无密文、无密码） |
+| GET | `/list` | App 管理页 | 条目元数据（无密文、无密码）；同一 origin 可存多条账号 |
+| POST | `/update` | App | 只改 `username` 明文元数据；密码不参与，返回 `{ok, fingerprint}` |
+| GET | `/audit?entryId=` | App 管理页 | 该条目的调用轨迹（事件名/时间/actor，最多 200 条，**无内容**） |
 | POST | `/delete` | App | `{ok}` |
 | GET | `/health` | 监控 | 条目数、卡片数 |
 
 ### 网关接口（App 走这条，需登录）
 
-`/botmode/api/vault/{card,entry,status,fill,list,revoke}`，全部透传到 vault；同样没有读密码的路由。
+`/botmode/api/vault/{card(GET 拉卡 / POST 补卡),entry,status,fill,list,update,audit,revoke}`，全部透传到 vault；同样没有读密码的路由。
 
 ### bot 可用工具
 

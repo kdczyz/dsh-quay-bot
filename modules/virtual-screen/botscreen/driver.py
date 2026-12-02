@@ -26,18 +26,12 @@ from typing import Optional, Sequence, Tuple
 
 from PIL import Image
 
-from .config import SHARED_XAUTHORITY, BotPaths, SCREEN_HEIGHT, SCREEN_WIDTH, THUMB_WIDTH
-
-
-def _is_wsl1() -> bool:
-    """WSL 1 (`4.4.0-*-Microsoft`) returns zeroed frames over cross-process SysV XShm; use Xlib ZPixmap."""
-    rel = platform.release()
-    return "microsoft" in rel.lower() and "wsl2" not in rel.lower()
+from .config import SHARED_XAUTHORITY, BotPaths, SCREEN_HEIGHT, SCREEN_WIDTH, THUMB_WIDTH, is_wsl1
 
 
 CAPTURE_BACKEND = os.environ.get(
     "BOTSCREEN_CAPTURE",
-    "xlib" if _is_wsl1() else "xshm",
+    "xlib" if is_wsl1() else "xshm",
 ).strip().lower()
 
 

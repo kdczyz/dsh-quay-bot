@@ -30,7 +30,15 @@ from typing import Dict, List, Optional, Tuple
 from PIL import Image, ImageDraw, ImageFont
 from Xlib import X, Xatom, display as xdisplay, protocol
 
-from .config import DOCK_MARGIN_BOTTOM, SCREEN_HEIGHT, SCREEN_WIDTH, TOPBAR_HEIGHT
+from .config import (
+    DOCK_MARGIN_BOTTOM,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+    TOPBAR_HEIGHT,
+    browser_launch_spec,
+    is_wsl1,
+    wsl1_browser_install_status,
+)
 
 TILE_W, TILE_H = 100, 96
 ICON_PX = 48
@@ -63,6 +71,7 @@ SKIP_TASKBAR_CLASSES = {
     "botscreen-topbar",
     "botscreen-dock",
     "botscreen-menu",
+    "botscreen-toast",
     "xfdesktop",
     "tint2",
     "xfce4-panel",
@@ -117,28 +126,12 @@ def _filemgr_cmd(target: str) -> str:
     return f"xdg-open {target}"
 
 
-def _chrome_cmd(home: str) -> str:
-    chrome = _chrome_bin()
-    profile = os.path.join(home, ".config", "google-chrome")
-    win_w = max(800, SCREEN_WIDTH - 80)
-    win_h = max(360, SCREEN_HEIGHT - TOPBAR_HEIGHT - DOCK_MARGIN_BOTTOM - 20)
-    return (
-        f"{chrome} --no-sandbox --disable-gpu --no-first-run --disable-dev-shm-usage "
-        f"--user-data-dir={profile} --window-position=40,{TOPBAR_HEIGHT + 12} "
-        f"--window-size={win_w},{win_h}"
-    )
+def _chrome_cmd(_home: str) -> str:
+    return "__browser__"
 
 
-def _search_cmd(home: str, assets: str) -> str:
-    chrome = _chrome_bin()
-    profile = os.path.join(home, ".config", "google-chrome")
-    search_html = os.path.join(assets, "search.html")
-    win_h = max(360, min(560, SCREEN_HEIGHT - TOPBAR_HEIGHT - DOCK_MARGIN_BOTTOM - 24))
-    return (
-        f"{chrome} --no-sandbox --disable-gpu --no-first-run --disable-dev-shm-usage "
-        f"--user-data-dir={profile} --window-position=190,{TOPBAR_HEIGHT + 24} "
-        f"--window-size=900,{win_h} --app=file://{search_html}"
-    )
+def _search_cmd(_home: str, _assets: str) -> str:
+    return "__search__"
 
 
 def desktop_items(home: str) -> List[dict]:
@@ -413,6 +406,17 @@ def main() -> int:
     menu_win.change_property(a_wm_type, Xatom.ATOM, 32, [a_popup_menu])
     menu_state = {"open": False, "hover": -1, "rows": []}
 
+    # ---- 5. 顶部居中瞬态提示条（应用启动反馈 / 启动失败提示，避免静默无反应） ----
+    toast_win = root.create_window(
+        0, 0, 10, 10, 0, depth, X.InputOutput, X.CopyFromParent,
+        override_redirect=True,
+        background_pixel=screen.black_pixel,
+        event_mask=X.ExposureMask | X.ButtonPressMask,
+    )
+    toast_win.set_wm_class("botscreen-toast", "BotScreen")
+    toast_win.change_property(a_wm_type, Xatom.ATOM, 32, [a_popup_menu])
+    toast_state: Dict[str, object] = {"open": False, "text": "", "level": "info", "until": 0.0, "w": 10, "h": 34}
+
     # 监听根窗口属性变更（窗口打开/关闭/焦点切换实时同步顶部任务栏）
     try:
         root.change_attributes(event_mask=X.PropertyChangeMask)
@@ -503,7 +507,7 @@ def main() -> int:
             return tasks, active_id
 
         for wid in wids:
-            if int(wid) in (desktop_win.id, topbar_win.id, dock_win.id, menu_win.id):
+            if int(wid) in (desktop_win.id, topbar_win.id, dock_win.id, menu_win.id, toast_win.id):
                 continue
             try:
                 w = dpy.create_resource_object("window", int(wid))
@@ -672,20 +676,127 @@ def main() -> int:
         except Exception:  # noqa: BLE001
             pass
 
+    def paint_toast() -> None:
+        if not toast_state["open"]:
+            return
+        text = str(toast_state["text"] or "")
+        level = str(toast_state["level"] or "info")
+        tw = int(toast_state["w"] or 160)
+        th = int(toast_state["h"] or 34)
+        bg = (48, 22, 26) if level == "warn" else (19, 32, 46)
+        border = (212, 86, 98) if level == "warn" else (70, 179, 157)
+        fg = (254, 226, 226) if level == "warn" else (226, 240, 248)
+        img = Image.new("RGB", (tw, th), bg)
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([0, 0, tw - 1, th - 1], outline=border, width=1)
+        f_toast = _font(13)
+        draw.text((14, (th - 16) // 2), text, font=f_toast, fill=fg)
+        toast_win.put_image(gc, 0, 0, tw, th, X.ZPixmap, depth, 0, img.tobytes("raw", "BGRX"))
+        dpy.sync()
+
+    def hide_toast() -> None:
+        if not toast_state["open"]:
+            return
+        toast_state["open"] = False
+        toast_state["until"] = 0.0
+        try:
+            toast_win.unmap()
+            dpy.sync()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def show_toast(text: str, *, level: str = "info", duration: float = 4.0) -> None:
+        f_toast = _font(13)
+        probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+        max_w = max(240, sw - 80)
+        shown = _truncate_text(probe, text, f_toast, max_w - 28)
+        tw = max(140, min(max_w, int(probe.textlength(shown, font=f_toast)) + 28))
+        th = 34
+        tx = max(10, (sw - tw) // 2)
+        ty = TOPBAR_HEIGHT + 10
+        toast_state.update(open=True, text=shown, level=level, until=time.monotonic() + duration, w=tw, h=th)
+        try:
+            toast_win.configure(x=tx, y=ty, width=tw, height=th, stack_mode=X.Above)
+            toast_win.map()
+            paint_toast()
+        except Exception:  # noqa: BLE001
+            pass
+
     env = dict(os.environ)
     env["DISPLAY"] = args.display
     env["HOME"] = args.home
+    launched_procs: List[dict] = []
+
+    def poll_launched_procs(now_m: float) -> None:
+        keep: List[dict] = []
+        for entry in launched_procs:
+            proc = entry["proc"]
+            rc = proc.poll()
+            if rc is None:
+                if now_m - entry["started_at"] < 6.0:
+                    keep.append(entry)
+                continue
+            age = now_m - entry["started_at"]
+            if rc != 0 and age <= 3.5:
+                label = entry["label"]
+                print(f"iconlayer: {label} exited early rc={rc} ({age:.2f}s)", file=sys.stderr, flush=True)
+                show_toast(f"{label} 启动失败 (exit {rc})", level="warn", duration=6.0)
+        launched_procs[:] = keep
 
     def launch_cmd(cmd: str, label: str) -> None:
+        launch_env = dict(env)
         try:
-            subprocess.Popen(
-                cmd, shell=True, env=env, cwd=args.home,
+            if cmd in ("__browser__", "__search__"):
+                if cmd == "__search__":
+                    search_html = os.path.join(args.assets, "search.html")
+                    win_h = max(360, min(560, SCREEN_HEIGHT - TOPBAR_HEIGHT - DOCK_MARGIN_BOTTOM - 24))
+                    argv, extra_env, engine = browser_launch_spec(
+                        args.home,
+                        app_url=f"file://{search_html}",
+                        x=190,
+                        y=TOPBAR_HEIGHT + 24,
+                        width=900,
+                        height=win_h,
+                    )
+                else:
+                    argv, extra_env, engine = browser_launch_spec(args.home)
+                if engine == "missing_wsl1_browser":
+                    st = wsl1_browser_install_status()
+                    if st == "installing":
+                        show_toast("WSL1 兼容浏览器（Firefox）正在后台安装，请稍候 20 秒再点…", level="info", duration=5.5)
+                    else:
+                        show_toast("WSL1 暂不支持 Chromium，正在后台安装 Firefox ESR（请稍候重试）", level="warn", duration=6.0)
+                    print(f"iconlayer: {label} deferred (wsl1 browser status={st or 'missing'})", flush=True)
+                    return
+                if not argv:
+                    show_toast("未找到可用浏览器（Chromium / Firefox）", level="warn", duration=5.5)
+                    print(f"iconlayer: {label} failed: no browser binary found", file=sys.stderr, flush=True)
+                    return
+                launch_env.update(extra_env)
+                if engine == "firefox" and is_wsl1():
+                    show_toast(f"正在启动{label}…", level="info", duration=3.0)
+                proc = subprocess.Popen(
+                    argv,
+                    env=launch_env,
+                    cwd=args.home,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                launched_procs.append({"proc": proc, "label": label, "started_at": time.monotonic()})
+                print(f"iconlayer: launch {label} ({engine}) -> {' '.join(argv)}", flush=True)
+                return
+
+            proc = subprocess.Popen(
+                cmd, shell=True, env=launch_env, cwd=args.home,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
+            launched_procs.append({"proc": proc, "label": label, "started_at": time.monotonic()})
             print(f"iconlayer: launch {label} -> {cmd}", flush=True)
         except OSError as exc:
             print(f"iconlayer: launch failed {exc}", file=sys.stderr, flush=True)
+            show_toast(f"{label} 启动失败: {exc}", level="warn", duration=5.5)
 
     def run_menu_action(action_id: str) -> None:
         close_menu()
@@ -729,15 +840,23 @@ def main() -> int:
     fd = dpy.fileno()
     last_poll = time.monotonic()
 
+    def tick_periodic(now_m: float) -> None:
+        nonlocal last_poll
+        if launched_procs:
+            poll_launched_procs(now_m)
+        if toast_state["open"] and now_m >= float(toast_state["until"] or 0.0):
+            hide_toast()
+        if now_m - last_poll >= 1.0:
+            last_poll = now_m
+            paint_topbar(force=False)
+
     while running["ok"]:
         try:
             if dpy.pending_events() == 0:
                 readable, _, _ = select.select([fd], [], [], 0.6)
                 now_m = time.monotonic()
                 if not readable:
-                    if now_m - last_poll >= 1.0:
-                        last_poll = now_m
-                        paint_topbar(force=False)
+                    tick_periodic(now_m)
                     continue
             while dpy.pending_events() > 0 and running["ok"]:
                 ev = dpy.next_event()
@@ -750,6 +869,8 @@ def main() -> int:
                         paint_dock()
                     elif ev.window.id == menu_win.id and ev.count == 0:
                         paint_menu()
+                    elif ev.window.id == toast_win.id and ev.count == 0:
+                        paint_toast()
                 elif ev.type == X.PropertyNotify:
                     if ev.atom in (a_client_list, a_active_win):
                         if ev.atom == a_active_win and menu_state["open"]:
@@ -770,7 +891,9 @@ def main() -> int:
                         menu_state["hover"] = -1
                         paint_menu()
                 elif ev.type == X.ButtonPress:
-                    if ev.window.id == menu_win.id:
+                    if ev.window.id == toast_win.id:
+                        hide_toast()
+                    elif ev.window.id == menu_win.id:
                         if ev.detail == 1:
                             py = ev.event_y
                             for row in menu_state["rows"]:
@@ -818,14 +941,11 @@ def main() -> int:
                                 if hit["x0"] <= px <= hit["x1"]:
                                     launch_cmd(hit["cmd"], hit["label"])
                                     break
-            now_m = time.monotonic()
-            if now_m - last_poll >= 1.0:
-                last_poll = now_m
-                paint_topbar(force=False)
+            tick_periodic(time.monotonic())
         except Exception:  # noqa: BLE001
             break
 
-    for w in (menu_win, dock_win, topbar_win, desktop_win):
+    for w in (toast_win, menu_win, dock_win, topbar_win, desktop_win):
         try:
             w.destroy()
         except Exception:  # noqa: BLE001

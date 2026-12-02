@@ -1404,7 +1404,7 @@ export class WinVmManager {
       'BOTSCREEN_AUTO_INSTALL_DEPS=0',
     ]
     if (this.#platformInfo?.wslRuntimeVersion === 1) {
-      envPairs.push('BOTSCREEN_CAPTURE=xlib')
+      envPairs.push('BOTSCREEN_CAPTURE=xlib', 'BOTSCREEN_WSL_VERSION=1')
     }
     const adminTok = String(process.env.BOTSCREEN_ADMIN_TOKEN || '').trim()
     if (adminTok) envPairs.push(`BOTSCREEN_ADMIN_TOKEN=${adminTok}`)

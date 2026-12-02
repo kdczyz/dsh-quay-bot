@@ -584,6 +584,46 @@ const noopLogger = { info() {}, warn() {}, error() {}, debug() {} }
     assert.equal(spawnedArgs[0].args.includes('HTTPS_PROXY=http://172.28.16.1:7890'), true)
     assert.equal(spawnedArgs[0].args.includes('HTTP_PROXY=http://172.28.16.1:7890'), true)
     await mgr2.stopVm({ port: 6298 })
+
+    // Verify WSL1 compatibility runtime passes BOTSCREEN_CAPTURE=xlib and BOTSCREEN_WSL_VERSION=1
+    const spawnedWsl1 = []
+    const mgrWsl1 = new WinVmManager({
+      pluginRoot: dir,
+      botscreenRoot: dir,
+      vmRoot: join(dir, 'vm'),
+      dataDir: join(dir, 'screens'),
+      logDir: join(dir, 'logs'),
+      logger: noopLogger,
+      platformInfo: {
+        isWin: true,
+        supported: true,
+        status: 'ready',
+        platform: 'win32',
+        arch: 'arm64',
+        vmArch: 'arm64',
+        buildNumber: 26100,
+        distro: DEFAULT_WSL_DISTRO,
+        distroImported: true,
+        wslRuntimeVersion: 1,
+      },
+      proxyReader: () => '',
+      runWslAsync: async () => ({ ok: true, code: 0, stdout: '', stderr: '' }),
+      spawnImpl: (cmd, args, opts) => {
+        spawnedWsl1.push({ cmd, args, opts })
+        return { exitCode: null, killed: false, unref() {}, kill() {} }
+      },
+    })
+    let probes1 = 0
+    await mgrWsl1.ensureRunning({
+      port: 6297,
+      healthProbe: async () => ({ available: (++probes1) >= 2 }),
+      bootTimeoutMs: 5000,
+    })
+    assert.equal(spawnedWsl1.length, 1)
+    assert.equal(spawnedWsl1[0].opts.detached, false)
+    assert.equal(spawnedWsl1[0].args.includes('BOTSCREEN_CAPTURE=xlib'), true)
+    assert.equal(spawnedWsl1[0].args.includes('BOTSCREEN_WSL_VERSION=1'), true)
+    await mgrWsl1.stopVm({ port: 6297 })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

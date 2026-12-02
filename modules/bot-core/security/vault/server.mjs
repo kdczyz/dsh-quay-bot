@@ -244,6 +244,8 @@ async function handleCard(body) {
     // Who asked for this card — used to auto-resume that Bot the moment the user submits it.
     botId: String(body.botId || '').slice(0, 80),
     roomId: String(body.roomId || '').slice(0, 80),
+    // App-minted "edit this entry" card: the store lands on exactly this entry.
+    targetEntryId: String(body.targetEntryId || '').slice(0, 80),
   })
   audit('card_create', { originHash: originHash(origin), cardId })
   await saveState()
@@ -274,6 +276,7 @@ async function handleCardInfo(query) {
     usernamePrefill: card.usernamePrefill,
     publicKey: card.publicKey,
     expiresAt: card.expiresAt,
+    targetEntryId: card.targetEntryId || '',
   }]
 }
 
@@ -308,7 +311,15 @@ async function handleEntry(body) {
 
   cards.delete(cardId) // single use
   const hash = originHash(card.origin)
-  const existing = state.entries.find(item => item.originHash === hash)
+  // Default keeps the historical "one entry per origin" merge so existing Bot
+  // flows are untouched. An App-minted card pinned to targetEntryId updates that
+  // exact entry; body.mode === 'new' adds a second account under the same origin.
+  const wantNew = String(body.mode || '') === 'new'
+  const existing = wantNew
+    ? null
+    : (card.targetEntryId
+        ? state.entries.find(item => item.id === card.targetEntryId)
+        : state.entries.find(item => item.originHash === hash))
   if (existing) {
     // AAD contains the entry id: resealing an update under a fresh id would
     // make the existing record undecryptable. Keep the stable id instead.
@@ -350,7 +361,14 @@ async function handleFill(body) {
   const origin = String(body.origin || '').trim()
   if (origin === '') return [400, { ok: false, error: 'origin_required' }]
   const hash = originHash(origin)
-  const entry = state.entries.find(item => item.originHash === hash)
+  const wantedId = String(body.entryId || '')
+  // A pinned entryId wins (the App fills a picked account); otherwise take the
+  // most recently used entry under this origin — a site may hold several accounts.
+  const entry = (wantedId ? state.entries.find(item => item.id === wantedId) : null)
+    || state.entries
+      .filter(item => item.originHash === hash)
+      .sort((a, b) => String(b.lastUsedAt || b.createdAt || '').localeCompare(String(a.lastUsedAt || a.createdAt || '')))[0]
+    || null
   if (!entry) return [404, { ok: false, error: 'no_entry' }]
   let payload
   try {
@@ -379,6 +397,54 @@ function handleStatus(query) {
   const hash = originHash(origin)
   const entry = state.entries.find(item => item.originHash === hash)
   return [200, { ok: true, present: Boolean(entry), username: entry ? entry.username : '', scope: 'all_bots' }]
+}
+
+/**
+ * Edit the display account (username) of an entry. Usernames are already
+ * plaintext display metadata on /list, so this crosses the wire in the clear;
+ * the stored password is untouched — no re-seal, no decrypt.
+ */
+async function handleUpdate(body) {
+  const entryId = String(body.entryId || '').trim()
+  const username = String(body.username || '').trim().slice(0, 200)
+  if (entryId === '' || username === '') return [400, { ok: false, error: 'entry_id_and_username_required' }]
+  const entry = state.entries.find(item => item.id === entryId)
+  if (!entry) return [404, { ok: false, error: 'not_found' }]
+  const origin = openOrigin(entry)
+  entry.username = username
+  entry.updatedAt = new Date().toISOString()
+  audit('username_update', { originHash: entry.originHash, entryId: entry.id, actor: String(body.actor || 'app') })
+  await saveState()
+  return [200, {
+    ok: true,
+    entryId: entry.id,
+    username,
+    fingerprint: origin ? fingerprint(origin, username) : '',
+    scope: 'all_bots',
+  }]
+}
+
+/**
+ * Per-entry usage trail from the in-process audit log. Only event names,
+ * timestamps and opaque ids — never content. card_create rows predate the
+ * entry id, so they are matched through the origin digest.
+ */
+function handleAudit(query) {
+  const entryId = String(query.get('entryId') || '').trim()
+  const entry = state.entries.find(item => item.id === entryId)
+  if (!entry) return [404, { ok: false, error: 'not_found' }]
+  const records = state.audit
+    .filter(row => row.entryId === entry.id || (!row.entryId && row.originHash === entry.originHash))
+    .slice(-200)
+    .reverse()
+    .map(row => ({
+      ts: row.ts || '',
+      action: row.action || '',
+      actor: row.actor || '',
+      botId: row.botId || '',
+      error: row.error || '',
+    }))
+  return [200, { ok: true, entryId: entry.id, records }]
 }
 
 async function handleDelete(body) {
@@ -419,6 +485,8 @@ async function route(req, res) {
     if (req.method === 'POST' && path === '/entry') return send(res, ...(await handleEntry(await readBody(req))))
     if (req.method === 'POST' && path === '/fill') return send(res, ...(await handleFill(await readBody(req))))
     if (req.method === 'GET' && path === '/status') return send(res, ...handleStatus(url.searchParams))
+    if (req.method === 'POST' && path === '/update') return send(res, ...(await handleUpdate(await readBody(req))))
+    if (req.method === 'GET' && path === '/audit') return send(res, ...handleAudit(url.searchParams))
     if (req.method === 'POST' && path === '/delete') return send(res, ...(await handleDelete(await readBody(req))))
     if (req.method === 'GET' && path === '/list') return send(res, ...handleList())
     if (req.method === 'GET' && path === '/health') return send(res, 200, { ok: true, entries: state.entries.length, cards: cards.size })

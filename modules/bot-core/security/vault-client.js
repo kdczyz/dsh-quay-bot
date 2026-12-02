@@ -132,6 +132,8 @@ export const vault = {
   fill: input => vaultRpc('/fill', input, { timeout: 35_000 }),
   status: origin => vaultRpc(`/status?origin=${encodeURIComponent(origin)}`, undefined, { method: 'GET' }),
   list: () => vaultRpc('/list', undefined, { method: 'GET' }),
+  updateUsername: input => vaultRpc('/update', input),
+  audit: entryId => vaultRpc(`/audit?entryId=${encodeURIComponent(entryId)}`, undefined, { method: 'GET' }),
   remove: entryId => vaultRpc('/delete', { entryId }),
   health: () => vaultRpc('/health', undefined, { method: 'GET' }),
 }

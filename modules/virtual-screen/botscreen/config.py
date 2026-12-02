@@ -4,10 +4,11 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import platform
 import shutil
 import tempfile
 from dataclasses import dataclass
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Tuple
 
 # ---- 底座路径 ---------------------------------------------------------------
 def _default_data_root() -> str:
@@ -443,3 +444,173 @@ class BotPaths:
 def paths_for(bot_id: str) -> BotPaths:
     assets_base = os.path.join(HOST_ASSETS_ROOT, bot_id) if HOST_ASSETS_ROOT else None
     return BotPaths(root=os.path.join(DATA_ROOT, bot_id), assets_root=assets_base)
+
+
+# ---- WSL1 兼容检测与统一浏览器启动配置 --------------------------------------
+WSL1_BROWSER_STATUS_FILE = "/tmp/dsh-wsl1-browser.status"
+
+FIREFOX_WSL1_ENV: Dict[str, str] = {
+    "MOZ_DISABLE_CONTENT_SANDBOX": "1",
+    "MOZ_DISABLE_GMP_SANDBOX": "1",
+    "MOZ_DISABLE_RDD_SANDBOX": "1",
+    "MOZ_DISABLE_SOCKET_PROCESS_SANDBOX": "1",
+}
+
+
+def is_wsl1() -> bool:
+    """检测是否运行在 WSL 1（`4.4.0-*-Microsoft` 无 WSL2 内核）。
+
+    WSL 1 的系统调用翻译层存在两处已知限制：
+    1. 跨进程 SysV XShm 抓帧返回全零黑屏 → 需改用 python-xlib ZPixmap；
+    2. 现代 Chromium 因缺失 `SO_PEERCRED`/`SCM_CREDENTIALS` 触发 SIGTRAP 秒崩 → 需改用 Firefox ESR。
+    """
+    explicit = os.environ.get("BOTSCREEN_WSL_VERSION", "").strip()
+    if explicit == "1":
+        return True
+    if explicit == "2":
+        return False
+    rel = platform.release().lower()
+    return "microsoft" in rel and "wsl2" not in rel
+
+
+def wsl1_browser_install_status() -> str:
+    try:
+        with open(WSL1_BROWSER_STATUS_FILE, encoding="utf-8") as fh:
+            return fh.read().strip().lower()
+    except OSError:
+        return ""
+
+
+def ensure_firefox_profile_prefs(home: str, *, wsl1: Optional[bool] = None) -> str:
+    """初始化 Bot 隔离 Firefox Profile 及 WSL1/软渲染必需偏好，返回 profile 目录路径。"""
+    prof_dir = os.path.join(home, ".config", "firefox-botscreen")
+    os.makedirs(prof_dir, exist_ok=True)
+    use_wsl1 = is_wsl1() if wsl1 is None else bool(wsl1)
+    lines = [
+        'user_pref("browser.shell.checkDefaultBrowser", false);',
+        'user_pref("browser.startup.homepage_override.mstone", "ignore");',
+        'user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);',
+        'user_pref("datareporting.policy.firstRunURL", "");',
+        'user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);',
+        'user_pref("browser.startup.page", 3);',
+        'user_pref("layers.acceleration.disabled", true);',
+        'user_pref("gfx.webrender.software", true);',
+        'user_pref("gfx.x11-egl.force-disabled", true);',
+        'user_pref("media.hardware-video-decoding.enabled", false);',
+    ]
+    if use_wsl1:
+        lines.extend([
+            # WSL1 netlink/IFF_UP 探测异常会导致 Firefox 误判离线（NS_ERROR_OFFLINE）
+            'user_pref("network.manage-offline-status", false);',
+            'user_pref("network.connectivity-service.enabled", false);',
+            # WSL1 DNS 解析到 IPv6 地址常超时，强制 IPv4
+            'user_pref("network.dns.disableIPv6", true);',
+            'user_pref("security.sandbox.content.level", 0);',
+            # 限制子进程数量，避免 4GB 虚拟机内存飙升
+            'user_pref("fission.autostart", false);',
+            'user_pref("dom.ipc.processCount", 2);',
+            'user_pref("dom.ipc.processCount.webIsolated", 1);',
+        ])
+    user_js = os.path.join(prof_dir, "user.js")
+    content = "\n".join(lines) + "\n"
+    try:
+        prev = ""
+        if os.path.isfile(user_js):
+            with open(user_js, encoding="utf-8") as fh:
+                prev = fh.read()
+        if prev != content:
+            with open(user_js, "w", encoding="utf-8") as fh:
+                fh.write(content)
+    except OSError:
+        pass
+    return prof_dir
+
+
+def browser_launch_spec(
+    home: str,
+    *,
+    url: Optional[str] = None,
+    app_url: Optional[str] = None,
+    restore_session: bool = False,
+    x: int = 40,
+    y: Optional[int] = None,
+    width: Optional[int] = None,
+    height: Optional[int] = None,
+) -> Tuple[List[str], Dict[str, str], str]:
+    """根据当前平台（WSL1 vs WSL2/Linux/macOS）返回 `(argv, extra_env, engine)`。
+
+    `engine` 取值：`"chrome"` | `"firefox"` | `"missing_wsl1_browser"` | `"missing"`。
+    """
+    win_y = (TOPBAR_HEIGHT + 12) if y is None else int(y)
+    win_w = max(320, int(width if width is not None else max(800, SCREEN_WIDTH - 80)))
+    win_h = max(
+        240,
+        int(height if height is not None else max(360, SCREEN_HEIGHT - TOPBAR_HEIGHT - DOCK_MARGIN_BOTTOM - 20)),
+    )
+    chrome_exe = next(
+        (shutil.which(n) for n in ("google-chrome", "chromium", "chromium-browser") if shutil.which(n)),
+        None,
+    )
+    firefox_exe = next(
+        (shutil.which(n) for n in ("firefox-esr", "firefox") if shutil.which(n)),
+        None,
+    )
+
+    wsl1 = is_wsl1()
+    if wsl1:
+        if not firefox_exe:
+            return [], {}, "missing_wsl1_browser"
+        prof_dir = ensure_firefox_profile_prefs(home, wsl1=True)
+        argv = [
+            firefox_exe,
+            "--profile",
+            prof_dir,
+            "--width",
+            str(win_w),
+            "--height",
+            str(win_h),
+        ]
+        target = app_url or url
+        if target:
+            argv.append(target)
+        return argv, dict(FIREFOX_WSL1_ENV), "firefox"
+
+    if chrome_exe:
+        profile = os.path.join(home, ".config", "google-chrome")
+        argv = [
+            chrome_exe,
+            "--no-sandbox",
+            "--disable-gpu",
+            "--no-first-run",
+            "--disable-dev-shm-usage",
+        ]
+        if restore_session:
+            argv.append("--restore-last-session")
+        argv.extend([
+            f"--user-data-dir={profile}",
+            f"--window-position={int(x)},{win_y}",
+            f"--window-size={win_w},{win_h}",
+        ])
+        if app_url:
+            argv.append(f"--app={app_url}")
+        elif url:
+            argv.append(url)
+        return argv, {}, "chrome"
+
+    if firefox_exe:
+        prof_dir = ensure_firefox_profile_prefs(home, wsl1=False)
+        argv = [
+            firefox_exe,
+            "--profile",
+            prof_dir,
+            "--width",
+            str(win_w),
+            "--height",
+            str(win_h),
+        ]
+        target = app_url or url
+        if target:
+            argv.append(target)
+        return argv, {}, "firefox"
+
+    return [], {}, "missing"

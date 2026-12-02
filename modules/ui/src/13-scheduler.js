@@ -188,6 +188,10 @@
           const [files, setFiles] = useState([])
           const [creatingRoutine, setCreatingRoutine] = useState(false)
           const [confirmingDelete, setConfirmingDelete] = useState('')
+          const [probingMirrors, setProbingMirrors] = useState(false)
+          const [settingUpVm, setSettingUpVm] = useState(false)
+          const [probedMirrors, setProbedMirrors] = useState(null)
+          const [setupNotice, setSetupNotice] = useState('')
           const fileInputRef = useRef(null)
 
           const screenState = (screen && screen.state) || 'STOPPED'
@@ -196,12 +200,80 @@
           const gatewayStarting = Boolean(screenGateway && screenGateway.starting)
           const autoStartable = !screenGateway || screenGateway.autoStartable !== false
           const gatewayErr = (screenGateway && screenGateway.error) || ''
+          const backend = (screenGateway && screenGateway.backend) || ''
+          const isManagedVm = backend === 'win-wsl2-microvm' || backend === 'macos-vz-microvm'
+          const canOneClickSetup = Boolean(screenGateway && screenGateway.canOneClickSetup)
+          const vmProvisioning = (screenGateway && screenGateway.vmProvisioning) || null
+          const provPhase = (vmProvisioning && vmProvisioning.phase) || ''
+          const provisioningActive = Boolean(
+            provPhase && ['probing', 'probing_mirrors', 'downloading', 'verifying', 'extracting', 'importing', 'installing_wsl', 'signing', 'booting'].includes(provPhase),
+          )
+          const mirrors = (Array.isArray(probedMirrors) && probedMirrors.length > 0)
+            ? probedMirrors
+            : ((vmProvisioning && Array.isArray(vmProvisioning.mirrors) && vmProvisioning.mirrors.length > 0)
+              ? vmProvisioning.mirrors
+              : ((screenGateway && Array.isArray(screenGateway.mirrors)) ? screenGateway.mirrors : []))
 
           useEffect(() => {
-            if (!gatewayStarting || !onRefreshHost) return undefined
-            const timer = window.setInterval(() => onRefreshHost(), 1500)
+            if ((!gatewayStarting && !provisioningActive) || !onRefreshHost) return undefined
+            const timer = window.setInterval(() => onRefreshHost(), provisioningActive ? 800 : 1200)
             return () => window.clearInterval(timer)
-          }, [gatewayStarting])
+          }, [gatewayStarting, provisioningActive])
+
+          const fmtBytesMb = (bytes) => {
+            const n = Number(bytes)
+            if (!Number.isFinite(n) || n <= 0) return '0 MB'
+            if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
+            return `${(n / (1024 * 1024)).toFixed(1)} MB`
+          }
+          const fmtSpeed = (bps) => {
+            const n = Number(bps)
+            if (!Number.isFinite(n) || n <= 0) return ''
+            if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB/s`
+            if (n >= 1024) return `${Math.round(n / 1024)} KB/s`
+            return `${Math.round(n)} B/s`
+          }
+          const fmtEta = (sec) => {
+            const n = Number(sec)
+            if (!Number.isFinite(n) || n < 0) return ''
+            if (n < 60) return `剩余 ${Math.max(1, Math.round(n))}s`
+            const m = Math.floor(n / 60)
+            const s = Math.round(n % 60)
+            return `剩余 ${m}m ${s}s`
+          }
+
+          const probeMirrorsNow = async () => {
+            if (probingMirrors) return
+            setProbingMirrors(true)
+            setErr('')
+            try {
+              const res = await onCommand('screen.mirrors.probe', { timeoutMs: 3500 })
+              const list = (res && Array.isArray(res.mirrors)) ? res.mirrors : []
+              if (list.length > 0) setProbedMirrors(list)
+              if (onRefreshHost) onRefreshHost()
+            } catch (e) {
+              setErr(e && e.message ? e.message : String(e))
+            } finally {
+              setProbingMirrors(false)
+            }
+          }
+
+          const runOneClickSetup = async () => {
+            if (settingUpVm) return
+            setSettingUpVm(true)
+            setErr('')
+            setSetupNotice('')
+            try {
+              const res = await onCommand('screen.vm.setup', {})
+              if (res && res.message) setSetupNotice(res.message)
+              if (res && res.ok === false && res.message) setErr(res.message)
+              if (onRefreshHost) onRefreshHost()
+            } catch (e) {
+              setErr(e && e.message ? e.message : String(e))
+            } finally {
+              setSettingUpVm(false)
+            }
+          }
 
           const screenRev = `${(screen && screen.epoch) || 0}_${Math.floor((screen && screen.last_agent_call) || 0)}_${shotTick}`
 
@@ -344,24 +416,142 @@
                       disabled: busy || !props.hostScreenSupported || (!gatewayAvailable && !autoStartable),
                       onClick: () => void triggerTakeover(),
                     }, t('screen.takeover')))),
-                props.hostScreenSupported && (gatewayAvailable || autoStartable)
+                props.hostScreenSupported && (gatewayAvailable || autoStartable || isManagedVm || canOneClickSetup)
                   ? h('div', { className: 'bm-screen-toolbar' },
-                    !isRunning
-                      ? h('button', {
-                        type: 'button', className: 'bm-btn xs', disabled: busy,
-                        onClick: () => void startOnly(),
-                      }, t('screen.start'))
-                      : h('button', {
-                        type: 'button', className: 'bm-btn xs', disabled: busy,
-                        onClick: () => void runScreenCmd('screen.stop'),
-                      }, t('screen.stop')),
+                    (gatewayAvailable || autoStartable)
+                      ? (!isRunning
+                        ? h('button', {
+                          type: 'button', className: 'bm-btn xs', disabled: busy,
+                          onClick: () => void startOnly(),
+                        }, t('screen.start'))
+                        : h('button', {
+                          type: 'button', className: 'bm-btn xs', disabled: busy,
+                          onClick: () => void runScreenCmd('screen.stop'),
+                        }, t('screen.stop')))
+                      : null,
                     isRunning
                       ? h('button', {
                         type: 'button', className: 'bm-btn xs danger', disabled: busy,
                         onClick: () => void runScreenCmd('screen.brake'),
                       }, t('screen.brake'))
-                      : null)
+                      : null,
+                    canOneClickSetup
+                      ? h('button', {
+                        type: 'button',
+                        className: 'bm-btn xs',
+                        disabled: settingUpVm,
+                        onClick: () => void runOneClickSetup(),
+                      }, settingUpVm ? '正在启用 WSL2…' : '一键启用 WSL2')
+                      : null,
+                    h('button', {
+                      type: 'button',
+                      className: 'bm-btn xs',
+                      disabled: probingMirrors,
+                      onClick: () => void probeMirrorsNow(),
+                      title: '测试国内与海外镜像源延迟并自动优选最快节点',
+                    }, probingMirrors ? '测速中…' : '镜像测速'))
                   : null,
+                setupNotice
+                  ? h('div', {
+                    className: 'bm-muted',
+                    style: {
+                      marginTop: '6px',
+                      padding: '6px 8px',
+                      borderRadius: '6px',
+                      background: 'rgba(16, 185, 129, 0.12)',
+                      color: 'var(--text, #111)',
+                      fontSize: '11px',
+                      lineHeight: '1.4',
+                    },
+                  }, setupNotice)
+                  : null,
+                (() => {
+                  const showProv = provisioningActive || provPhase === 'reboot_required' || (provPhase === 'error' && Boolean(vmProvisioning && vmProvisioning.error))
+                  const showMirrors = mirrors.length > 0
+                  if (!showProv && !showMirrors) return null
+                  const pctNum = vmProvisioning && typeof vmProvisioning.percent === 'number' && Number.isFinite(vmProvisioning.percent)
+                    ? Math.max(0, Math.min(100, vmProvisioning.percent))
+                    : null
+                  const phaseTitleMap = {
+                    probing: '正在测速选择最快镜像源…',
+                    probing_mirrors: '正在测速选择最快镜像源…',
+                    downloading: '正在下载虚拟屏镜像',
+                    verifying: '正在校验镜像 SHA-256…',
+                    extracting: '正在解压虚拟屏组件…',
+                    importing: '正在导入独立 WSL2 实例…',
+                    installing_wsl: '正在自动启用/更新 WSL2…',
+                    signing: '正在签发运行权限…',
+                    booting: '正在启动虚拟屏网关…',
+                    reboot_required: 'WSL2 已启用，请重启 Windows 生效',
+                    error: '虚拟屏初始化失败',
+                  }
+                  const titleText = (vmProvisioning && vmProvisioning.message) || phaseTitleMap[provPhase] || '镜像源延迟测速'
+                  const speedText = vmProvisioning ? fmtSpeed(vmProvisioning.speedBps) : ''
+                  const etaText = vmProvisioning ? fmtEta(vmProvisioning.etaSec) : ''
+                  const hasBytes = Boolean(vmProvisioning && Number(vmProvisioning.downloadedBytes) > 0)
+                  const bytesText = hasBytes
+                    ? (Number(vmProvisioning.totalBytes) > 0
+                      ? `${fmtBytesMb(vmProvisioning.downloadedBytes)} / ${fmtBytesMb(vmProvisioning.totalBytes)}`
+                      : fmtBytesMb(vmProvisioning.downloadedBytes))
+                    : ''
+                  const subParts = [bytesText, speedText, etaText].filter(Boolean)
+                  return h('div', {
+                    className: 'bm-host-mini',
+                    style: { marginTop: '8px', padding: '8px 10px' },
+                  },
+                    showProv
+                      ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '5px', marginBottom: showMirrors ? '8px' : '0' } },
+                        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '11.5px' } },
+                          h('span', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: titleText }, titleText),
+                          pctNum !== null
+                            ? h('strong', { style: { fontFamily: 'monospace', fontSize: '12px', flexShrink: 0 } }, `${pctNum.toFixed(1)}%`)
+                            : null),
+                        pctNum !== null
+                          ? h('div', { className: 'bm-sys-bar', style: { height: '6px' } },
+                            h('div', {
+                              className: 'bm-sys-bar-fill',
+                              style: { width: `${pctNum}%`, transition: 'width 0.25s ease' },
+                            }))
+                          : null,
+                        subParts.length > 0
+                          ? h('div', { className: 'bm-muted', style: { fontSize: '10.5px', fontFamily: 'monospace' } }, subParts.join(' · '))
+                          : null,
+                        vmProvisioning && vmProvisioning.mirrorName
+                          ? h('div', { className: 'bm-muted', style: { fontSize: '10.5px' } },
+                            `当前节点：${vmProvisioning.mirrorName}${vmProvisioning.mirrorLatencyMs != null ? ` (${vmProvisioning.mirrorLatencyMs}ms)` : ''}`)
+                          : null)
+                      : null,
+                    showMirrors
+                      ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+                        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px', fontWeight: 600 } },
+                          h('span', null, '镜像源延迟测速'),
+                          h('span', { className: 'bm-muted', style: { fontWeight: 400, fontSize: '10px' } },
+                            backend === 'win-wsl2-microvm' ? 'Windows WSL2' : (backend === 'macos-vz-microvm' ? 'macOS MicroVM' : '自动优选最快源'))),
+                        ...mirrors.map((m, idx) => {
+                          const ok = Boolean(m && m.reachable && m.latencyMs != null)
+                          const lat = ok ? Number(m.latencyMs) : null
+                          const color = !ok ? '#ef4444' : (lat < 300 ? '#16a34a' : (lat < 900 ? '#d97706' : '#dc2626'))
+                          const active = Boolean(vmProvisioning && vmProvisioning.mirrorName && vmProvisioning.mirrorName === m.name)
+                          return h('div', {
+                            key: m.id || String(idx),
+                            style: {
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '6px',
+                              fontSize: '10.5px',
+                              padding: '2px 4px',
+                              borderRadius: '4px',
+                              background: active ? 'rgba(59, 130, 246, 0.12)' : 'transparent',
+                            },
+                          },
+                            h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                              `${idx === 0 && ok ? '★ ' : ''}${m.name || m.id}`),
+                            h('span', { style: { fontFamily: 'monospace', fontWeight: 600, color, flexShrink: 0 } },
+                              ok ? `${lat}ms` : '超时'))
+                        }))
+                      : null)
+                })(),
                 err ? h('div', { className: 'bm-error', style: { marginTop: '6px' } }, err) : null,
                 !err && !props.hostScreenSupported && onRefreshHost
                   ? h('div', { style: { marginTop: '6px', display: 'flex', justifyContent: 'flex-end' } },

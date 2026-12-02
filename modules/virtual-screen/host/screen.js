@@ -28,6 +28,10 @@ import {
   WinVmManager,
   detectWinVmSupport,
 } from './win-vm.js'
+import {
+  DEFAULT_WSL_RELEASE_TAG,
+  probeMirrors as probeVmMirrors,
+} from './vm-mirrors.js'
 
 const execFileAsync = promisify(execFile)
 const DEFAULT_GATEWAY = 'http://127.0.0.1:6200'
@@ -685,6 +689,7 @@ export class ScreenBridge {
   #macVm = null
   #winPlatformInfo = null
   #winVm = null
+  #lastMirrorProbe = null
 
   constructor({ approvals, logger, gatewayUrl, adminToken, autoSpawn, botscreenRoot, pythonBin, logDir, platformInfo, macVm, winPlatformInfo, winVm } = {}) {
     this.approvals = approvals || null
@@ -852,6 +857,79 @@ export class ScreenBridge {
     if (this.#isMacMode()) return 'macos-vz-microvm'
     if (this.#isWinMode()) return 'win-wsl2-microvm'
     return 'linux-xvfb'
+  }
+
+  #vmGatewayMeta() {
+    const backend = this.managedVmBackend()
+    const vmDiag = this.managedVmDiagnostics()
+    const mirrors = (Array.isArray(vmDiag?.mirrors) && vmDiag.mirrors.length > 0)
+      ? vmDiag.mirrors
+      : (Array.isArray(this.#lastMirrorProbe?.mirrors) ? this.#lastMirrorProbe.mirrors : [])
+    const provisioning = vmDiag?.provisioning && typeof vmDiag.provisioning === 'object'
+      ? {
+          ...vmDiag.provisioning,
+          ...(mirrors.length > 0 && (!Array.isArray(vmDiag.provisioning.mirrors) || vmDiag.provisioning.mirrors.length === 0)
+            ? { mirrors }
+            : {}),
+        }
+      : null
+    return {
+      backend,
+      vmProvisioning: provisioning,
+      mirrors,
+      platformStatus: vmDiag?.status || (vmDiag ? (vmDiag.supported ? 'ready' : 'unsupported') : 'ready'),
+      fixHint: vmDiag?.fixHint || '',
+      canOneClickSetup: Boolean(vmDiag?.canOneClickSetup),
+    }
+  }
+
+  async probeMirrors({ timeoutMs = 3500 } = {}) {
+    let result
+    if (this.#isWinMode()) {
+      result = await this.#getWinVm().probeMirrors({ timeoutMs })
+    } else if (this.#isMacMode()) {
+      result = await this.#getMacVm().probeMirrors({ timeoutMs })
+    } else {
+      result = await probeVmMirrors({
+        releaseTag: process.env.BOTSCREEN_WSL_RELEASE_TAG || DEFAULT_WSL_RELEASE_TAG,
+        probeFile: 'manifest.json',
+        timeoutMs,
+      })
+    }
+    this.#lastMirrorProbe = result
+    return {
+      ok: true,
+      backend: this.managedVmBackend(),
+      ...result,
+    }
+  }
+
+  async setupManagedVm() {
+    if (this.#isWinMode()) {
+      const vm = this.#getWinVm()
+      const res = await vm.autoInstallWsl()
+      this.#winPlatformInfo = vm.platformInfo()
+      if (res.ok && !res.rebootRequired && this.canAutoStart()) {
+        this.#lastError = ''
+        this.#bootAttempted = false
+        void this.warmUp()
+      }
+      return { backend: 'win-wsl2-microvm', ...res }
+    }
+    if (this.#isMacMode()) {
+      return {
+        ok: true,
+        backend: 'macos-vz-microvm',
+        rebootRequired: false,
+        message: 'macOS 内置 MicroVM 无需额外系统组件，启动虚拟屏时将自动准备',
+      }
+    }
+    return {
+      ok: true,
+      backend: 'linux-xvfb',
+      rebootRequired: false,
+      message: 'Linux 宿主机已原生支持虚拟屏，无需额外安装',
+    }
   }
 
   #isDefaultLocalGateway() {
@@ -1174,6 +1252,16 @@ export class ScreenBridge {
 
   async warmUp() {
     if (!this.#autoSpawn || !this.isLocalGateway()) return { available: false, skipped: true }
+    // On Windows when WSL2 still needs elevated UAC install/update, never pop UAC silently during page load;
+    // let the user explicitly trigger it via "一键启用 WSL2" / "启动" / "接管".
+    if (this.#isWinMode()) {
+      const vm = this.#getWinVm()
+      if (typeof vm.canSilentWarmUp === 'function' && !vm.canSilentWarmUp()) {
+        const info = vm.platformInfo()
+        this.#lastError = info.reason || this.#lastError
+        return { available: false, skipped: true, needsSetup: true, error: this.#lastError }
+      }
+    }
     return this.ensureGateway({ timeoutMs: 12_000 })
   }
 
@@ -1416,6 +1504,7 @@ export class ScreenBridge {
         autoStartable: this.canAutoStart(),
         starting: false,
         error: '',
+        ...this.#vmGatewayMeta(),
         ...data,
       }
     } catch (error) {
@@ -1433,6 +1522,7 @@ export class ScreenBridge {
         screens: [],
         host: null,
         error: this.#lastError || msg,
+        ...this.#vmGatewayMeta(),
       }
     }
   }

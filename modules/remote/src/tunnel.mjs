@@ -20,6 +20,7 @@ const URL_RE = /https:\/\/[a-z0-9]+(?:-[a-z0-9]+)+\.trycloudflare\.com/giu
 const METRICS_RE = /Starting metrics server on\s+((?:127\.0\.0\.1|localhost|\[::1\]):\d+)\/metrics/giu
 const FAKE_IP_RE = /\b198\.1[89]\.\d{1,3}\.\d{1,3}\b/u
 const QUIC_FAIL_LINE_RE = /(?:failed to dial a quic connection|unable to establish connection with cloudflare edge|quic.*(?:timeout|deadline exceeded|no recent network activity|handshake)|no recent network activity)/iu
+const RATE_LIMIT_RE = /(?:provisioning\s+failed\s+with\s+status\s+429|status\s+429\b|429\s+Too\s+Many\s+Requests|rate\s*limit(?:ed)?)/iu
 const LOCAL_NETWORK_ERROR_RE = /(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|before secure TLS connection|socket disconnected|abort(?:ed)?|fetch failed)/iu
 
 /** 从 cloudflared 日志中提取本地 metrics 地址（如 127.0.0.1:20241）。 */
@@ -77,17 +78,26 @@ export function countQuicFailures(text) {
   return raw.split(/\r?\n/u).filter((line) => QUIC_FAIL_LINE_RE.test(line)).length
 }
 
+/** 检测 cloudflared 日志中是否命中 Cloudflare Quick Tunnel 429 限流。 */
+export function detectRateLimitError(text) {
+  return RATE_LIMIT_RE.test(String(text ?? ''))
+}
+
 /** 从本次 cloudflared 日志尾部提炼可读的故障原因，避免只报笼统的“等待 URL 超时”。 */
 export function summarizeTunnelLogError(text, { protocol = 'auto', timeoutMs = 45_000, logPath = '' } = {}) {
   const raw = String(text ?? '')
+  const rateLimited = detectRateLimitError(raw)
   const fakeIp = detectFakeIpInterception(raw)
   const quicFails = countQuicFailures(raw)
   const errLines = raw
     .split(/\r?\n/u)
     .map((line) => line.trim())
-    .filter((line) => /\bERR\b|\bFTL\b|failed|error|timeout|unauthorized/iu.test(line))
+    .filter((line) => /\bERR\b|\bFTL\b|failed|error|timeout|unauthorized|429/iu.test(line))
   const lastErr = errLines.length > 0 ? errLines[errLines.length - 1].slice(0, 220) : ''
 
+  if (rateLimited) {
+    return 'Cloudflare 临时隧道限流（HTTP 429）：当前出口 IP / 代理节点短时间内创建隧道过于频繁，已自动放缓重试间隔；建议切换代理节点或等待 1~2 分钟后再点「重启映射」（或改用固定 Named Tunnel）'
+  }
   if (fakeIp) {
     if (protocol === 'http2') {
       return `cloudflared 建连超时：检测到 198.18.x（Fake-IP/VPN 透明代理）拦截，已自动切换 HTTP/2 仍无法直连，请将 cloudflared 设为直连或绕过 TUN 代理`
@@ -188,6 +198,29 @@ export async function detectSystemProxy(platform = process.platform, env = proce
       }
       if (pick('SOCKSEnable') === '1' && pick('SOCKSProxy') && pick('SOCKSPort')) {
         return `socks5h://${pick('SOCKSProxy')}:${pick('SOCKSPort')}`
+      }
+    } catch {}
+  } else if (platform === 'win32') {
+    try {
+      const { stdout: enOut } = await execFileAsync(
+        'reg.exe',
+        ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings', '/v', 'ProxyEnable'],
+        { timeout: 3_000, windowsHide: true },
+      )
+      if (/ProxyEnable\s+REG_DWORD\s+0x1\b/i.test(String(enOut ?? ''))) {
+        const { stdout: srvOut } = await execFileAsync(
+          'reg.exe',
+          ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings', '/v', 'ProxyServer'],
+          { timeout: 3_000, windowsHide: true },
+        )
+        const match = /ProxyServer\s+REG_SZ\s+([^\r\n]+)/i.exec(String(srvOut ?? ''))
+        const rawSrv = match ? match[1].trim() : ''
+        if (rawSrv) {
+          const picked = rawSrv.includes('=')
+            ? (rawSrv.split(';').map(s => s.trim()).find(s => /^https=/i.test(s)) || rawSrv.split(';')[0] || '').replace(/^[a-z]+=/i, '')
+            : rawSrv
+          if (picked) return /^https?:\/\/|^socks/i.test(picked) ? picked : `http://${picked}`
+        }
       }
     } catch {}
   }
@@ -367,6 +400,8 @@ export class Tunnel {
     this.metricsOrigin = null
     this.urlAssignedAt = 0
     this.hairpinWarned = false
+    this.rateLimitHits = 0
+    this.nextRetryAt = 0
   }
 
   /** 落盘隧道身份，供 relay 重启后 attach；quick 的 URL 只有原进程还活着才有意义。 */
@@ -403,6 +438,8 @@ export class Tunnel {
       persistAcrossRestart: this.config.tunnel.persistAcrossRestart !== false,
       restarts: this.restarts,
       failures: this.failures,
+      rateLimited: this.rateLimitHits > 0,
+      nextRetryAt: this.nextRetryAt > Date.now() ? new Date(this.nextRetryAt).toISOString() : null,
       tokenSource: this.config.public.refreshCommand ? 'refreshCommand' : this.token ? 'config' : null,
       lastError: this.lastError,
     }
@@ -592,10 +629,15 @@ export class Tunnel {
     this.attached = false
     this.owner = null
     this.#persist()
+    child._dshWaitingQuickUrl = this.config.public.mode === 'quick'
     child.on('exit', (code, signal) => {
       if (this.child === child) this.child = null
       if (this.stopped) return
       const expected = Boolean(child._dshExpectedRestart)
+      if (child._dshWaitingQuickUrl && !expected) {
+        // Quick URL 等待协程会立刻感知退出并按日志分类（429 限流 / QUIC 拦截）调度退避，避免重复计数与短间隔轰炸
+        return
+      }
       if (!expected) {
         this.state = 'exited'
         this.lastError = `cloudflared exited code=${code} signal=${signal}`
@@ -615,18 +657,38 @@ export class Tunnel {
     if (this.config.public.mode === 'quick') {
       try {
         const { url, metricsOrigin } = await this.#waitForUrlFromLog(logPath, logOffset, this.config.tunnel.urlWaitMs, child)
+        child._dshWaitingQuickUrl = false
         if (this.child !== child || child.exitCode !== null) {
           throw new Error('cloudflared exited before tunnel became ready')
         }
         this.currentUrl = url
         this.metricsOrigin = metricsOrigin
         this.urlAssignedAt = Date.now()
+        this.rateLimitHits = 0
+        this.nextRetryAt = 0
         this.lastError = null
         this.#persist()
         this.onUrl(url)
         this.#startHealthLoop()
       } catch (error) {
+        child._dshWaitingQuickUrl = false
         this.lastError = String(error?.message ?? error)
+        if (error?.rateLimited) {
+          this.rateLimitHits += 1
+          const baseCooldown = Number(this.config.tunnel.rateLimitBackoffMs) > 0
+            ? Number(this.config.tunnel.rateLimitBackoffMs)
+            : 15_000
+          const maxCooldown = Math.max(baseCooldown, Number(this.config.tunnel.maxRateLimitBackoffMs) || 180_000)
+          const jitter = Math.floor(Math.random() * Math.min(2_000, Math.max(100, baseCooldown / 5)))
+          this.pendingRestartDelayMs = Math.min(maxCooldown, baseCooldown * 2 ** Math.min(this.rateLimitHits - 1, 3)) + jitter
+          this.logger.warn('quick tunnel hit Cloudflare HTTP 429 rate limit; backing off before retry', {
+            hits: this.rateLimitHits,
+            delayMs: this.pendingRestartDelayMs,
+            error: this.lastError,
+          })
+          this.#restart('rate-limited-429')
+          return
+        }
         const shouldFallbackHttp2 = this.configuredProtocol === 'auto' && this.activeProtocol !== 'http2'
         if (shouldFallbackHttp2) {
           this.activeProtocol = 'http2'
@@ -663,11 +725,13 @@ export class Tunnel {
       if (this.stopped) throw new Error('tunnel stopped before URL was assigned')
       latestText = await readLogTail(logPath, undefined, offset)
       if (child && (this.child !== child || child.exitCode !== null)) {
-        throw new Error(summarizeTunnelLogError(latestText, {
+        const err = new Error(summarizeTunnelLogError(latestText, {
           protocol: this.activeProtocol || 'auto',
           timeoutMs,
           logPath,
         }))
+        if (detectRateLimitError(latestText)) err.rateLimited = true
+        throw err
       }
       const matches = [...latestText.matchAll(URL_RE)]
       if (matches.length > 0) {
@@ -675,6 +739,16 @@ export class Tunnel {
           url: matches[matches.length - 1][0].replace(/\/+$/u, ''),
           metricsOrigin: parseMetricsOrigin(latestText),
         }
+      }
+      // 命中 Cloudflare Quick Tunnel HTTP 429 限流时立刻快速失败并进入退避，避免干等 45s 且高频重试加重封禁
+      if (detectRateLimitError(latestText)) {
+        const err = new Error(summarizeTunnelLogError(latestText, {
+          protocol: this.activeProtocol || 'auto',
+          timeoutMs,
+          logPath,
+        }))
+        err.rateLimited = true
+        throw err
       }
       // auto 模式下如果日志已明确出现 QUIC 建连失败（例如 198.18.x Fake-IP / VPN 拦截 UDP 7844），提前切 HTTP/2，避免干等 45s
       if (this.configuredProtocol === 'auto' && this.activeProtocol !== 'http2') {
@@ -813,11 +887,13 @@ export class Tunnel {
       )
     this.pendingRestartDelayMs = null
     this.restarts += 1
+    this.nextRetryAt = Date.now() + delay
     this.state = 'backoff'
     this.onState(this.state)
     if (this.restartTimer) clearTimeout(this.restartTimer)
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null
+      this.nextRetryAt = 0
       this.#spawn().catch((error) => this.logger.error('restart failed', { error: String(error?.message ?? error) }))
     }, delay)
     this.restartTimer.unref?.()

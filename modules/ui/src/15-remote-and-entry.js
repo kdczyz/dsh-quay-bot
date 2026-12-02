@@ -167,10 +167,17 @@
               const tunnelOk = data.tunnel.mode === 'none' || (data.tunnel.state === 'running' && Boolean(data.tunnel.url || data.publicUrl))
               const protoPart = data.tunnel.protocol && data.tunnel.protocol !== 'auto' ? ` (${data.tunnel.protocol})` : ''
               const retryPart = data.tunnel.restarts > 0 && !tunnelOk ? ` · #${data.tunnel.restarts}` : ''
+              const nextRetryMs = typeof data.tunnel.nextRetryAt === 'number'
+                ? data.tunnel.nextRetryAt
+                : (data.tunnel.nextRetryAt ? Date.parse(data.tunnel.nextRetryAt) : 0)
+              const waitSec = Number.isFinite(nextRetryMs) && nextRetryMs > Date.now()
+                ? Math.max(1, Math.ceil((nextRetryMs - Date.now()) / 1000))
+                : 0
+              const ratePart = data.tunnel.rateLimited && waitSec > 0 ? ` · 限流退避 ${waitSec}s` : ''
               chips.push(h('span', {
                 className: 'bm-remote-chip',
                 'data-ok': data.running ? (tunnelOk ? 'true' : 'false') : undefined,
-              }, `${t('remote.tunnel')}: ${data.tunnel.mode}${protoPart} · ${data.tunnel.state || '-'}${retryPart}`))
+              }, `${t('remote.tunnel')}: ${data.tunnel.mode}${protoPart} · ${data.tunnel.state || '-'}${retryPart}${ratePart}`))
             }
             if (data.pid) chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.pid')}: ${data.pid}`))
           }

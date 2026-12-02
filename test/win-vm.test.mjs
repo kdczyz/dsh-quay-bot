@@ -11,6 +11,8 @@ import {
   DEFAULT_WSL_ARTIFACTS,
   DEFAULT_WSL_RELEASE_TAG,
   buildMirrorChannels,
+  probeMirrors,
+  summarizeMirrorProbe,
 } from '../modules/virtual-screen/host/vm-mirrors.js'
 import {
   DEFAULT_WSL_DISTRO,
@@ -20,9 +22,12 @@ import {
   decodeWslOutput,
   detectWinVmSupport,
   parseWindowsBuild,
+  parseWindowsProxyServer,
   parseWslListVerbose,
   parseWslVersionInfo,
   readWindowsSystemProxy,
+  resolveWindowsHostProxyUrl,
+  rewriteProxyForWsl,
   startWslTcpBridge,
   winPathToWsl,
 } from '../modules/virtual-screen/host/win-vm.js'
@@ -150,6 +155,34 @@ const noopLogger = { info() {}, warn() {}, error() {}, debug() {} }
   assert.equal(ready.status, 'ready')
   assert.equal(ready.distroImported, true)
   assert.equal(ready.distroState, 'Stopped')
+
+  // 4h. Windows 10 inbox WSL2 (no `--version` flag, `--status` confirms Default Version: 2, 0 distros) -> needs_import (supported=true!)
+  const win10InboxWsl2 = detectWinVmSupport({
+    platform: 'win32',
+    arch: 'x64',
+    release: '10.0.19045',
+    runWslSync: (args) => {
+      if (args[0] === '--version') return { ok: false, code: -1, stdout: '无效的命令行选项: --version', stderr: '' }
+      if (args[0] === '--status') return { ok: true, code: 0, stdout: '默认版本: 2\n内核版本: 5.10.102.1\n', stderr: '' }
+      return { ok: false, code: -1, stdout: '适用于 Linux 的 Windows 子系统没有已安装的分发版。', stderr: '' }
+    },
+  })
+  assert.equal(win10InboxWsl2.supported, true)
+  assert.equal(win10InboxWsl2.status, 'needs_import')
+  assert.equal(win10InboxWsl2.kernelVersion, '5.10.102.1')
+
+  // 4i. Windows stub `wsl.exe` present but WSL not installed yet -> needs_wsl_install (never misclassified as old kernel)
+  const stubNotInstalled = detectWinVmSupport({
+    platform: 'win32',
+    arch: 'x64',
+    release: '10.0.22631',
+    runWslSync: (args) => {
+      if (args[0] === '--version') return { ok: false, code: -1, stdout: '未安装适用于 Linux 的 Windows 子系统。可以通过运行 "wsl.exe --install" 进行安装。', stderr: '' }
+      return { ok: false, code: -1, stdout: '未安装适用于 Linux 的 Windows 子系统。', stderr: '' }
+    },
+  })
+  assert.equal(stubNotInstalled.supported, false)
+  assert.equal(stubNotInstalled.status, 'needs_wsl_install')
 }
 
 // 5. Pure-JS POSIX tar builder (verified with real `tar -xf` + CRLF->LF normalization on .sh)
@@ -381,6 +414,140 @@ const noopLogger = { info() {}, warn() {}, error() {}, debug() {} }
   assert.equal(paths.downloads, '/mnt/c/Users/Alice/.dsh/botmode/screens/bot_win_01/downloads')
   assert.equal(paths.artifacts, '/mnt/c/Users/Alice/.dsh/botmode/screens/bot_win_01/artifacts')
   assert.equal(paths.audit, '/mnt/c/Users/Alice/.dsh/botmode/screens/bot_win_01/audit')
+}
+
+// 11. Mirror latency speed test (`probeMirrors` + `summarizeMirrorProbe`)
+{
+  const slowServer = http.createServer((req, res) => {
+    setTimeout(() => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{}')
+    }, 80)
+  })
+  const fastServer = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end('{}')
+  })
+  await new Promise(r => slowServer.listen(0, '127.0.0.1', r))
+  await new Promise(r => fastServer.listen(0, '127.0.0.1', r))
+  try {
+    const channels = [
+      { id: 'slow', name: '慢节点', region: 'global', priority: 1, baseUrl: `http://127.0.0.1:${slowServer.address().port}` },
+      { id: 'fast', name: '快节点', region: 'cn', priority: 2, baseUrl: `http://127.0.0.1:${fastServer.address().port}` },
+    ]
+    const probed = await probeMirrors({ releaseTag: DEFAULT_WSL_RELEASE_TAG, channels, timeoutMs: 2000 })
+    assert.equal(probed.mirrors.length, 2)
+    assert.equal(probed.fastest?.name, '快节点')
+    assert.equal(probed.mirrors[0].name, '快节点')
+    assert.equal(probed.mirrors[0].reachable, true)
+    assert.equal(typeof probed.mirrors[0].latencyMs, 'number')
+    assert.equal(probed.mirrors[0].latencyMs < probed.mirrors[1].latencyMs, true)
+    const summary = summarizeMirrorProbe([{ id: 'x', name: 'X', region: 'cn', reachable: false, latencyMs: 999999 }])
+    assert.equal(summary[0].latencyMs, null)
+  } finally {
+    await new Promise(r => slowServer.close(r))
+    await new Promise(r => fastServer.close(r))
+  }
+}
+
+// 12. Windows system proxy parsing, WSL2 loopback rewrite, and one-click WSL2 setup
+{
+  assert.equal(parseWindowsProxyServer('127.0.0.1:7890'), 'http://127.0.0.1:7890')
+  assert.equal(parseWindowsProxyServer('http=127.0.0.1:7890;https=127.0.0.1:7891'), 'http://127.0.0.1:7891')
+  assert.equal(rewriteProxyForWsl('http://127.0.0.1:7890', '172.24.0.1'), 'http://172.24.0.1:7890')
+  assert.equal(rewriteProxyForWsl('http://10.0.0.5:8080', '172.24.0.1'), 'http://10.0.0.5:8080')
+  const regProxy = resolveWindowsHostProxyUrl({
+    env: {},
+    platform: 'win32',
+    runRegSync: () => 'ProxyEnable    REG_DWORD    0x1\nProxyServer    REG_SZ    127.0.0.1:7897\n',
+  })
+  assert.equal(regProxy, 'http://127.0.0.1:7897')
+
+  // One-click WSL2 install flow (needs_wsl_install -> elevated `wsl --install --no-distribution`)
+  let installed = false
+  const elevatedCalls = []
+  const mgr = new WinVmManager({
+    logger: noopLogger,
+    platformInfo: {
+      isWin: true,
+      supported: false,
+      status: 'needs_wsl_install',
+      platform: 'win32',
+      arch: 'x64',
+      vmArch: 'amd64',
+      buildNumber: 22631,
+      distro: DEFAULT_WSL_DISTRO,
+      distroImported: false,
+      reason: '需要启用 WSL2',
+      fixHint: 'wsl --install --no-distribution',
+    },
+    runWslSync: (args) => {
+      if (!installed) return { ok: false, code: 1, stdout: '', stderr: '0x8007019e WindowsSubsystemForLinux not enabled' }
+      if (args[0] === '--version') return { ok: true, code: 0, stdout: 'WSL version: 2.3.26.0\nKernel version: 5.15.167.4\n', stderr: '' }
+      return { ok: true, code: 0, stdout: '  NAME STATE VERSION\n', stderr: '' }
+    },
+  })
+  assert.equal(mgr.canOneClickSetup(), true)
+  const res = await mgr.autoInstallWsl({
+    runElevated: async (args) => {
+      elevatedCalls.push(args)
+      installed = true
+    },
+  })
+  assert.equal(res.ok, true)
+  assert.equal(res.rebootRequired, false)
+  assert.deepEqual(elevatedCalls, [['--install', '--no-distribution']])
+  assert.equal(mgr.platformInfo().supported, true)
+
+  // Verify ensureRunning forwards Windows proxy rewritten to WSL2 host gateway IP
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-win-proxy-'))
+  try {
+    mkdirSync(join(dir, 'botscreen'), { recursive: true })
+    writeFileSync(join(dir, 'botscreen', '__main__.py'), '# ok\n')
+    const spawnedArgs = []
+    const mgr2 = new WinVmManager({
+      pluginRoot: dir,
+      botscreenRoot: dir,
+      vmRoot: join(dir, 'vm'),
+      dataDir: join(dir, 'screens'),
+      logDir: join(dir, 'logs'),
+      logger: noopLogger,
+      platformInfo: {
+        isWin: true,
+        supported: true,
+        status: 'ready',
+        platform: 'win32',
+        arch: 'x64',
+        vmArch: 'amd64',
+        buildNumber: 22631,
+        distro: DEFAULT_WSL_DISTRO,
+        distroImported: true,
+      },
+      proxyReader: () => 'http://127.0.0.1:7890',
+      runWslAsync: async (args) => {
+        if (args.some(a => typeof a === 'string' && a.includes('ip route show default'))) {
+          return { ok: true, code: 0, stdout: '172.28.16.1\n', stderr: '' }
+        }
+        return { ok: true, code: 0, stdout: '', stderr: '' }
+      },
+      spawnImpl: (cmd, args) => {
+        spawnedArgs.push({ cmd, args })
+        return { exitCode: null, killed: false, unref() {}, kill() {} }
+      },
+    })
+    let probes = 0
+    await mgr2.ensureRunning({
+      port: 6298,
+      healthProbe: async () => ({ available: (++probes) >= 2 }),
+      bootTimeoutMs: 5000,
+    })
+    assert.equal(spawnedArgs.length, 1)
+    assert.equal(spawnedArgs[0].args.includes('HTTPS_PROXY=http://172.28.16.1:7890'), true)
+    assert.equal(spawnedArgs[0].args.includes('HTTP_PROXY=http://172.28.16.1:7890'), true)
+    await mgr2.stopVm({ port: 6298 })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 console.log('✓ win-vm.test.mjs all assertions passed')

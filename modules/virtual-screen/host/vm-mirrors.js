@@ -217,6 +217,65 @@ export async function rankMirrorChannels(channels, {
 }
 
 /**
+ * Convert ranked mirror probe entries into a clean JSON-safe speed-test summary for UI / API display.
+ */
+export function summarizeMirrorProbe(rankedChannels = []) {
+  const list = Array.isArray(rankedChannels) ? rankedChannels : []
+  let pickedSelected = false
+  return list.map((ch) => {
+    const reachable = Boolean(ch?.reachable)
+    const latencyMs = reachable && Number.isFinite(ch?.rttMs) ? Math.max(1, Math.round(ch.rttMs)) : null
+    const selected = reachable && !pickedSelected
+    if (selected) pickedSelected = true
+    return {
+      id: String(ch?.id || ch?.name || ''),
+      name: String(ch?.name || ''),
+      region: String(ch?.region || 'global'),
+      baseUrl: String(ch?.baseUrl || ''),
+      reachable,
+      latencyMs,
+      status: Number.isFinite(ch?.status) ? ch.status : 0,
+      error: ch?.error ? String(ch.error) : '',
+      selected,
+    }
+  })
+}
+
+/**
+ * Probe all configured mirror channels in parallel and return ranked latency diagnostics.
+ */
+export async function probeMirrors({
+  repo = process.env.BOTSCREEN_VM_RELEASE_REPO || DEFAULT_VM_REPO,
+  releaseTag = process.env.BOTSCREEN_VM_RELEASE_TAG || DEFAULT_VM_RELEASE_TAG,
+  probeFile = 'manifest.json',
+  regionPref = 'auto',
+  timeoutMs = 3500,
+  channels = null,
+  fetchImpl = fetch,
+  env = process.env,
+} = {}) {
+  const built = buildMirrorChannels({ repo, releaseTag, env, channels })
+  const preferredRegion = regionPref === 'auto' ? detectPreferredRegion(env) : regionPref
+  const ranked = await rankMirrorChannels(built, {
+    probeFile,
+    regionPref: preferredRegion,
+    timeoutMs,
+    skipProbe: false,
+    fetchImpl,
+    env,
+  })
+  const mirrors = summarizeMirrorProbe(ranked)
+  const fastest = mirrors.find(m => m.reachable) || null
+  return {
+    releaseTag,
+    preferredRegion,
+    testedAt: new Date().toISOString(),
+    fastest,
+    mirrors,
+  }
+}
+
+/**
  * Fetch `manifest.json` from the first working mirror channel.
  * Falls back to built-in default artifact filenames if manifest is absent.
  */
@@ -371,15 +430,20 @@ async function downloadFromSingleChannel({
     const percent = totalBytes > 0
       ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 1000) / 10)
       : null
+    const etaSec = (speedBps > 0 && totalBytes > downloadedBytes)
+      ? Math.max(1, Math.ceil((totalBytes - downloadedBytes) / speedBps))
+      : null
     onProgress({
       phase: 'downloading',
       artifact: filename,
       mirrorName: channel.name,
       mirrorRegion: channel.region,
+      mirrorLatencyMs: Number.isFinite(channel.rttMs) ? Math.max(1, Math.round(channel.rttMs)) : null,
       downloadedBytes,
       totalBytes,
       percent,
       speedBps,
+      etaSec,
       attempt,
     })
   }

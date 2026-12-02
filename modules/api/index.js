@@ -188,6 +188,12 @@ export class BotApi {
     autoStartable: false,
     starting: false,
     error: '',
+    backend: '',
+    platformStatus: '',
+    fixHint: '',
+    canOneClickSetup: false,
+    vmProvisioning: null,
+    mirrors: [],
     byBot: {},
     host: null,
   }
@@ -296,6 +302,12 @@ export class BotApi {
       autoStartable: Boolean(data.autoStartable),
       starting: Boolean(data.starting),
       error: typeof data.error === 'string' ? data.error : '',
+      backend: typeof data.backend === 'string' ? data.backend : (typeof this.screen?.managedVmBackend === 'function' ? this.screen.managedVmBackend() : ''),
+      platformStatus: typeof data.platformStatus === 'string' ? data.platformStatus : '',
+      fixHint: typeof data.fixHint === 'string' ? data.fixHint : '',
+      canOneClickSetup: Boolean(data.canOneClickSetup),
+      vmProvisioning: data.vmProvisioning && typeof data.vmProvisioning === 'object' ? data.vmProvisioning : null,
+      mirrors: Array.isArray(data.mirrors) ? data.mirrors : [],
       host,
       byBot,
     }
@@ -356,6 +368,23 @@ export class BotApi {
         sendJson(res, info.ok ? 200 : (info.status || 502), info)
         return
       }
+      if (route === 'vault/card' && req.method === 'POST') {
+        // App-minted card: lets the user re-store (change password) or add a
+        // second account for a site without waiting for a Bot to send a card.
+        const body = await readJsonBody(req)
+        if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: 'invalid body' }); return }
+        const origin = stringOr(body.origin)
+        if (origin === '') { sendJson(res, 400, { ok: false, error: 'origin required' }); return }
+        const card = await vault.createCard({
+          origin,
+          originKind: stringOr(body.originKind) || 'web',
+          title: stringOr(body.title) || origin,
+          usernamePrefill: stringOr(body.usernamePrefill),
+          targetEntryId: stringOr(body.targetEntryId),
+        })
+        sendJson(res, card.ok ? 200 : (card.status || 502), card)
+        return
+      }
       if (route === 'vault/entry' && req.method === 'POST') {
         const body = await readJsonBody(req)
         if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: 'invalid body' }); return }
@@ -393,7 +422,15 @@ export class BotApi {
         const origin = stringOr(body.origin)
         const botId = stringOr(body.botId)
         if (origin === '' || botId === '') { sendJson(res, 400, { ok: false, error: 'origin and botId required' }); return }
-        const filled = await vault.fill({ origin, botId, actor: 'app', pressEnter: body.pressEnter !== false })
+        // entryId pins the account when a site stores more than one.
+        const entryId = stringOr(body.entryId)
+        const filled = await vault.fill({
+          origin,
+          botId,
+          actor: 'app',
+          pressEnter: body.pressEnter !== false,
+          ...(entryId ? { entryId } : {}),
+        })
         sendJson(res, filled.ok ? 200 : (filled.status || 502), filled)
         return
       }
@@ -407,6 +444,25 @@ export class BotApi {
         if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: 'invalid body' }); return }
         const removed = await vault.remove(stringOr(body.entryId))
         sendJson(res, removed.ok ? 200 : (removed.status || 502), removed)
+        return
+      }
+      if (route === 'vault/update' && req.method === 'POST') {
+        // Edit the display account of an entry. Usernames are plaintext metadata
+        // on /list already; the stored password is never read or rewritten here.
+        const body = await readJsonBody(req)
+        if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: 'invalid body' }); return }
+        const entryId = stringOr(body.entryId)
+        const username = stringOr(body.username)
+        if (entryId === '' || username === '') { sendJson(res, 400, { ok: false, error: 'entryId and username required' }); return }
+        const updated = await vault.updateUsername({ entryId, username, actor: 'app' })
+        sendJson(res, updated.ok ? 200 : (updated.status || 502), updated)
+        return
+      }
+      if (route === 'vault/audit' && req.method === 'GET') {
+        const entryId = stringOr(url.searchParams.get('entryId'))
+        if (entryId === '') { sendJson(res, 400, { ok: false, error: 'entryId required' }); return }
+        const history = await vault.audit(entryId)
+        sendJson(res, history.ok ? 200 : (history.status || 502), history)
         return
       }
       if (route === 'state' && req.method === 'GET') {
@@ -576,6 +632,29 @@ export class BotApi {
         }
         const data = await this.screen.listFiles(botId)
         sendJson(res, 200, { ok: true, ...data })
+        return
+      }
+      if (route === 'screen/mirrors' && req.method === 'GET') {
+        if (!this.screen || typeof this.screen.probeMirrors !== 'function') {
+          sendJson(res, 503, { ok: false, error: 'Virtual Screen bridge is unavailable in this Host.' })
+          return
+        }
+        const refresh = url.searchParams.get('refresh') === '1'
+        const cached = Array.isArray(this.#screenSnapshot.mirrors) ? this.#screenSnapshot.mirrors : []
+        if (!refresh && cached.length > 0) {
+          sendJson(res, 200, {
+            ok: true,
+            cached: true,
+            backend: this.#screenSnapshot.backend || this.screen.managedVmBackend?.() || '',
+            mirrors: cached,
+            fastest: cached.find(m => m && m.reachable) || null,
+          })
+          return
+        }
+        const timeoutMs = clampInt(url.searchParams.get('timeoutMs'), 800, 10_000, 3500)
+        const probed = await this.screen.probeMirrors({ timeoutMs })
+        await this.#refreshScreenSnapshot().catch(() => undefined)
+        sendJson(res, 200, probed)
         return
       }
       if (route === 'screen/files' && req.method === 'POST') {
@@ -1341,6 +1420,12 @@ export class BotApi {
         autoStartable: this.#screenSnapshot.autoStartable,
         starting: this.#screenSnapshot.starting,
         error: this.#screenSnapshot.error,
+        backend: this.#screenSnapshot.backend,
+        platformStatus: this.#screenSnapshot.platformStatus,
+        fixHint: this.#screenSnapshot.fixHint,
+        canOneClickSetup: this.#screenSnapshot.canOneClickSetup,
+        vmProvisioning: this.#screenSnapshot.vmProvisioning,
+        mirrors: this.#screenSnapshot.mirrors,
         host: this.#screenSnapshot.host,
       },
       system: this.#systemSnapshot || (this.#screenSnapshot.host?.cpu ? this.#screenSnapshot.host : null),
@@ -1665,6 +1750,17 @@ export class BotApi {
       case 'screen.human_input': {
         const botId = stringOr(payload.botId)
         return this.#requireScreen().humanInput(botId, payload.input || payload)
+      }
+      case 'screen.mirrors.probe': {
+        const timeoutMs = clampInt(payload?.timeoutMs, 800, 10_000, 3500)
+        const out = await this.#requireScreen().probeMirrors({ timeoutMs })
+        await this.#refreshScreenSnapshot().catch(() => undefined)
+        return out
+      }
+      case 'screen.vm.setup': {
+        const out = await this.#requireScreen().setupManagedVm()
+        await this.#refreshScreenSnapshot().catch(() => undefined)
+        return out
       }
       case 'memory.select': return this.#requireMemory().select(stringOr(payload.providerId))
       case 'memory.configure': return this.#requireMemory().configure({

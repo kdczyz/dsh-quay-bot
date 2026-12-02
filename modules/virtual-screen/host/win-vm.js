@@ -43,7 +43,9 @@ import {
   buildMirrorChannels,
   downloadArtifactWithMirrors,
   fetchVmManifest,
+  probeMirrors,
   rankMirrorChannels,
+  summarizeMirrorProbe,
 } from './vm-mirrors.js'
 
 const execFileAsync = promisify(execFile)
@@ -374,9 +376,14 @@ async function defaultRunWslAsync(args, { timeoutMs = 30_000, input = null } = {
   }
 }
 
+const WSL_NOT_INSTALLED_RE = /(?:0x8007019e|WindowsSubsystemForLinux|not\s+installed|not\s+enabled|未安装|未安裝|没有安装|沒有安裝|未启用|未啟用|wsl(?:\.exe)?\s+--install)/iu
+const WSL_VIRT_DISABLED_RE = /(?:0x80370102|HCS_E_HYPERV_NOT_INSTALLED|virtual\s+machine\s+platform|虚拟机平台|虛擬機器平台|虚拟化|虛擬化|BIOS)/iu
+const WSL_KERNEL_UPDATE_RE = /(?:0x800701bc|kernel\s+component|内核组件|核心元件|wsl(?:\.exe)?\s+--update)/iu
+const WSL_NO_DISTRO_RE = /(?:no\s+installed\s+distributions|没有已安装的分发|沒有已安裝的發佈)/iu
+
 /**
  * Inspect Windows host + WSL2 readiness synchronously.
- * Injectable `runWslSync` makes all 6 diagnostic branches 100% unit-testable on non-Windows hosts.
+ * Injectable `runWslSync` makes all diagnostic branches 100% unit-testable on non-Windows hosts.
  */
 export function detectWinVmSupport({
   platform = os.platform(),
@@ -405,6 +412,7 @@ export function detectWinVmSupport({
     kernelVersion: '',
     reason: '',
     fixHint: '',
+    diagnosticDetail: '',
   }
 
   if (!isWin) {
@@ -426,58 +434,131 @@ export function detectWinVmSupport({
     }
   }
 
-  const verRes = runWslSync(['--version'], { timeoutMs: 5000 })
-  const verCombined = `${verRes.stdout}\n${verRes.stderr}`
+  const verRes = runWslSync(['--version'], { timeoutMs: 10_000 })
+  const verCombined = `${verRes.stdout}\n${verRes.stderr}`.trim()
   if (!verRes.ok && verRes.errnoCode === 'ENOENT') {
     return {
       ...base,
       status: 'needs_wsl_install',
       reason: '当前 Windows 尚未安装 WSL2（未找到 wsl.exe）',
-      fixHint: '以管理员身份打开 PowerShell 执行：wsl --install --no-distribution（完成后按提示重启一次即可）',
+      fixHint: '点击「一键启用 WSL2」自动安装，或以管理员执行：wsl --install --no-distribution',
+      diagnosticDetail: verCombined.slice(0, 240),
     }
   }
-  if (/0x80370102|HCS_E_HYPERV_NOT_INSTALLED|virtual machine platform|虚拟机平台|虚拟化|BIOS/iu.test(verCombined)) {
+  if (WSL_VIRT_DISABLED_RE.test(verCombined)) {
     return {
       ...base,
       status: 'virtualization_disabled',
       reason: 'Windows 硬件虚拟化（VT-x / AMD-V）或「虚拟机平台」功能未开启',
-      fixHint: '请在 BIOS 中启用 Intel VT-x / AMD-V，并以管理员运行：wsl --install --no-distribution',
+      fixHint: '请在 BIOS 中启用 Intel VT-x / AMD-V，并点击「一键启用 WSL2」或以管理员运行：wsl --install --no-distribution',
+      diagnosticDetail: verCombined.slice(0, 240),
+    }
+  }
+  if (!verRes.ok && WSL_NOT_INSTALLED_RE.test(verCombined)) {
+    return {
+      ...base,
+      status: 'needs_wsl_install',
+      reason: '当前系统尚未启用 WSL2 子系统（点击「一键启用 WSL2」即可自动安装）',
+      fixHint: '点击「一键启用 WSL2」自动启用，或以管理员执行：wsl --install --no-distribution',
+      diagnosticDetail: verCombined.slice(0, 240),
     }
   }
 
-  const versionInfo = verRes.ok ? parseWslVersionInfo(verRes.stdout) : { wslVersion: '', kernelVersion: '' }
-  const listRes = runWslSync(['--list', '--verbose'], { timeoutMs: 6000 })
-  const listCombined = `${listRes.stdout}\n${listRes.stderr}`
+  let versionInfo = verRes.ok ? parseWslVersionInfo(verRes.stdout) : { wslVersion: '', kernelVersion: '' }
+  let statusDefaultV2 = false
+  let statusCombined = ''
+  // Windows 10 inbox `wsl.exe` does not support `--version` (prints "Invalid command line option"),
+  // so fall back to `wsl --status` before classifying as outdated.
+  if (!verRes.ok) {
+    const statusRes = runWslSync(['--status'], { timeoutMs: 8000 })
+    statusCombined = `${statusRes.stdout}\n${statusRes.stderr}`.trim()
+    if (WSL_VIRT_DISABLED_RE.test(statusCombined)) {
+      return {
+        ...base,
+        status: 'virtualization_disabled',
+        reason: 'Windows 硬件虚拟化（VT-x / AMD-V）或「虚拟机平台」功能未开启',
+        fixHint: '请在 BIOS 开启虚拟化并执行：wsl --install --no-distribution',
+        diagnosticDetail: statusCombined.slice(0, 240),
+      }
+    }
+    if (WSL_NOT_INSTALLED_RE.test(statusCombined)) {
+      return {
+        ...base,
+        status: 'needs_wsl_install',
+        reason: '当前系统尚未启用 WSL2 子系统（点击「一键启用 WSL2」即可自动安装）',
+        fixHint: '点击「一键启用 WSL2」自动启用，或以管理员执行：wsl --install --no-distribution',
+        diagnosticDetail: statusCombined.slice(0, 240),
+      }
+    }
+    if (WSL_KERNEL_UPDATE_RE.test(statusCombined)) {
+      return {
+        ...base,
+        status: 'needs_wsl_update',
+        reason: '当前 Windows 缺少 WSL2 内核组件（点击「一键启用 WSL2」自动更新）',
+        fixHint: '点击「一键启用 WSL2」自动更新，或以管理员执行：wsl --update',
+        diagnosticDetail: statusCombined.slice(0, 240),
+      }
+    }
+    if (statusRes.ok) {
+      const parsedStatus = parseWslVersionInfo(statusRes.stdout)
+      if (!versionInfo.kernelVersion && parsedStatus.kernelVersion) {
+        versionInfo = { ...versionInfo, kernelVersion: parsedStatus.kernelVersion }
+      }
+      if (/(?:Default\s*Version|默认版本|預設版本)\s*[:：]\s*2\b/iu.test(statusRes.stdout) || Boolean(parsedStatus.kernelVersion)) {
+        statusDefaultV2 = true
+      }
+    }
+  }
+
+  const listRes = runWslSync(['--list', '--verbose'], { timeoutMs: 10_000 })
+  const listCombined = `${listRes.stdout}\n${listRes.stderr}`.trim()
+  const detailSample = (listCombined || statusCombined || verCombined).replace(/\s+/g, ' ').slice(0, 220)
 
   if (!listRes.ok) {
-    if (/0x80370102|HCS_E_HYPERV_NOT_INSTALLED|virtual machine platform|虚拟机平台|BIOS/iu.test(listCombined)) {
+    if (WSL_VIRT_DISABLED_RE.test(listCombined)) {
       return {
         ...base,
         ...versionInfo,
         status: 'virtualization_disabled',
         reason: 'Windows 硬件虚拟化或「虚拟机平台」未启用，无法运行 WSL2 虚拟屏',
-        fixHint: '请在 BIOS 开启虚拟化并以管理员运行：wsl --install --no-distribution',
+        fixHint: '请在 BIOS 开启虚拟化并执行：wsl --install --no-distribution',
+        diagnosticDetail: detailSample,
       }
     }
-    if (/0x8007019e|WindowsSubsystemForLinux|not enabled|未启用/iu.test(listCombined)) {
+    if (WSL_NOT_INSTALLED_RE.test(listCombined)) {
       return {
         ...base,
         ...versionInfo,
         status: 'needs_wsl_install',
-        reason: '当前系统尚未启用 WSL2 子系统',
-        fixHint: '以管理员身份打开 PowerShell 执行：wsl --install --no-distribution',
+        reason: '当前系统尚未启用 WSL2 子系统（点击「一键启用 WSL2」即可自动安装）',
+        fixHint: '点击「一键启用 WSL2」自动启用，或以管理员执行：wsl --install --no-distribution',
+        diagnosticDetail: detailSample,
       }
     }
-    // Note: `wsl --list --verbose` exits non-zero when 0 distros are installed yet,
-    // which is completely normal on a fresh WSL2 setup ("Windows Subsystem for Linux has no installed distributions").
-    const noDistroYet = /no installed distributions|没有已安装的分发|沒有已安裝的發佈/iu.test(listCombined)
-    if (!noDistroYet && !verRes.ok) {
+    if (WSL_KERNEL_UPDATE_RE.test(listCombined)) {
       return {
         ...base,
         ...versionInfo,
         status: 'needs_wsl_update',
-        reason: '当前 WSL 版本较旧或未完成初始化，需要更新 WSL2 内核',
-        fixHint: '以管理员身份打开 PowerShell 执行：wsl --update',
+        reason: '当前 Windows 需要更新 WSL2 内核组件（点击「一键启用 WSL2」即可自动更新）',
+        fixHint: '点击「一键启用 WSL2」自动更新，或以管理员执行：wsl --update',
+        diagnosticDetail: detailSample,
+      }
+    }
+    // Note: `wsl --list --verbose` exits non-zero when 0 distros are installed yet,
+    // which is completely normal on a fresh WSL2 setup ("Windows Subsystem for Linux has no installed distributions").
+    const noDistroYet = WSL_NO_DISTRO_RE.test(listCombined)
+    if (!noDistroYet && !verRes.ok && !statusDefaultV2) {
+      const timedOut = listRes.errnoCode === 'ETIMEDOUT' || verRes.errnoCode === 'ETIMEDOUT'
+      return {
+        ...base,
+        ...versionInfo,
+        status: 'needs_wsl_update',
+        reason: timedOut
+          ? 'WSL2 服务响应超时，请点击「一键启用 WSL2」自动修复或稍后重试'
+          : `当前 WSL 版本较旧或未完成初始化，请点击「一键启用 WSL2」自动更新${detailSample ? `（${detailSample.slice(0, 80)}）` : ''}`,
+        fixHint: '点击「一键启用 WSL2」自动更新，或以管理员执行：wsl --update',
+        diagnosticDetail: detailSample,
       }
     }
   }
@@ -493,15 +574,17 @@ export function detectWinVmSupport({
       status: 'needs_wsl_update',
       reason: `发行版 ${distro} 当前运行在 WSL1，BotScreen 虚拟屏需要 WSL2`,
       fixHint: `在 PowerShell 执行：wsl --set-version ${distro} 2`,
+      diagnosticDetail: detailSample,
     }
   }
 
-  if (!verRes.ok && !versionInfo.wslVersion && distros.length === 0) {
+  if (!verRes.ok && !versionInfo.wslVersion && !statusDefaultV2 && distros.length === 0) {
     return {
       ...base,
       status: 'needs_wsl_update',
-      reason: '检测到旧版 inbox WSL，需更新至 WSL2 以支持内置虚拟屏',
-      fixHint: '以管理员身份打开 PowerShell 执行：wsl --update',
+      reason: '检测到旧版 inbox WSL，请点击「一键启用 WSL2」自动更新至 WSL2',
+      fixHint: '点击「一键启用 WSL2」自动更新，或以管理员执行：wsl --update',
+      diagnosticDetail: detailSample,
     }
   }
 
@@ -515,6 +598,7 @@ export function detectWinVmSupport({
       distroState: found.state,
       reason: '',
       fixHint: '',
+      diagnosticDetail: '',
     }
   }
 
@@ -527,6 +611,7 @@ export function detectWinVmSupport({
     distroState: 'NotImported',
     reason: '',
     fixHint: '',
+    diagnosticDetail: '',
   }
 }
 
@@ -592,6 +677,62 @@ async function isTcpOpen(host, port, timeoutMs = 400) {
     sock.once('connect', () => done(true))
     sock.once('error', () => done(false))
   })
+}
+
+/**
+ * Parse Windows Internet Settings `ProxyServer` value (either `host:port`, `http://host:port`,
+ * or protocol map `http=127.0.0.1:7890;https=127.0.0.1:7890`) into normalized URLs.
+ */
+export function parseWindowsProxyServer(rawServer) {
+  const raw = String(rawServer || '').trim()
+  if (!raw) return ''
+  let candidate = raw
+  if (raw.includes('=')) {
+    const map = {}
+    for (const part of raw.split(';')) {
+      const idx = part.indexOf('=')
+      if (idx <= 0) continue
+      const k = part.slice(0, idx).trim().toLowerCase()
+      const v = part.slice(idx + 1).trim()
+      if (k && v) map[k] = v
+    }
+    candidate = map.https || map.http || map.socks || ''
+  }
+  if (!candidate) return ''
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) return candidate
+  return `http://${candidate}`
+}
+
+/**
+ * Resolve active Windows host proxy URL (env vars first, then Windows Registry Internet Settings).
+ */
+export function resolveWindowsHostProxyUrl({ env = process.env, platform = os.platform(), runRegSync = null } = {}) {
+  const envProxy = String(env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || env.ALL_PROXY || env.all_proxy || '').trim()
+  if (envProxy) return envProxy
+  const sys = readWindowsSystemProxy({ platform, runRegSync })
+  if (!sys.enabled || !sys.server) return ''
+  return parseWindowsProxyServer(sys.server)
+}
+
+/**
+ * Rewrite loopback proxy URLs (`127.0.0.1` / `localhost`) to the Windows host gateway IP
+ * reachable from inside WSL2 NAT mode.
+ */
+export function rewriteProxyForWsl(proxyUrl, wslHostGatewayIp) {
+  const raw = String(proxyUrl || '').trim()
+  if (!raw) return ''
+  const gwIp = String(wslHostGatewayIp || '').trim()
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(gwIp)) return raw
+  try {
+    const parsed = new URL(raw)
+    if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]') {
+      parsed.hostname = gwIp
+      return parsed.toString().replace(/\/$/, '')
+    }
+    return raw
+  } catch {
+    return raw
+  }
 }
 
 /**
@@ -664,9 +805,11 @@ export class WinVmManager {
   #runWslSync
   #runWslAsync
   #spawnImpl
+  #proxyReader
   #idleReclaimSec
   #idleStopSec
   #provisioning = null
+  #lastMirrorProbe = null
   #provisionPromise = null
   #runningChild = null
   #bridge = null
@@ -691,6 +834,7 @@ export class WinVmManager {
     runWslSync = defaultRunWslSync,
     runWslAsync = defaultRunWslAsync,
     spawnImpl = spawn,
+    proxyReader = resolveWindowsHostProxyUrl,
     idleReclaimSec = Number(process.env.BOTSCREEN_VM_IDLE_RECLAIM_SEC || 15),
     idleStopSec = Number(process.env.BOTSCREEN_VM_IDLE_STOP_SEC || 300),
   } = {}) {
@@ -708,6 +852,7 @@ export class WinVmManager {
     this.#runWslSync = runWslSync
     this.#runWslAsync = runWslAsync
     this.#spawnImpl = spawnImpl
+    this.#proxyReader = typeof proxyReader === 'function' ? proxyReader : resolveWindowsHostProxyUrl
     this.#idleReclaimSec = Number.isFinite(idleReclaimSec) && idleReclaimSec >= 5 ? idleReclaimSec : 15
     this.#idleStopSec = Number.isFinite(idleStopSec) && idleStopSec >= 30 ? idleStopSec : 300
     this.#platformInfo = platformInfo || detectWinVmSupport({ distro: this.#distro, runWslSync })
@@ -727,7 +872,128 @@ export class WinVmManager {
   }
 
   canAutoStart() {
+    const st = this.#platformInfo?.status || ''
+    return Boolean(this.#platformInfo?.supported || st === 'needs_wsl_update' || st === 'needs_wsl_install')
+  }
+
+  canSilentWarmUp() {
     return Boolean(this.#platformInfo?.supported)
+  }
+
+  canOneClickSetup() {
+    const st = this.#platformInfo?.status || ''
+    return Boolean(this.#platformInfo?.isWin && (st === 'needs_wsl_install' || st === 'needs_wsl_update'))
+  }
+
+  async probeMirrors({ timeoutMs = 3500 } = {}) {
+    const result = await probeMirrors({
+      releaseTag: this.#releaseTag,
+      probeFile: 'manifest.json',
+      timeoutMs,
+      channels: this.#mirrorChannels,
+      fetchImpl: this.#fetchImpl,
+    })
+    this.#lastMirrorProbe = result
+    if (this.#provisioning) {
+      this.#setProvisioning({ mirrors: result.mirrors })
+    }
+    return result
+  }
+
+  /**
+   * One-click zero-config Windows WSL2 bootstrap (elevated UAC `wsl --install --no-distribution` or `wsl --update`).
+   */
+  async autoInstallWsl({ runElevated = null } = {}) {
+    const info = this.platformInfo({ refresh: true })
+    if (!info.isWin) {
+      return { ok: false, status: 'not-win32', rebootRequired: false, message: '仅支持在 Windows 宿主机上自动启用 WSL2' }
+    }
+    if (info.supported) {
+      return { ok: true, status: info.status, rebootRequired: false, message: 'WSL2 已就绪，无需重复安装' }
+    }
+    const isUpdate = info.status === 'needs_wsl_update'
+    const isInstall = info.status === 'needs_wsl_install'
+    if (!isUpdate && !isInstall) {
+      return {
+        ok: false,
+        status: info.status,
+        rebootRequired: false,
+        message: info.reason || '当前 Windows 环境暂无法自动启用 WSL2',
+        fixHint: info.fixHint || '',
+      }
+    }
+    const isDistroV1 = isUpdate && Boolean(info.distroImported)
+    const wslArgs = isDistroV1
+      ? ['--set-version', this.#distro, '2']
+      : (isUpdate ? ['--update'] : ['--install', '--no-distribution'])
+    const invokeElevated = async (args) => {
+      if (typeof runElevated === 'function') {
+        await runElevated(args)
+        return
+      }
+      const argList = args.map(a => `'${a}'`).join(',')
+      await execFileAsync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-WindowStyle', 'Hidden',
+          '-Command',
+          `$p = Start-Process -FilePath 'wsl.exe' -ArgumentList @(${argList}) -Verb RunAs -PassThru -Wait; exit $p.ExitCode`,
+        ],
+        { timeout: 300_000, windowsHide: true },
+      )
+    }
+    this.#setProvisioning({
+      phase: 'installing_wsl',
+      message: isDistroV1
+        ? `正在将 ${this.#distro} 升级至 WSL2…`
+        : (isUpdate ? '正在自动更新 Windows WSL2 内核（请确认 UAC 提示）…' : '正在自动启用 Windows WSL2 子系统（请确认 UAC 提示）…'),
+      percent: 5,
+      error: '',
+    })
+    try {
+      await invokeElevated(wslArgs)
+    } catch (err) {
+      // If `wsl --update` fails because inbox WSL features are not enabled yet, automatically retry `wsl --install --no-distribution`.
+      if (isUpdate && !isDistroV1) {
+        try {
+          this.#setProvisioning({
+            phase: 'installing_wsl',
+            message: '正在自动启用 Windows WSL2 子系统组件（请确认 UAC 提示）…',
+            percent: 8,
+            error: '',
+          })
+          await invokeElevated(['--install', '--no-distribution'])
+        } catch (fallbackErr) {
+          const msg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)
+          this.#setProvisioning({ phase: 'error', error: `自动启用 WSL2 失败：${msg}` })
+          return { ok: false, status: info.status, rebootRequired: false, message: `自动启用 WSL2 失败（可能取消了管理员授权）：${msg}`, fixHint: info.fixHint || '' }
+        }
+      } else {
+        const msg = err instanceof Error ? err.message : String(err)
+        this.#setProvisioning({ phase: 'error', error: `自动启用 WSL2 失败：${msg}` })
+        return { ok: false, status: info.status, rebootRequired: false, message: `自动启用 WSL2 失败（可能取消了管理员授权）：${msg}`, fixHint: info.fixHint || '' }
+      }
+    }
+
+    const after = this.platformInfo({ refresh: true })
+    if (after.supported) {
+      this.#setProvisioning({ phase: 'wsl_ready', message: 'WSL2 已就绪，正在继续准备虚拟屏镜像…', percent: 10, error: '' })
+      return { ok: true, status: after.status, rebootRequired: false, message: 'WSL2 已自动就绪' }
+    }
+    this.#setProvisioning({
+      phase: 'reboot_required',
+      message: 'WSL2 组件已安装完成，请重启一次 Windows，重启后打开虚拟屏将自动拉起，无需再配置。',
+      percent: 100,
+      error: '',
+    })
+    return {
+      ok: true,
+      status: 'reboot_required',
+      rebootRequired: true,
+      message: 'WSL2 组件已安装完成，请重启一次 Windows 后自动生效',
+    }
   }
 
   distroName() {
@@ -811,6 +1077,8 @@ export class WinVmManager {
         ? { active: true, listenPort: this.#bridge.port, targetHost: this.#bridge.targetHost, targetPort: this.#bridge.targetPort }
         : { active: false },
       provisioning: this.#provisioning ? { ...this.#provisioning } : null,
+      mirrors: this.#lastMirrorProbe?.mirrors || this.#provisioning?.mirrors || [],
+      canOneClickSetup: this.canOneClickSetup(),
       reason: this.#platformInfo?.reason || '',
       fixHint: this.#platformInfo?.fixHint || '',
     }
@@ -841,10 +1109,24 @@ export class WinVmManager {
         channels: this.#mirrorChannels,
       })
 
-      this.#setProvisioning({ phase: 'probing', message: '正在测速选择最快的国内/海外镜像源…', percent: 0 })
+      this.#setProvisioning({ phase: 'probing', message: '正在测速选择最快的国内/海外镜像源…', percent: 0, mirrors: [] })
       const ranked = await rankMirrorChannels(channels, {
         probeFile: 'manifest.json',
         fetchImpl: this.#fetchImpl,
+      })
+      const mirrorSummary = summarizeMirrorProbe(ranked)
+      this.#lastMirrorProbe = {
+        releaseTag: this.#releaseTag,
+        testedAt: new Date().toISOString(),
+        fastest: mirrorSummary.find(m => m.reachable) || null,
+        mirrors: mirrorSummary,
+      }
+      this.#setProvisioning({
+        phase: 'probing',
+        message: this.#lastMirrorProbe.fastest
+          ? `测速完成，已优选 ${this.#lastMirrorProbe.fastest.name} (${this.#lastMirrorProbe.fastest.latencyMs}ms)`
+          : '镜像测速完成，开始拉取镜像清单…',
+        mirrors: mirrorSummary,
       })
       const { manifest } = await fetchVmManifest({
         channels: ranked,
@@ -968,12 +1250,31 @@ export class WinVmManager {
     return ips[0] || ''
   }
 
+  async #detectWslHostGatewayIp() {
+    const res = await this.#runWslAsync(
+      ['-d', this.#distro, '-u', 'root', '--', 'sh', '-lc', "ip route show default 2>/dev/null | awk '/default/ {print $3; exit}'"],
+      { timeoutMs: 4000 },
+    ).catch(() => ({ ok: false, stdout: '' }))
+    const ip = String(res?.stdout || '').trim().split(/\s+/)[0] || ''
+    return /^\d+\.\d+\.\d+\.\d+$/.test(ip) ? ip : ''
+  }
+
   async ensureRunning({
     host = '127.0.0.1',
     port = 6200,
     healthProbe = null,
     bootTimeoutMs = 45_000,
+    runElevated = null,
   } = {}) {
+    if (this.#platformInfo?.status === 'needs_wsl_update' || this.#platformInfo?.status === 'needs_wsl_install') {
+      const setupRes = await this.autoInstallWsl({ runElevated })
+      if (!setupRes.ok) {
+        throw new Error(setupRes.message || this.#platformInfo?.reason || 'WSL2 自动启用/更新失败')
+      }
+      if (setupRes.rebootRequired) {
+        throw new Error(setupRes.message || 'WSL2 组件已启用完成，请重启一次 Windows 后生效')
+      }
+    }
     if (!this.#platformInfo?.supported) {
       throw new Error(this.#platformInfo?.reason || '当前 Windows 环境不支持 WSL2 虚拟屏')
     }
@@ -1011,6 +1312,28 @@ export class WinVmManager {
     ]
     const adminTok = String(process.env.BOTSCREEN_ADMIN_TOKEN || '').trim()
     if (adminTok) envPairs.push(`BOTSCREEN_ADMIN_TOKEN=${adminTok}`)
+
+    // Auto-forward Windows host proxy into WSL2 (rewriting loopback 127.0.0.1/localhost -> WSL2 host gateway IP)
+    const rawHostProxy = String(this.#proxyReader() || '').trim()
+    if (rawHostProxy) {
+      let effectiveProxy = rawHostProxy
+      if (/\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(rawHostProxy)) {
+        const hostGwIp = await this.#detectWslHostGatewayIp()
+        if (hostGwIp) {
+          effectiveProxy = rewriteProxyForWsl(rawHostProxy, hostGwIp)
+        }
+      }
+      envPairs.push(
+        `HTTP_PROXY=${effectiveProxy}`,
+        `HTTPS_PROXY=${effectiveProxy}`,
+        `http_proxy=${effectiveProxy}`,
+        `https_proxy=${effectiveProxy}`,
+        'NO_PROXY=127.0.0.1,localhost,::1',
+        'no_proxy=127.0.0.1,localhost,::1',
+      )
+    }
+
+    this.#setProvisioning({ phase: 'booting', message: '正在启动 Windows 虚拟屏服务…', percent: 100, error: '' })
 
     // Stop any previous stale python gateway inside our private distro before spawning cleanly
     await this.#runWslAsync(
@@ -1059,11 +1382,13 @@ export class WinVmManager {
       if (typeof healthProbe === 'function') {
         const probe = await healthProbe().catch(() => ({ available: false }))
         if (probe?.available) {
+          this.#setProvisioning({ phase: 'ready', message: 'Windows 虚拟屏底座已就绪', percent: 100, error: '' })
           this.touchActivity(gwPort)
           this.#startIdleWatcher(gwPort)
           return { running: true, spawned: true, port: gwPort, bridged: Boolean(this.#bridge) }
         }
       } else if (await isTcpOpen(host, gwPort, 400)) {
+        this.#setProvisioning({ phase: 'ready', message: 'Windows 虚拟屏底座已就绪', percent: 100, error: '' })
         this.touchActivity(gwPort)
         this.#startIdleWatcher(gwPort)
         return { running: true, spawned: true, port: gwPort, bridged: Boolean(this.#bridge) }

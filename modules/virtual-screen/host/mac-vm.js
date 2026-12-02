@@ -37,7 +37,9 @@ import {
   buildMirrorChannels,
   downloadArtifactWithMirrors,
   fetchVmManifest,
+  probeMirrors,
   rankMirrorChannels,
+  summarizeMirrorProbe,
 } from './mac-vm-mirrors.js'
 
 const execFileAsync = promisify(execFile)
@@ -344,16 +346,21 @@ export class MacVmManager {
   #balloonShrunk = false
   #balloonRestoringUntil = 0
   #idleTimer = null
+  #lastMirrorProbe = null
   #provisioning = {
     phase: 'idle', // idle | probing_mirrors | downloading | verifying | extracting | signing | booting | ready | error
     artifact: '',
     mirrorName: '',
     mirrorRegion: '',
+    mirrorLatencyMs: null,
     downloadedBytes: 0,
     totalBytes: 0,
     percent: null,
     speedBps: 0,
+    etaSec: null,
     attempt: 0,
+    message: '',
+    mirrors: [],
     error: '',
     updatedAt: 0,
   }
@@ -400,6 +407,21 @@ export class MacVmManager {
 
   canAutoStart() {
     return Boolean(this.#platformInfo.supported)
+  }
+
+  async probeMirrors({ timeoutMs = 3500 } = {}) {
+    const result = await probeMirrors({
+      releaseTag: this.#releaseTag(),
+      probeFile: 'manifest.json',
+      timeoutMs,
+      channels: this.#mirrorChannels,
+      fetchImpl: this.#fetchImpl,
+    })
+    this.#lastMirrorProbe = result
+    if (this.#provisioning) {
+      this.#setProvisioning({ mirrors: result.mirrors })
+    }
+    return result
   }
 
   vmRoot() {
@@ -543,6 +565,7 @@ export class MacVmManager {
       idleStopSec: this.#idleStopSec,
       balloonIdleSec: this.#balloonIdleSec,
       provisioning: { ...this.#provisioning },
+      mirrors: this.#lastMirrorProbe?.mirrors || this.#provisioning?.mirrors || [],
     }
   }
 
@@ -662,7 +685,7 @@ export class MacVmManager {
     const imageReady = this.hasCachedImage()
 
     if (!runnerBin || !imageReady) {
-      this.#setProvisioning({ phase: 'probing_mirrors', error: '', percent: 0 })
+      this.#setProvisioning({ phase: 'probing_mirrors', message: '正在测速选择最快的国内/海外镜像源…', error: '', percent: 0 })
       const baseChannels = buildMirrorChannels({
         releaseTag: this.#releaseTag(),
         channels: this.#mirrorChannels,
@@ -671,6 +694,20 @@ export class MacVmManager {
         probeFile: 'manifest.json',
         skipProbe: this.#skipMirrorProbe,
         fetchImpl: this.#fetchImpl,
+      })
+      const mirrorSummary = summarizeMirrorProbe(ranked)
+      this.#lastMirrorProbe = {
+        releaseTag: this.#releaseTag(),
+        testedAt: new Date().toISOString(),
+        fastest: mirrorSummary.find(m => m.reachable) || null,
+        mirrors: mirrorSummary,
+      }
+      this.#setProvisioning({
+        phase: 'probing_mirrors',
+        message: this.#lastMirrorProbe.fastest
+          ? `测速完成，已优选 ${this.#lastMirrorProbe.fastest.name} (${this.#lastMirrorProbe.fastest.latencyMs}ms)`
+          : '镜像测速完成，开始拉取镜像清单…',
+        mirrors: mirrorSummary,
       })
       const { manifest } = await fetchVmManifest({
         channels: ranked,

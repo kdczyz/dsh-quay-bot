@@ -9,6 +9,7 @@ import {
   Tunnel,
   countQuicFailures,
   detectFakeIpInterception,
+  detectRateLimitError,
   isLocalNetworkHealthError,
   parseMetricsOrigin,
   probeCloudflaredReady,
@@ -243,6 +244,56 @@ test('tunnel 日志解析：绝不把报错日志中的 https://api.trycloudflar
       await new Promise((r) => setTimeout(r, 120))
     }
     assert.deepEqual(urls, ['https://alpha-beta-gamma-delta.trycloudflare.com'])
+  } finally {
+    await tunnel.stop({ keepProcess: false }).catch(() => {})
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('tunnel HTTP 429 限流：快速识别不空等 45s、禁止重复并发重启并进入指数退避', async () => {
+  if (process.platform === 'win32') return
+  const sample429 = '2026-12-02T04:01:00Z ERR failed to unmarshal quick Tunnel: invalid character \'T\' looking for beginning of value\n2026-12-02T04:01:00Z ERR failed to request quick Tunnel: quick tunnel provisioning failed with status 429\n'
+  assert.equal(detectRateLimitError(sample429), true)
+  const msg = summarizeTunnelLogError(sample429, { protocol: 'http2' })
+  assert.match(msg, /429|限流/)
+
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-remote-429-'))
+  mkdirSync(join(dir, 'state'), { recursive: true })
+  mkdirSync(join(dir, 'logs'), { recursive: true })
+
+  const fakeBin = join(dir, 'fake-cloudflared-429.mjs')
+  writeFileSync(fakeBin, [
+    `#!${process.execPath}`,
+    'const args = process.argv.slice(2)',
+    'if (args.includes("--version")) { console.log("cloudflared version 2026.0.0"); process.exit(0) }',
+    'console.error("ERR failed to request quick Tunnel: quick tunnel provisioning failed with status 429")',
+    'setTimeout(() => process.exit(1), 50)',
+  ].join('\n'))
+  chmodSync(fakeBin, 0o755)
+
+  const config = loadConfig({
+    env: { ...process.env, DSH_REMOTE_HOME: dir },
+    cli: {
+      home: dir,
+      listen: { host: '127.0.0.1', port: 44696 },
+      public: { mode: 'quick', protocol: 'auto', cloudflared: fakeBin },
+      tunnel: { urlWaitMs: 25_000, restartBackoffMs: 200, maxBackoffMs: 1000, healthIntervalMs: 60_000 },
+    },
+  })
+
+  const tunnel = new Tunnel({ config, logger: noopLogger })
+  try {
+    const t0 = Date.now()
+    await tunnel.start()
+    const elapsed = Date.now() - t0
+    assert.equal(elapsed < 4_000, true, `429 should fast-fail instead of waiting urlWaitMs (elapsed=${elapsed}ms)`)
+    const st = tunnel.status()
+    assert.equal(st.state, 'backoff')
+    assert.equal(st.rateLimited, true)
+    assert.equal(st.restarts, 1, 'child exit must not double-schedule a second restart')
+    const retryMs = typeof st.nextRetryAt === 'number' ? st.nextRetryAt : Date.parse(String(st.nextRetryAt || ''))
+    assert.equal(Number.isFinite(retryMs) && retryMs > Date.now() + 10_000, true)
+    assert.match(String(st.lastError || ''), /429|限流/)
   } finally {
     await tunnel.stop({ keepProcess: false }).catch(() => {})
     rmSync(dir, { recursive: true, force: true })

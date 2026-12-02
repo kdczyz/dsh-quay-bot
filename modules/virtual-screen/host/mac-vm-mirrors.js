@@ -13,6 +13,8 @@ export {
   detectPreferredRegion,
   downloadArtifactWithMirrors,
   fetchVmManifest,
+  probeMirrors,
   rankMirrorChannels,
   sha256File,
+  summarizeMirrorProbe,
 } from './vm-mirrors.js'

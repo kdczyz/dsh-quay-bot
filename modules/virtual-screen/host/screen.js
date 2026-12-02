@@ -1759,6 +1759,11 @@ export class ScreenBridge {
     if (data?.ws_stream_url && data.ws_stream_url.startsWith('/')) {
       data.gateway_ws_url = `${this.gatewayUrl}${data.ws_stream_url}`
     }
+    // 独立接管窗口地址：网关自带的轻量画布查看器（xvfb 无 VNC 后端同样可用），
+    // 使用 human 接管 token 鉴权；顶层新窗口直接打开它即可，无需在 DSH 内嵌画面。
+    if (data?.token) {
+      data.gateway_viewer_url = `${this.gatewayUrl}/viewer/${encodeURIComponent(botId)}?token=${encodeURIComponent(data.token)}`
+    }
     return data
   }
 

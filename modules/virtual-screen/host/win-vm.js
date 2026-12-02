@@ -910,6 +910,17 @@ export class WinVmManager {
     this.#idleReclaimSec = Number.isFinite(idleReclaimSec) && idleReclaimSec >= 5 ? idleReclaimSec : 15
     this.#idleStopSec = Number.isFinite(idleStopSec) && idleStopSec >= 30 ? idleStopSec : 300
     this.#platformInfo = platformInfo || detectWinVmSupport({ distro: this.#distro, runWslSync })
+    // Self-heal for legacy inbox WSL: UTF-16 CLI output can make detection mis-read an
+    // already-imported WSL1 distro as needs_wsl_update/needs_wsl_install. Probe the distro
+    // directly; if it runs, treat the backend as ready in WSL1 compatibility mode.
+    if (os.platform() === 'win32' && (!this.#platformInfo.supported || this.#platformInfo.status === 'needs_wsl_update' || this.#platformInfo.status === 'needs_wsl_install')) {
+      try {
+        const _probe = runWslSync(['-d', this.#distro, '-u', 'root', '--', 'true'], { timeoutMs: 8000 })
+        if (_probe && _probe.ok) {
+          this.#platformInfo = { ...this.#platformInfo, isWin: true, supported: true, status: 'ready', distroImported: true, distroState: 'Running', wslRuntimeVersion: 1, reason: '', fixHint: '' }
+        }
+      } catch { /* keep original detection */ }
+    }
   }
 
   platformInfo({ refresh = false } = {}) {

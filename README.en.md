@@ -382,7 +382,7 @@ Capacity rule of thumb: the binding constraints are PIDs, the WS port range and 
 - **BotScreen is single-host**: lifecycle is already funneled through `ScreenWorker`, but cross-host scheduling needs the worker abstracted into a remote executor.
 - **No screenshots while frozen**: the X server is paused in-kernel; the console keeps showing the last frame for `FROZEN` screens.
 - **`screen_type` relies on the clipboard**: target apps must support `ctrl+v` (browsers, GTK and Qt all do); terminals need `paste_key="shift+Insert"`.
-- **Embedded live control is limited**: KasmVNC's VDI detection interferes; real takeover uses the console's top-level window while embedding stays read-only.
+- **Browser-style multi-tab workspace**: the Bot page has a browser-like tab strip — Bot chat, group room, settings and virtual screens each open as a tab you can switch between and close, with a `+` to open a new one (pick a Bot / group / settings). Clicking "Take over" opens that Bot's screen as an inline "Screen" tab (using the gateway canvas viewer, so it works even on the xvfb microVM without VNC; click/drag/scroll/type directly). The tab header also offers "Pop out" to hand it to the system browser as a separate window. Closing the "Screen" tab releases control back to the Bot.
 - **The Xvfb backend is 24-bit**: translucent rounded docks need 32-bit depth, i.e. the KasmVNC backend.
 - **Protocol alignment**: currently aligned with DSH `0.2.2-rc.3` Typert / projection schemas; there is no runtime negotiation, so server upgrades may need adapter work.
 - **Image input** requires the model to declare `image` in `inputModalities`; otherwise the message is refused before enqueue.

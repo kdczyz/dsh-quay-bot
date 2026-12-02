@@ -2266,6 +2266,36 @@ async def vnc_page(bot_id: str, page: str, token: Optional[str] = Query(default=
     return FileResponse(target)
 
 
+_VIEWER_TEMPLATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "viewer.html")
+
+
+@app.get("/viewer/{bot_id}")
+async def screen_viewer(bot_id: str, token: str = Query(default="")) -> HTMLResponse:
+    """独立接管窗口用的轻量画布查看器。
+
+    KasmVNC / noVNC 依赖 VNC 后端；macOS / Windows 微虚拟机走 xvfb 后端并无 VNC，
+    因此这里直接复用 `/ws/screens/<bot>/stream` 增量帧流 + 人类键鼠上行，用 human
+    接管 token 鉴权，不依赖管理员 token、不依赖 KasmVNC，可被任意浏览器独立打开。
+    """
+    if not registry().check_human_token(bot_id, token):
+        return HTMLResponse(
+            "<h1>401</h1><p>无效或过期的接管令牌，请从控制台重新点击「接管」。</p>",
+            status_code=401,
+        )
+    try:
+        with open(_VIEWER_TEMPLATE_PATH, encoding="utf-8") as fh:
+            html = fh.read()
+    except OSError as exc:  # noqa: BLE001
+        raise HTTPException(500, f"viewer template unavailable: {exc}")
+    html = html.replace("__BOT_ID__", json.dumps(bot_id)).replace("__TAKEOVER_TOKEN__", json.dumps(token))
+    response = HTMLResponse(html, headers={"Cache-Control": "no-store"})
+    # 同源 /ws 也能用 Cookie 鉴权；token 到期前可一直使用
+    response.set_cookie(
+        f"botscreen_human_{bot_id}", token, path="/", httponly=True, samesite="lax", max_age=3600
+    )
+    return response
+
+
 _mount_static()
 
 

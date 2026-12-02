@@ -1130,6 +1130,7 @@ function gatewayPathAllowed(pathname, method = 'GET') {
   if (pathname === '/healthz') return true
   if (/^\/ws\/screens\/[\w.-]+\/stream$/.test(pathname)) return true
   if (/^\/api\/screens\/[\w.-]+\/(stream|preview)$/.test(pathname)) return true
+  if (/^\/viewer\/[\w.-]+$/.test(pathname)) return method === 'GET'
   if (/^\/api\/screens\/[\w.-]+$/.test(pathname)) return method === 'GET'
   return false
 }

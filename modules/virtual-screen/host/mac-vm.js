@@ -521,6 +521,24 @@ export class MacVmManager {
     if (this.#explicitVmBin && existsSync(this.#explicitVmBin)) {
       return this.#explicitVmBin
     }
+    // macOS: prefer the runner cached under the user data dir (~/.dsh/botmode/vm/bin).
+    // A freshly (re)created inode inside a Gatekeeper-quarantined workspace
+    // (e.g. re-extracted/updated plugin bundle) can carry an untrusted
+    // com.apple.provenance that makes the Virtualization.framework binary hang
+    // silently at exec — healthz never comes up and boot times out. The cached
+    // runner lives in the user data dir with a stable, already-trusted inode,
+    // so it is immune to plugin reinstalls. Fall back to the bundled copy when
+    // no valid cached runner exists.
+    if (os.platform() === 'darwin') {
+      const cached = join(this.#vmRoot, 'bin', 'dsh-botvm')
+      const marker = join(this.#vmRoot, 'bin', '.runner.json')
+      if (existsSync(cached) && existsSync(marker)) {
+        try {
+          const meta = JSON.parse(readFileSync(marker, 'utf8'))
+          if (meta?.minVersion === REQUIRED_RUNNER_VERSION) return cached
+        } catch { /* stale or unreadable -> fall through to bundled */ }
+      }
+    }
     const bundledCandidates = [
       join(this.#pluginRoot, 'bin', 'darwin-universal', 'dsh-botvm'),
       join(this.#pluginRoot, 'bin', `darwin-${this.#platformInfo.arch}`, 'dsh-botvm'),

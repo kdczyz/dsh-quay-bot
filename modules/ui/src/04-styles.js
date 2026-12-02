@@ -1179,6 +1179,36 @@
       .bm-rail-tabs { height: 48px; border-bottom: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
       .bm-rail-tab[data-active='true'] { color: var(--dsw-alias-state-business-primary, var(--dsw-alias-label-primary)); }
       .bm-rail-tab[data-active='true']::after { background: var(--dsw-alias-state-business-primary, #3964FE); }
+
+      /* 浏览器式多标签（Hermes 风格） */
+      .bm-tabbar { display: flex; align-items: center; padding: 6px 8px 0; flex: 0 0 auto; position: relative;
+        border-bottom: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, #2a2a31));
+        background: var(--dsw-alias-bg-base, #131317); }
+      .bm-tabbar-strip { display: flex; align-items: flex-end; gap: 4px; overflow-x: auto; flex: 1 1 auto; scrollbar-width: thin; }
+      .bm-tab { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px 0 10px; border-radius: 8px 8px 0 0;
+        border: 0.5px solid transparent; border-bottom: none; color: var(--dsw-alias-label-secondary); cursor: pointer;
+        font-size: 12.5px; max-width: 220px; user-select: none; }
+      .bm-tab:hover { background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-tab[data-active='true'] { background: var(--dsw-alias-bg-raised, var(--dsw-alias-bg-base));
+        color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2, #2a2a31); }
+      .bm-tab-ic { width: 10px; height: 10px; border-radius: 3px; background: var(--dsw-alias-state-business-primary, #3964FE); flex: 0 0 auto; }
+      .bm-tab-ic[data-kind='screen'] { background: #22c55e; }
+      .bm-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-tab-close { border: none; background: transparent; color: inherit; opacity: .55; cursor: pointer; font-size: 14px;
+        line-height: 1; padding: 0 2px; border-radius: 4px; }
+      .bm-tab-close:hover { opacity: 1; background: rgba(127,127,127,.22); }
+      .bm-tabbar-tail { position: relative; display: flex; align-items: center; padding: 0 4px; }
+      .bm-tab-add { width: 28px; height: 28px; border-radius: 7px; border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31);
+        background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; font-size: 17px; line-height: 1; }
+      .bm-tab-add:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+      .bm-tab-picker { position: absolute; top: 34px; right: 0; z-index: 50; min-width: 180px; max-height: 320px; overflow: auto;
+        background: var(--dsw-alias-card-fill, #17171c); border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31);
+        border-radius: 10px; padding: 6px; box-shadow: 0 12px 32px rgba(0,0,0,.45); display: flex; flex-direction: column; gap: 2px; }
+      .bm-tab-pick { text-align: left; border: none; background: transparent; color: var(--dsw-alias-label-primary);
+        padding: 8px 10px; border-radius: 7px; cursor: pointer; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .bm-tab-pick:hover { background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-screen-tab-inline .bm-modal-head { border-radius: 0; }
+      .bm-screen-tab-inline .bm-modal-stage { max-height: none; flex: 1 1 auto; min-height: 0; }
       ${REMOTE_CSS}
     `
 

@@ -507,6 +507,19 @@ window.__ModuleLoader__.load({
         'screen.thaw': 'Wake →',
         'screen.freeze': 'Freeze',
         'screen.takeover': 'Take over',
+        'screen.takeoverOpening': 'Opening the takeover window for',
+        'screen.takeoverOpenedExternal': 'Opened the takeover screen in a separate window (your system browser). Closing that window automatically hands control back to the Bot (within a few seconds).',
+        'screen.takeoverFailed': 'Takeover failed',
+        'screen.takeoverExternalBlocked': 'Could not auto-open a separate window. Open it with the link below.',
+        'screen.takeoverExternalUnavailable': 'The VNC address is not reachable from this page, so a separate window cannot be opened.',
+        'screen.openInNewWindow': 'Open in new window',
+        'screen.copyLink': 'Copy link',
+        'screen.copied': 'Link copied',
+        'tabs.new': 'New tab',
+        'screen.tabLabel': 'Screen',
+        'screen.popout': 'Pop out',
+        'screen.tabCloseRelease': 'Hand back & close',
+        'screen.tabHint': 'Click, drag, scroll or type directly on the screen. Closing this tab hands control back to the Bot.',
         'screen.shrinkRelease': 'Shrink & hand back',
         'screen.release': 'Hand back',
         'screen.brake': 'Brake',
@@ -1130,6 +1143,19 @@ window.__ModuleLoader__.load({
         'screen.thaw': '唤醒 →',
         'screen.freeze': '冻结',
         'screen.takeover': '接管',
+        'screen.takeoverOpening': '正在打开接管窗口：',
+        'screen.takeoverOpenedExternal': '已在独立新窗口（系统浏览器）打开接管屏，关闭该窗口后会自动归还控制权给 Bot（数秒内）。',
+        'screen.takeoverFailed': '接管失败',
+        'screen.takeoverExternalBlocked': '无法自动打开独立窗口，请点下方链接在新窗口打开。',
+        'screen.takeoverExternalUnavailable': '当前页面无法直连 VNC 地址，无法打开独立窗口。',
+        'screen.openInNewWindow': '在新窗口打开',
+        'screen.copyLink': '复制链接',
+        'screen.copied': '链接已复制',
+        'tabs.new': '新建标签页',
+        'screen.tabLabel': '屏幕',
+        'screen.popout': '弹出独立窗口',
+        'screen.tabCloseRelease': '归还并关闭',
+        'screen.tabHint': '可直接点击、拖拽、滚轮或键入操作虚拟屏；关闭此标签页即归还控制权给 Bot。',
         'screen.shrinkRelease': '缩小归还',
         'screen.release': '交还',
         'screen.brake': '制动',
@@ -2585,9 +2611,102 @@ window.__ModuleLoader__.load({
       .bm-rail-tabs { height: 48px; border-bottom: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
       .bm-rail-tab[data-active='true'] { color: var(--dsw-alias-state-business-primary, var(--dsw-alias-label-primary)); }
       .bm-rail-tab[data-active='true']::after { background: var(--dsw-alias-state-business-primary, #3964FE); }
+
+      /* 浏览器式多标签（Hermes 风格） */
+      .bm-tabbar { display: flex; align-items: center; padding: 6px 8px 0; flex: 0 0 auto; position: relative;
+        border-bottom: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, #2a2a31));
+        background: var(--dsw-alias-bg-base, #131317); }
+      .bm-tabbar-strip { display: flex; align-items: flex-end; gap: 4px; overflow-x: auto; flex: 1 1 auto; scrollbar-width: thin; }
+      .bm-tab { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px 0 10px; border-radius: 8px 8px 0 0;
+        border: 0.5px solid transparent; border-bottom: none; color: var(--dsw-alias-label-secondary); cursor: pointer;
+        font-size: 12.5px; max-width: 220px; user-select: none; }
+      .bm-tab:hover { background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-tab[data-active='true'] { background: var(--dsw-alias-bg-raised, var(--dsw-alias-bg-base));
+        color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2, #2a2a31); }
+      .bm-tab-ic { width: 10px; height: 10px; border-radius: 3px; background: var(--dsw-alias-state-business-primary, #3964FE); flex: 0 0 auto; }
+      .bm-tab-ic[data-kind='screen'] { background: #22c55e; }
+      .bm-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-tab-close { border: none; background: transparent; color: inherit; opacity: .55; cursor: pointer; font-size: 14px;
+        line-height: 1; padding: 0 2px; border-radius: 4px; }
+      .bm-tab-close:hover { opacity: 1; background: rgba(127,127,127,.22); }
+      .bm-tabbar-tail { position: relative; display: flex; align-items: center; padding: 0 4px; }
+      .bm-tab-add { width: 28px; height: 28px; border-radius: 7px; border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31);
+        background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; font-size: 17px; line-height: 1; }
+      .bm-tab-add:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+      .bm-tab-picker { position: absolute; top: 34px; right: 0; z-index: 50; min-width: 180px; max-height: 320px; overflow: auto;
+        background: var(--dsw-alias-card-fill, #17171c); border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31);
+        border-radius: 10px; padding: 6px; box-shadow: 0 12px 32px rgba(0,0,0,.45); display: flex; flex-direction: column; gap: 2px; }
+      .bm-tab-pick { text-align: left; border: none; background: transparent; color: var(--dsw-alias-label-primary);
+        padding: 8px 10px; border-radius: 7px; cursor: pointer; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .bm-tab-pick:hover { background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-screen-tab-inline .bm-modal-head { border-radius: 0; }
+      .bm-screen-tab-inline .bm-modal-stage { max-height: none; flex: 1 1 auto; min-height: 0; }
       ${REMOTE_CSS}
     `
 
+const DS_THEME_CSS = `
+      /* ================= DeepSeek frontend restyle for Bot mode ================= */
+      /* Brand header ----------------------------------------------------------- */
+      .bm-ds-brand { display: flex; align-items: center; gap: 9px; min-height: 38px;
+        padding: 4px 6px 6px; color: var(--dsw-alias-label-primary); user-select: none; }
+      .bm-ds-brand-mark { width: 25px; height: 19px; flex: none; display: inline-block;
+        background-repeat: no-repeat; background-position: center; background-size: contain;
+        background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2023.16%2017.04%22%20fill%3D%22%234d6bfe%22%3E%3Cpath%20d%3D%22M22.9168%201.43018C22.6713%201.31018%2022.5658%201.53918%2022.4223%201.65519C22.3733%201.69269%2022.3318%201.74169%2022.2903%201.78669C21.9317%202.1697%2021.5127%202.42121%2020.9657%202.39121C20.1657%202.34621%2019.4827%202.59771%2018.8787%203.20973C18.7502%202.45521%2018.3236%202.0047%2017.6746%201.71569C17.3351%201.56568%2016.9916%201.41518%2016.7536%201.08867C16.5876%200.856163%2016.5421%200.597155%2016.4591%200.341647C16.4061%200.187643%2016.3536%200.0301382%2016.1761%200.00363739C15.9836%20-0.0263635%2015.9081%200.135141%2015.8326%200.270145C15.5306%200.822162%2015.4136%201.43018%2015.4251%202.0462C15.4516%203.43174%2016.0366%204.53527%2017.1991%205.3203C17.3311%205.4103%2017.3651%205.5003%2017.3236%205.63181C17.2441%205.90231%2017.1501%206.16482%2017.0671%206.43533C17.0141%206.60784%2016.9351%206.64584%2016.7501%206.57033C16.1121%206.30383%2015.5611%205.90931%2015.074%205.4328C14.2475%204.63328%2013.5%203.75075%2012.568%203.05973C12.349%202.89822%2012.13%202.74822%2011.9034%202.60522C10.9524%201.68169%2012.028%200.923165%2012.277%200.833162C12.5375%200.739159%2012.3675%200.41615%2011.5259%200.42015C10.6844%200.42365%209.91439%200.705658%208.93286%201.08117C8.78935%201.13767%208.63835%201.17867%208.48384%201.21267C7.59332%201.04367%206.66829%201.00617%205.70226%201.11517C3.88321%201.31768%202.43016%202.1777%201.36213%203.64575C0.0790928%205.4103%20-0.222916%207.41536%200.146595%209.50642C0.535106%2011.7105%201.66014%2013.535%203.38869%2014.9616C5.18125%2016.4406%207.24581%2017.1657%209.60138%2017.0266C11.0319%2016.9441%2012.6245%2016.7526%2014.421%2015.2321C14.874%2015.4576%2015.3496%2015.5476%2016.1381%2015.6151C16.7456%2015.6716%2017.3306%2015.5851%2017.7836%2015.4911C18.4931%2015.3411%2018.4441%2014.6841%2018.1876%2014.5636C16.1081%2013.595%2016.5646%2013.9891%2016.1496%2013.67C17.2061%2012.42%2018.8202%2010.1979%2019.3182%207.17235C19.3672%206.83834%2019.4297%206.36783%2019.4222%206.09732C19.4182%205.93231%2019.4562%205.86831%2019.6447%205.84931C20.1657%205.78931%2020.6712%205.64681%2021.1357%205.3913C22.4833%204.65528%2023.0268%203.44624%2023.1548%201.9972C23.1738%201.77569%2023.1508%201.54668%2022.9168%201.43018ZM11.1749%2014.4736C9.15936%2012.889%208.18184%2012.3675%207.77832%2012.39C7.40081%2012.4125%207.46881%2012.8445%207.55182%2013.126C7.63882%2013.404%207.75182%2013.5955%207.91033%2013.8396C8.01983%2014.0011%208.09533%2014.2411%207.80083%2014.4216C7.15181%2014.8231%206.02327%2014.2866%205.97027%2014.2601C4.65673%2013.4865%203.5587%2012.4655%202.78467%2011.069C2.03715%209.72493%201.60314%208.28289%201.53164%206.74384C1.51264%206.37233%201.62214%206.24082%201.99215%206.17332C2.47916%206.08332%202.98118%206.06432%203.46769%206.13582C5.52476%206.43633%207.27581%207.35586%208.74385%208.8129C9.58188%209.64243%2010.2159%2010.634%2010.8689%2011.6025C11.5634%2012.631%2012.3105%2013.611%2013.262%2014.4146C13.598%2014.6961%2013.866%2014.9101%2014.1225%2015.0681C13.349%2015.1546%2012.058%2015.1731%2011.1749%2014.4746L11.1749%2014.4736ZM12.141%208.25988C12.141%208.09488%2012.273%207.96338%2012.439%207.96338C12.4765%207.96338%2012.5105%207.97088%2012.541%207.98188C12.5825%207.99688%2012.6205%208.01938%2012.6505%208.05338C12.7035%208.10588%2012.7335%208.18088%2012.7335%208.25988C12.7335%208.42489%2012.6015%208.55639%2012.4355%208.55639C12.2695%208.55639%2012.141%208.42489%2012.141%208.25988ZM15.1415%209.79893C14.949%209.87793%2014.7565%209.94544%2014.5715%209.95294C14.2845%209.96794%2013.9715%209.85143%2013.8015%209.70893C13.5375%209.48742%2013.3485%209.36342%2013.2695%208.97691C13.2355%208.8119%2013.2545%208.55639%2013.2845%208.40989C13.3525%208.09438%2013.277%207.89187%2013.0545%207.70787C12.8735%207.55786%2012.643%207.51636%2012.39%207.51636C12.2955%207.51636%2012.209%207.47486%2012.1445%207.44136C12.039%207.38886%2011.9519%207.25735%2012.035%207.09585C12.0615%207.04335%2012.19%206.91584%2012.22%206.89334C12.5635%206.69784%2012.9595%206.76184%2013.326%206.90834C13.6655%207.04735%2013.9225%207.30236%2014.292%207.66287C14.6695%208.09838%2014.7375%208.21838%2014.9525%208.54539C15.1225%208.8009%2015.277%209.06341%2015.3831%209.36392C15.4471%209.55142%2015.3641%209.70493%2015.1415%209.79893Z%22%2F%3E%3C%2Fsvg%3E"); }
+      .bm-ds-brand-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+      .bm-ds-brand-word { font-size: 17px; line-height: 22px; font-weight: 700; letter-spacing: -0.02em; }
+      .bm-ds-brand-tag { font-size: 9px; line-height: 15px; font-weight: 700; letter-spacing: .08em;
+        padding: 0 6px; border-radius: 4px; color: var(--dsw-alias-brand-primary, #4d6bfe);
+        background: color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 12%, transparent);
+        border: 0.5px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 32%, transparent); }
+      .bm-pane .bm-pane-head { min-height: 40px; padding: 2px 4px 2px 6px; }
+      .bm-pane[data-collapsed='true'] .bm-pane-head { flex-direction: column; gap: 8px;
+        justify-content: flex-start; padding-top: 12px; }
+      .bm-pane[data-collapsed='true'] .bm-ds-brand { padding: 0; }
+      .bm-pane[data-collapsed='true'] .bm-ds-brand-name { display: none; }
+
+      /* Left sidebar surface + pill action ----------------------------------- */
+      .bm-page-split { background: var(--dsw-alias-bg-base); }
+      .bm-pane { background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
+        border-right: 0.5px solid var(--dsw-alias-border-l2);
+        transition: width 220ms var(--ds-ease-in-out, ease), padding 220ms var(--ds-ease-in-out, ease); }
+      .bm-new-bot-btn { height: 40px; border-radius: 10px; font-weight: 500;
+        background: var(--dsw-alias-button-elevated-fill, var(--dsw-alias-bg-layer-2));
+        border-color: transparent; box-shadow: none; }
+      .bm-new-bot-btn:hover { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-interactive-bg-hover)); }
+      .bm-pane .bm-search { border-radius: 8px; }
+      .bm-pane .bm-section { font-size: 12px; font-weight: 500; color: var(--dsw-alias-label-tertiary);
+        padding: 14px 10px 4px; letter-spacing: 0; }
+      .bm-frow, .bm-grow { border-radius: 9px; }
+      .bm-frow[data-active='true'], .bm-grow[data-active='true'] {
+        background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-pane .bm-frow-name, .bm-grow-name { font-weight: 500; }
+      .bm-pane-foot { border-top: 0.5px solid var(--dsw-alias-border-l2); }
+      /* Collapsed rail: icons settle in with a short slide/fade */
+      .bm-pane[data-collapsed='true'] .bm-pane-rail-btn { animation: bm-rail-in 180ms var(--ds-ease-in-out, ease) backwards; }
+      @keyframes bm-rail-in { from { opacity: 0; transform: translateX(-8px); } }
+
+      /* Right rail: slide-in + polished cards -------------------------------- */
+      .bm-right-rail { animation: bm-rail-slide 240ms var(--ds-ease-in-out, ease); }
+      @keyframes bm-rail-slide { from { opacity: 0; transform: translateX(18px); } }
+      .bm-rail-tabs { height: 48px; padding: 0 16px; gap: 18px; }
+      .bm-rail-tab { font-size: 13px; }
+      .bm-rail-body { padding: 14px; gap: 16px; }
+      .bm-screen-card { border-radius: 12px; }
+      .bm-right-rail .bm-rcard, .bm-right-rail .bm-screen-card {
+        box-shadow: var(--dsw-elevation-soft, 0 1px 3px rgba(0,0,0,0.05)); }
+
+      /* Center chat: DeepSeek message flow ----------------------------------- */
+      .bm-chat-dm .bm-chat-head { min-height: 52px; }
+      .bm-chat-dm .bm-chat-title .bm-name { font-size: 15px; font-weight: 600; }
+      .bm-chat-hero-title { font-size: 24px; font-weight: 700; }
+      .bm-chat-dm .bm-msg-user { border-radius: 18px 18px 6px 18px; }
+      .bm-chat-dm .bm-assistant-text { line-height: calc(26px + var(--dsh-content-font-delta, 0px)); }
+      .bm-chat-dm .bm-md-heading { font-size: 1.15em; font-weight: 700; }
+      .bm-chat-dm .bm-code { border-radius: 10px; }
+      .bm-chat-dm .bm-code pre { line-height: 19px; }
+      .bm-compose-seat .bm-compose, .bm-compose-wrap .bm-compose { border-radius: 18px; }
+      .bm-send-btn { color: var(--dsw-alias-label-primary-inverted, #fff); }
+    `
     return {
       inject: ['slots', 'layout', 'locale', 'sessions', 'uiWorkspace'],
       apply(ctx) {
@@ -8543,6 +8662,9 @@ window.__ModuleLoader__.load({
         function ScreenTakeoverModal(props) {
           const t = useT()
           const { modal, screen, onCommand, onScreenInput, onClose } = props
+          const inline = props.inline === true
+          const popoutUrl = props.popoutUrl || ''
+          const onPopout = props.onPopout
           const [textInput, setTextInput] = useState('')
           // 实时键盘：输入框不做受控状态（每次按键都重渲染 canvas 太贵），
           // 用 ref 读值 + 增量差分直接上屏，不需要“发送”这一步。
@@ -8578,7 +8700,8 @@ window.__ModuleLoader__.load({
             if (!force && node.__surfKey === surfKey && node.__sx > 0 && node.__sy > 0) return
             const stage = node.parentElement
             const availW = Math.max(160, (stage && stage.clientWidth) || window.innerWidth || srcW)
-            const availH = Math.max(120, Math.round(window.innerHeight * 0.74))
+            // 内嵌到标签页时按舞台容器高度自适应；弹窗模式保留原来的 74% 视口高度。
+            const availH = Math.max(120, Math.round(inline ? ((stage && stage.clientHeight) || window.innerHeight * 0.7) : window.innerHeight * 0.74))
             const cssW = Math.max(160, Math.min(availW, availH * (srcW / srcH)) * zoom)
             const cssH = cssW * (srcH / srcW)
             const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1))
@@ -9218,9 +9341,13 @@ window.__ModuleLoader__.load({
                 const sameOriginProxyUrl = `${proto}://${location.host}/gw${path}${suffix}`
                 const directUrl = `${directProto}://${u.host}${path}${suffix}`
                 const pageIsLoopback = isLoopbackHost(location.hostname)
+                  // DSH 桌面壳（dsh-app://）本身跑在网关同机，可直连回环 ws，无需 /gw。
+                  || location.protocol === 'dsh-app:'
+                  || Boolean(typeof window !== 'undefined' && window.dshDesktop && window.dshDesktop.fileActions)
                 const targetIsLoopback = isLoopbackHost(u.hostname)
-                // 本机 HTTP 页面访问本机回环网关：优先零跳直连 ws://127.0.0.1:6200（跳过 DSH 3080 上根本不存在的 /gw）
-                if (pageIsLoopback && targetIsLoopback && (location.protocol === 'http:' || directProto === 'wss')) {
+                // 本机回环页 / DSH 桌面壳访问本机回环网关：优先零跳直连 ws://127.0.0.1:6200
+                if (pageIsLoopback && targetIsLoopback
+                  && (location.protocol === 'http:' || location.protocol === 'dsh-app:' || location.protocol === 'file:' || directProto === 'wss')) {
                   list.push(directUrl)
                 }
                 // 隧道/反代或非回环场景尝试同源 /gw 转发
@@ -9672,6 +9799,88 @@ window.__ModuleLoader__.load({
             if (node && size.w > 0) applySurfaceSize(node, size.w, size.h, true)
           }
 
+          const canvasEl = h('canvas', {
+            ref: canvasRef,
+            className: 'bm-modal-canvas',
+            width: screenSizeRef.current.w,
+            height: screenSizeRef.current.h,
+            tabIndex: 0,
+            'aria-label': modal.botId,
+            onPointerDown: handlePointerDown,
+            onPointerMove: handlePointerMove,
+            onPointerUp: finishPointer,
+            onPointerCancel: finishPointer,
+            onLostPointerCapture: finishPointer,
+            onContextMenu: (e) => { e.preventDefault() },
+            onWheel: (e) => {
+              e.preventDefault()
+              const pos = mapRatio(e)
+              if (!pos) return
+              const clicks = e.deltaY > 0 ? 3 : -3
+              void sendInput({ kind: 'scroll', rx: pos.rx, ry: pos.ry, x: pos.x, y: pos.y, clicks })
+            },
+            onKeyDown: handleKeyDown,
+          })
+          const hudEl = h('div', { className: 'bm-screen-hud' },
+            h('span', { className: 'bm-screen-hud-chip' },
+              `${t('screen.hudFps')} `, h('strong', null, `${hud.fps || '—'}${fpsCap ? ` / ${fpsCap}` : ''}`)),
+            h('span', { className: 'bm-screen-hud-chip', 'data-warn': hud.latency > 600 ? '1' : '0' },
+              `${t('screen.hudLatency')} `, h('strong', null, hud.latency ? `${hud.latency}ms` : '—'), ` ${t('screen.hudTarget')}`))
+          const barEl = h('form', { className: 'bm-modal-bar', onSubmit: (e) => { e.preventDefault() } },
+            h('input', {
+              className: 'bm-help-note',
+              ref: keyboardRef,
+              placeholder: t('screen.typeLivePlaceholder'),
+              autocomplete: 'off',
+              autocapitalize: 'off',
+              spellCheck: false,
+              enterKeyHint: 'send',
+              onInput: (e) => { if (!composingRef.current) void flushTypedText(e.target.value) },
+              onCompositionStart: () => { composingRef.current = true },
+              onCompositionEnd: (e) => { composingRef.current = false; void flushTypedText(e.target.value) },
+              onKeyDown: (e) => {
+                if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); pressEnterAndClear() }
+              },
+            }),
+            h('button', { type: 'button', className: 'bm-btn small primary', onClick: focusKeyboard }, t('screen.typeKeyboard')),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: pressEnterAndClear }, 'Enter'),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom((zoomRef.current || 1) - 0.5) }, '−'),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom((zoomRef.current || 1) + 0.5) }, '＋'),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom(1) }, '适应'),
+            ['Return', 'Tab', 'Escape', 'BackSpace', 'ctrl+l', 'ctrl+r'].map(combo => h('button', {
+              key: combo,
+              type: 'button',
+              className: 'bm-btn small',
+              onClick: () => void sendInput({ kind: 'key', combo }),
+            }, combo)),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'chrome' }) }, t('screen.browser')),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'terminal' }) }, t('screen.terminal')),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'files' }) }, t('screen.filesApp')))
+          const errEl = err ? h('div', { className: 'bm-error', style: { margin: '0 14px 8px' } }, err) : null
+
+          if (inline) {
+            // 内嵌到“屏幕”标签页：不再用遮罩弹层，直接铺满标签内容区。
+            return h('div', {
+              className: 'bm-screen-tab-inline',
+              style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0, height: '100%' },
+            },
+            h('div', { className: 'bm-modal-head' },
+              h('span', { className: 'bm-screen-dot', 'data-state': (screen && screen.state) || 'HUMAN_TAKEOVER' }),
+              h('strong', { style: { fontSize: '13px' } }, `${modal.botName || modal.botId} · ${t('screen.takeoverState')}`),
+              modal.reason
+                ? h('span', { className: 'bm-muted', style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, modal.reason)
+                : h('span', { style: { flex: 1 } }),
+              popoutUrl
+                ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => { try { if (onPopout) onPopout(popoutUrl) } catch (_e) { /* ignore */ } } }, t('screen.popout'))
+                : null,
+              h('button', { type: 'button', className: 'bm-btn small primary', onClick: () => { try { if (onClose) onClose() } catch (_e) { /* ignore */ } } }, t('screen.tabCloseRelease'))),
+            h('div', { className: 'bm-modal-stage', style: { flex: '1 1 auto', minHeight: 0 } }, canvasEl, hudEl),
+            barEl,
+            errEl,
+            h('div', { className: 'bm-modal-foot' },
+              h('span', { className: 'bm-muted', style: { marginRight: 'auto' } }, t('screen.tabHint'))))
+          }
+
           return h('div', { className: 'bm-modal-backdrop', onClick: (e) => { if (e.target === e.currentTarget) void shrinkAndRelease() } },
             h('div', { className: 'bm-modal' },
               h('div', { className: 'bm-modal-head' },
@@ -9696,65 +9905,9 @@ window.__ModuleLoader__.load({
                   }, t('screen.openVnc'))
                 })(),
                 h('button', { type: 'button', className: 'bm-btn small primary', disabled: busy, onClick: () => void shrinkAndRelease() }, `⤡ ${t('screen.shrinkRelease')}`)),
-              h('div', { className: 'bm-modal-stage' },
-                h('canvas', {
-                  ref: canvasRef,
-                  className: 'bm-modal-canvas',
-                  width: screenSizeRef.current.w,
-                  height: screenSizeRef.current.h,
-                  tabIndex: 0,
-                  'aria-label': modal.botId,
-                  onPointerDown: handlePointerDown,
-                  onPointerMove: handlePointerMove,
-                  onPointerUp: finishPointer,
-                  onPointerCancel: finishPointer,
-                  onLostPointerCapture: finishPointer,
-                  onContextMenu: (e) => { e.preventDefault() },
-                  onWheel: (e) => {
-                    e.preventDefault()
-                    const pos = mapRatio(e)
-                    if (!pos) return
-                    const clicks = e.deltaY > 0 ? 3 : -3
-                    void sendInput({ kind: 'scroll', rx: pos.rx, ry: pos.ry, x: pos.x, y: pos.y, clicks })
-                  },
-                  onKeyDown: handleKeyDown,
-                }),
-                h('div', { className: 'bm-screen-hud' },
-                  h('span', { className: 'bm-screen-hud-chip' },
-                    `${t('screen.hudFps')} `, h('strong', null, `${hud.fps || '—'}${fpsCap ? ` / ${fpsCap}` : ''}`)),
-                  h('span', { className: 'bm-screen-hud-chip', 'data-warn': hud.latency > 600 ? '1' : '0' },
-                    `${t('screen.hudLatency')} `, h('strong', null, hud.latency ? `${hud.latency}ms` : '—'), ` ${t('screen.hudTarget')}`))),
-              h('form', { className: 'bm-modal-bar', onSubmit: (e) => { e.preventDefault() } },
-                h('input', {
-                  className: 'bm-help-note',
-                  ref: keyboardRef,
-                  placeholder: t('screen.typeLivePlaceholder'),
-                  autocomplete: 'off',
-                  autocapitalize: 'off',
-                  spellCheck: false,
-                  enterKeyHint: 'send',
-                  onInput: (e) => { if (!composingRef.current) void flushTypedText(e.target.value) },
-                  onCompositionStart: () => { composingRef.current = true },
-                  onCompositionEnd: (e) => { composingRef.current = false; void flushTypedText(e.target.value) },
-                  onKeyDown: (e) => {
-                    if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); pressEnterAndClear() }
-                  },
-                }),
-                h('button', { type: 'button', className: 'bm-btn small primary', onClick: focusKeyboard }, t('screen.typeKeyboard')),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: pressEnterAndClear }, 'Enter'),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom((zoomRef.current || 1) - 0.5) }, '−'),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom((zoomRef.current || 1) + 0.5) }, '＋'),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom(1) }, '适应'),
-                ['Return', 'Tab', 'Escape', 'BackSpace', 'ctrl+l', 'ctrl+r'].map(combo => h('button', {
-                  key: combo,
-                  type: 'button',
-                  className: 'bm-btn small',
-                  onClick: () => void sendInput({ kind: 'key', combo }),
-                }, combo)),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'chrome' }) }, t('screen.browser')),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'terminal' }) }, t('screen.terminal')),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'files' }) }, t('screen.filesApp'))),
-              err ? h('div', { className: 'bm-error', style: { margin: '0 14px 8px' } }, err) : null,
+              h('div', { className: 'bm-modal-stage' }, canvasEl, hudEl),
+              barEl,
+              errEl,
               h('div', { className: 'bm-modal-foot' },
                 h('span', { className: 'bm-muted', style: { marginRight: 'auto' } }, t('screen.modalHint')),
                 h('input', {
@@ -10658,13 +10811,38 @@ window.__ModuleLoader__.load({
           const lang = useLang()
           const activeLang = (lang && lang.active) || 'en'
           const [form, setForm] = useState(null)
-          const [selection, setSelection] = useState(null)
+          // 浏览器式多标签：每个标签是一个独立“页面”（会话 / 群聊 / 设置 / 屏幕）。
+          const [tabs, setTabs] = useState([])
+          const [activeTabId, setActiveTabId] = useState('')
+          const [tabPickerOpen, setTabPickerOpen] = useState(false)
+          const tabSeqRef = useRef(0)
+          const didInitTabRef = useRef(false)
           const [query, setQuery] = useState('')
           const [railOpen, setRailOpen] = useState(true)
           const [paneCollapsed, setPaneCollapsed] = useState(() => {
             try { return window.localStorage.getItem('botmode.paneCollapsed') === '1' } catch (_err) { return false }
           })
           const [takeoverModal, setTakeoverModal] = useState(null)
+          const [takeoverNotice, setTakeoverNotice] = useState(null)
+          const takeoverWindowRef = useRef(null)
+          const takeoverWatchRef = useRef(null)
+          const takeoverNoticeTimer = useRef(null)
+          const showTakeoverNotice = (notice) => {
+            if (takeoverNoticeTimer.current) {
+              window.clearTimeout(takeoverNoticeTimer.current)
+              takeoverNoticeTimer.current = null
+            }
+            setTakeoverNotice(notice)
+            if (notice && notice.autoHide !== false) {
+              takeoverNoticeTimer.current = window.setTimeout(() => {
+                setTakeoverNotice(null)
+                takeoverNoticeTimer.current = null
+              }, notice.tone === 'err' ? 12000 : 7000)
+            }
+          }
+          useEffect(() => () => {
+            if (takeoverNoticeTimer.current) window.clearTimeout(takeoverNoticeTimer.current)
+          }, [])
 
           useEffect(() => {
             try { window.localStorage.setItem('botmode.paneCollapsed', paneCollapsed ? '1' : '0') } catch (_err) { /* storage unavailable */ }
@@ -10682,21 +10860,136 @@ window.__ModuleLoader__.load({
             }
           }, [])
 
+          // 接管屏：一律独立新开一个虚拟屏窗口（顶层 KasmVNC），绝不在 DSH 内嵌一个画面。
+          // 两种外壳分别处理：
+          //  · 普通浏览器：window.open 得到真实顶层窗口；关闭该窗口即交还控制权（release）。
+          //  · DSH 桌面（Electron，dsh-app:// 壳）：窗口内 window.open 会被主进程拦截，
+          //    转而 shell.openExternal 到系统默认浏览器——这才是“单独新开一个虚拟屏窗口”。
+          //    此时拿不到窗口句柄，关窗后由网关按“无观看者的接管”自动归还。
+          const stopTakeoverWatch = () => {
+            if (takeoverWatchRef.current) {
+              window.clearInterval(takeoverWatchRef.current)
+              takeoverWatchRef.current = null
+            }
+          }
+          const watchTakeoverWindow = (botId, win, helpId = '') => {
+            stopTakeoverWatch()
+            takeoverWindowRef.current = win
+            takeoverWatchRef.current = window.setInterval(() => {
+              let closed = true
+              try { closed = !win || win.closed } catch (_e) { closed = true }
+              if (!closed) return
+              stopTakeoverWatch()
+              takeoverWindowRef.current = null
+              // 关窗即交还控制权：求助单走 decide(release)，普通接管走 release。
+              if (helpId) void hostCommand('screen.help.decide', { helpId, decision: 'release', note: '' }).catch(() => undefined)
+              else void hostCommand('screen.release', { botId }).catch(() => undefined)
+            }, 800)
+          }
+          useEffect(() => () => { stopTakeoverWatch() }, [])
+
+          // 是否为 DSH 桌面壳（Electron）。桌面壳本身就跑在网关同机，外部浏览器可直连回环网关，
+          // 因此不能再用“页面 host 是否回环”来判定可达性。
+          const isDesktopShell = () => {
+            try {
+              if (typeof window === 'undefined') return false
+              if (window.location && window.location.protocol === 'dsh-app:') return true
+              if (window.dshDesktop && window.dshDesktop.fileActions) return true
+              if (typeof navigator !== 'undefined' && /Electron/i.test(navigator.userAgent || '')) return true
+            } catch (_e) { /* ignore */ }
+            return false
+          }
+
+          // 计算可在“顶层新窗口”里直接载入的接管地址（KasmVNC 页或网关画布查看器）。
+          // 网关只监听回环：仅当浏览器与网关同机（回环页面）或 DSH 桌面壳（本就跑在本机，
+          // 外部浏览器可直连回环）时放行。
+          const resolveGatewayUrl = (raw) => {
+            if (!raw) return ''
+            try {
+              const target = new URL(raw, window.location.href)
+              const isLoop = (h) => h === '127.0.0.1' || h === 'localhost' || h === '[::1]' || h === '::1'
+              if (target.host === window.location.host) return target.href
+              if (isLoop(target.hostname) && (isLoop(window.location.hostname) || isDesktopShell())) return target.href
+              return ''
+            } catch (_e) { return '' }
+          }
+
+          // 选一个“独立窗口”能直接打开的接管地址：
+          //  1) KasmVNC 顶层页（有 VNC 后端时）——最完整的桌面体验；
+          //  2) 网关自带画布查看器（xvfb 微虚拟机无 VNC 时的回退，依旧是独立窗口）；
+          //  3) 远程中继：走同源 /gw 代理的画布查看器（KasmVNC 静态页不被 /gw 放行）。
+          const pickTakeoverUrl = (res, botId) => {
+            const directStream = resolveGatewayUrl((res && res.gateway_stream_url) || '')
+            if (directStream) return directStream
+            const token = (res && res.token) || ''
+            // 画布查看器地址：优先用 Host 回传的 gateway_viewer_url；老 Host 未升级时
+            // 由 gateway_ws_url 推导网关 origin 也能拼出同一地址，保证换 Host 前不至于失效。
+            let viewerAbs = (res && res.gateway_viewer_url) || ''
+            if (!viewerAbs && token && res && res.gateway_ws_url) {
+              try {
+                const gw = new URL(res.gateway_ws_url)
+                const base = `${gw.protocol === 'wss:' ? 'https:' : 'http:'}//${gw.host}`
+                viewerAbs = `${base}/viewer/${encodeURIComponent(botId)}?token=${encodeURIComponent(token)}`
+              } catch (_e) { /* ignore */ }
+            }
+            const directViewer = resolveGatewayUrl(viewerAbs)
+            if (directViewer) return directViewer
+            // 远程中继：同源 /gw 代理的画布查看器（KasmVNC 静态页不被 /gw 放行）。
+            if (token && viewerAbs) {
+              try {
+                return `${window.location.origin}/gw/viewer/${encodeURIComponent(botId)}?token=${encodeURIComponent(token)}`
+              } catch (_e) { /* ignore */ }
+            }
+            return ''
+          }
+
+          // DSH 桌面壳：window.open(http URL) 由主进程 shell.openExternal 到系统默认浏览器。
+          // 返回值在桌面壳里恒为 null（窗口被 deny），但外部窗口确实已打开，只负责把 URL 交出去。
+          const openInExternalBrowser = (url) => {
+            try {
+              const opened = window.open(url, '_blank', 'noopener,noreferrer')
+              try { if (opened) opened.focus() } catch (_e) { /* ignore */ }
+              return true
+            } catch (_e) { /* fall through to anchor */ }
+            try {
+              const a = document.createElement('a')
+              a.href = url
+              a.target = '_blank'
+              a.rel = 'noopener noreferrer'
+              a.style.display = 'none'
+              document.body.appendChild(a)
+              a.click()
+              a.remove()
+              return true
+            } catch (_e) { return false }
+          }
+
           const openScreenTakeover = async (targetBot, helpEntry = null) => {
             const botId = (targetBot && targetBot.id) || (helpEntry && helpEntry.botId)
             if (!botId) return
             const botObj = bots.find(b => b.id === botId) || targetBot
-            const res = await hostCommand('screen.takeover', {
+            const botName = (botObj && botObj.name) || (helpEntry && helpEntry.botName) || botId
+            let res
+            try {
+              res = await hostCommand('screen.takeover', {
+                botId,
+                reason: (helpEntry && helpEntry.reason) || 'human',
+              })
+            } catch (err) {
+              showTakeoverNotice({ tone: 'err', text: `${t('screen.takeoverFailed')}: ${err && err.message ? err.message : err}` })
+              return
+            }
+            // 默认作为“屏幕”标签页内嵌打开（Hermes 式多标签）；标签头仍保留「弹出独立窗口」。
+            const popoutUrl = pickTakeoverUrl(res, botId)
+            openPage({
+              kind: 'screen',
+              refId: botId,
               botId,
-              reason: (helpEntry && helpEntry.reason) || 'human',
-            })
-            setTakeoverModal({
-              botId,
-              botName: (botObj && botObj.name) || (helpEntry && helpEntry.botName) || botId,
+              botName,
               helpId: (helpEntry && helpEntry.id) || '',
-              reason: (helpEntry && helpEntry.reason) || '',
               gatewayStreamUrl: (res && res.gateway_stream_url) || '',
               gatewayWsUrl: (res && res.gateway_ws_url) || '',
+              popoutUrl,
             })
           }
 
@@ -10736,23 +11029,73 @@ window.__ModuleLoader__.load({
           const visibleBots = bots.filter(bot => q === '' || `${bot.name} ${bot.role || ''}`.toLowerCase().includes(q))
           const visibleGroups = groups.filter(group => q === '' || `${group.name} ${(group.messages || []).slice(-1).map(m => m.text).join(' ')}`.toLowerCase().includes(q))
 
+          const activeTab = tabs.find(tb => tb.id === activeTabId) || null
+          const selection = !activeTab ? null
+            : activeTab.kind === 'bot' ? { kind: 'bot', id: activeTab.refId }
+              : activeTab.kind === 'screen' ? { kind: 'bot', id: activeTab.refId }
+                : activeTab.kind === 'group' ? { kind: 'group', id: activeTab.refId }
+                  : { kind: 'settings', module: activeTab.module || 'soul', botId: activeTab.botId || '' }
           const selectedBot = selection && selection.kind === 'bot'
             ? bots.find(bot => bot.id === selection.id)
             : undefined
           const isSettingsView = selection && (selection.kind === 'settings' || selection.kind === 'memory')
-          const activeBot = selectedBot || (selection && (selection.kind === 'group' || selection.kind === 'settings' || selection.kind === 'memory') ? undefined : bots[0])
+          const activeBot = selectedBot
           const activeGroup = selection && selection.kind === 'group'
             ? groups.find(group => group.id === selection.id)
             : undefined
           const activeSessionId = activeBot ? activeBot.sessionId : null
           const activeRows = activeBot ? sessionRowsOf(activeBot) : []
 
-          const openBotEntry = (bot) => { setSelection({ kind: 'bot', id: bot.id }); setForm(null) }
-          const openGroupEntry = (group) => { setSelection({ kind: 'group', id: group.id }); setForm(null) }
-          const openSettingsView = (moduleKey = 'soul', targetBotId = '') => {
-            setSelection({ kind: 'settings', module: moduleKey, botId: targetBotId || (activeBot && activeBot.id) || '' })
+          const tabKeyOf = (page) => page.kind === 'settings' ? `settings:${page.module || 'soul'}` : `${page.kind}:${page.refId}`
+          const openPage = (page) => {
             setForm(null)
+            const key = tabKeyOf(page)
+            const existing = tabs.find(tb => tabKeyOf(tb) === key)
+            if (existing) {
+              // 同一 Bot 的屏幕标签重复接管：用最新 token / 网关地址刷新，避免旧令牌过期。
+              if (page.kind === 'screen') setTabs(prev => prev.map(tb => tb.id === existing.id ? { ...tb, ...page } : tb))
+              setActiveTabId(existing.id)
+              return existing.id
+            }
+            const id = `tab_${Date.now()}_${++tabSeqRef.current}`
+            setTabs(prev => prev.some(tb => tabKeyOf(tb) === key) ? prev : [...prev, { ...page, id }])
+            setActiveTabId(id)
+            return id
           }
+          const releaseScreenTab = (tab) => {
+            if (!tab) return
+            if (tab.helpId) void hostCommand('screen.help.decide', { helpId: tab.helpId, decision: 'release', note: '' }).catch(() => undefined)
+            else void hostCommand('screen.release', { botId: tab.refId }).catch(() => undefined)
+          }
+          const closeTab = (id) => {
+            const tab = tabs.find(tb => tb.id === id)
+            if (tab && tab.kind === 'screen') releaseScreenTab(tab)
+            const idx = tabs.findIndex(tb => tb.id === id)
+            const next = tabs.filter(tb => tb.id !== id)
+            setTabs(next)
+            if (activeTabId === id) setActiveTabId(next.length ? next[Math.max(0, Math.min(idx, next.length - 1))].id : '')
+          }
+          // 兼容既有 setSelection(...) 调用点：翻译成“打开/关闭标签”。
+          const setSelection = (sel) => {
+            if (!sel) { if (activeTabId) closeTab(activeTabId); return }
+            if (sel.kind === 'bot') openPage({ kind: 'bot', refId: sel.id })
+            else if (sel.kind === 'group') openPage({ kind: 'group', refId: sel.id })
+            else openPage({ kind: 'settings', module: sel.module || (sel.kind === 'memory' ? 'memory' : 'soul'), botId: sel.botId || '' })
+          }
+          const tabTitleOf = (tab) => {
+            if (!tab) return ''
+            if (tab.kind === 'bot') { const b = bots.find(x => x.id === tab.refId); return b ? b.name : tab.refId }
+            if (tab.kind === 'group') { const g = groups.find(x => x.id === tab.refId); return g ? g.name : tab.refId }
+            if (tab.kind === 'screen') return `${tab.botName || tab.refId} · ${t('screen.tabLabel')}`
+            return t('pane.settings')
+          }
+          const openBotEntry = (bot) => openPage({ kind: 'bot', refId: bot.id })
+          const openGroupEntry = (group) => openPage({ kind: 'group', refId: group.id })
+          const openSettingsView = (moduleKey = 'soul', targetBotId = '') => openPage({ kind: 'settings', module: moduleKey, botId: targetBotId || (activeBot && activeBot.id) || '' })
+          useEffect(() => {
+            if (didInitTabRef.current) return
+            if (bots.length > 0) { didInitTabRef.current = true; openPage({ kind: 'bot', refId: bots[0].id }) }
+          }, [bots.length])
           const createGroup = async (draft) => {
             const room = await hostCommand('room.save', { draft: {
               name: draft.name,
@@ -10923,7 +11266,13 @@ window.__ModuleLoader__.load({
               'aria-label': t('foot.back'),
               onClick: toHarness,
             }, h(PanelIcon, { size: 17 })))
+          const brandHeader = h('div', { className: 'bm-ds-brand' },
+            h('span', { className: 'bm-ds-brand-mark' }),
+            h('span', { className: 'bm-ds-brand-name' },
+              h('span', { className: 'bm-ds-brand-word' }, 'deepseek'),
+              h('span', { className: 'bm-ds-brand-tag' }, 'HARNESS')))
           const pane = h('aside', { className: 'bm-pane', 'data-collapsed': paneCollapsed ? 'true' : undefined },
+            brandHeader,
             h('div', { className: 'bm-pane-head' },
               paneCollapsed ? null : h('span', { className: 'bm-pane-title' }, h(PanelIcon, { size: 16 }), t('pane.title')),
               h('div', { className: 'bm-pane-actions' }, paneCollapseButton)),
@@ -10982,7 +11331,45 @@ window.__ModuleLoader__.load({
               onMigrate: (bot) => migrateBot(bot),
             })
             : null
-          const detail = form
+          const screenTab = activeTab && activeTab.kind === 'screen' ? activeTab : null
+          const tabBar = h('div', { className: 'bm-tabbar' },
+            h('div', { className: 'bm-tabbar-strip' },
+              tabs.map(tab => h('div', {
+                key: tab.id,
+                className: 'bm-tab',
+                'data-active': tab.id === activeTabId ? 'true' : undefined,
+                'data-kind': tab.kind,
+                role: 'tab',
+                title: tabTitleOf(tab),
+                onClick: () => { setActiveTabId(tab.id); setForm(null); setTabPickerOpen(false) },
+              },
+              tab.kind === 'screen' ? h('span', { className: 'bm-tab-ic', 'data-kind': 'screen' }) : null,
+              h('span', { className: 'bm-tab-label' }, tabTitleOf(tab)),
+              h('button', {
+                type: 'button', className: 'bm-tab-close', 'aria-label': 'close',
+                onClick: (e) => { e.stopPropagation(); closeTab(tab.id) },
+              }, '×'))),
+            h('div', { className: 'bm-tabbar-tail' },
+              h('button', { type: 'button', className: 'bm-tab-add', title: t('tabs.new'), onClick: () => setTabPickerOpen(v => !v) }, '+'),
+              tabPickerOpen
+                ? h('div', { className: 'bm-tab-picker' },
+                  bots.map(b => h('button', { key: `pick-b-${b.id}`, type: 'button', className: 'bm-tab-pick', onClick: () => { openPage({ kind: 'bot', refId: b.id }); setTabPickerOpen(false) } }, b.name)),
+                  groups.map(g => h('button', { key: `pick-g-${g.id}`, type: 'button', className: 'bm-tab-pick', onClick: () => { openPage({ kind: 'group', refId: g.id }); setTabPickerOpen(false) } }, g.name)),
+                  h('button', { type: 'button', className: 'bm-tab-pick', onClick: () => { openSettingsView('soul'); setTabPickerOpen(false) } }, t('pane.settings')))
+                : null)))
+          const detail = screenTab
+            ? h(ScreenTakeoverModal, {
+              key: `screentab-${screenTab.id}`,
+              inline: true,
+              modal: screenTab,
+              screen: screensMap[screenTab.refId] || null,
+              onCommand: hostCommand,
+              onScreenInput: sendScreenInput,
+              onClose: () => closeTab(screenTab.id),
+              popoutUrl: screenTab.popoutUrl,
+              onPopout: (u) => { if (u) openInExternalBrowser(u) },
+            })
+            : form
             ? form.mode === 'group'
               ? h(GroupForm, {
                 key: 'group-create',
@@ -11102,21 +11489,60 @@ window.__ModuleLoader__.load({
                   h('p', null, t('page.empty.body')),
                   h('button', { className: 'bm-btn primary', onClick: () => setForm({ mode: 'create' }) }, t('page.empty.cta')))
 
-          const fullBleedRight = !form && (isSettingsView || activeGroup || (activeBot && activeSessionId))
+          const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || activeGroup || (activeBot && activeSessionId))
           return h('div', { className: 'bm-page bm-page-split' },
-            h('style', null, CSS),
+            h('style', null, CSS + DS_THEME_CSS),
             pane,
             h('section', {
               className: 'bm-detail-col',
               style: fullBleedRight ? { padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' } : undefined,
-            }, hostNotice, approvalBanner, detail),
+            }, tabBar, hostNotice, approvalBanner, detail),
             h(ScreenTakeoverModal, {
               modal: takeoverModal,
               screen: takeoverModal ? (screensMap[takeoverModal.botId] || null) : null,
               onCommand: hostCommand,
               onScreenInput: sendScreenInput,
               onClose: () => setTakeoverModal(null),
-            }))
+            }),
+            takeoverNotice
+              ? h('div', {
+                className: 'bm-takeover-toast',
+                'data-tone': takeoverNotice.tone || 'info',
+                style: {
+                  position: 'fixed', right: '22px', bottom: '22px', zIndex: 9999,
+                  maxWidth: '440px', padding: '12px 14px', borderRadius: '10px',
+                  background: takeoverNotice.tone === 'err' ? 'rgba(127,29,29,.97)'
+                    : takeoverNotice.tone === 'ok' ? 'rgba(6,78,59,.97)' : 'rgba(15,23,42,.97)',
+                  color: '#e2e8f0', fontSize: '12.5px', lineHeight: 1.55,
+                  boxShadow: '0 10px 30px rgba(0,0,0,.45)',
+                  border: '1px solid rgba(148,163,184,.28)',
+                  display: 'flex', flexDirection: 'column', gap: '8px',
+                },
+              },
+              h('div', { style: { display: 'flex', gap: '10px', alignItems: 'flex-start' } },
+                h('div', { style: { flex: 1 } }, takeoverNotice.text),
+                h('button', {
+                  type: 'button', className: 'bm-btn small',
+                  style: { padding: '0 8px', lineHeight: '20px' },
+                  onClick: () => showTakeoverNotice(null),
+                }, '✕')),
+              takeoverNotice.url
+                ? h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+                  h('a', {
+                    href: takeoverNotice.url, target: '_blank', rel: 'noopener noreferrer',
+                    style: { color: '#93c5fd', textDecoration: 'underline' },
+                  }, t('screen.openInNewWindow')),
+                  h('button', {
+                    type: 'button', className: 'bm-btn small',
+                    onClick: () => {
+                      try {
+                        void navigator.clipboard.writeText(takeoverNotice.url)
+                        showTakeoverNotice({ tone: 'ok', text: t('screen.copied') })
+                      } catch (_e) { /* clipboard unavailable */ }
+                    },
+                  }, t('screen.copyLink')))
+                : null)
+              : null)
         }
 
         function PanelIcon(props) {
@@ -11156,7 +11582,7 @@ window.__ModuleLoader__.load({
               'aria-label': t(mode === 'bots' ? 'mode.toHarness' : 'mode.toBots'),
               onClick: () => choose(mode === 'bots' ? 'harness' : 'bots'),
             }, h(PanelIcon, { size: 18 }))
-          return h('div', { style: { display: 'contents' } }, h('style', null, CSS), props.children, control)
+          return h('div', { style: { display: 'contents' } }, h('style', null, CSS + DS_THEME_CSS), props.children, control)
         }
 
         function FooterToggle(props) {

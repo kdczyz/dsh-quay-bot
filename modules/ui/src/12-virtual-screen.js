@@ -71,6 +71,9 @@
         function ScreenTakeoverModal(props) {
           const t = useT()
           const { modal, screen, onCommand, onScreenInput, onClose } = props
+          const inline = props.inline === true
+          const popoutUrl = props.popoutUrl || ''
+          const onPopout = props.onPopout
           const [textInput, setTextInput] = useState('')
           // 实时键盘：输入框不做受控状态（每次按键都重渲染 canvas 太贵），
           // 用 ref 读值 + 增量差分直接上屏，不需要“发送”这一步。
@@ -106,7 +109,8 @@
             if (!force && node.__surfKey === surfKey && node.__sx > 0 && node.__sy > 0) return
             const stage = node.parentElement
             const availW = Math.max(160, (stage && stage.clientWidth) || window.innerWidth || srcW)
-            const availH = Math.max(120, Math.round(window.innerHeight * 0.74))
+            // 内嵌到标签页时按舞台容器高度自适应；弹窗模式保留原来的 74% 视口高度。
+            const availH = Math.max(120, Math.round(inline ? ((stage && stage.clientHeight) || window.innerHeight * 0.7) : window.innerHeight * 0.74))
             const cssW = Math.max(160, Math.min(availW, availH * (srcW / srcH)) * zoom)
             const cssH = cssW * (srcH / srcW)
             const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1))
@@ -746,9 +750,13 @@
                 const sameOriginProxyUrl = `${proto}://${location.host}/gw${path}${suffix}`
                 const directUrl = `${directProto}://${u.host}${path}${suffix}`
                 const pageIsLoopback = isLoopbackHost(location.hostname)
+                  // DSH 桌面壳（dsh-app://）本身跑在网关同机，可直连回环 ws，无需 /gw。
+                  || location.protocol === 'dsh-app:'
+                  || Boolean(typeof window !== 'undefined' && window.dshDesktop && window.dshDesktop.fileActions)
                 const targetIsLoopback = isLoopbackHost(u.hostname)
-                // 本机 HTTP 页面访问本机回环网关：优先零跳直连 ws://127.0.0.1:6200（跳过 DSH 3080 上根本不存在的 /gw）
-                if (pageIsLoopback && targetIsLoopback && (location.protocol === 'http:' || directProto === 'wss')) {
+                // 本机回环页 / DSH 桌面壳访问本机回环网关：优先零跳直连 ws://127.0.0.1:6200
+                if (pageIsLoopback && targetIsLoopback
+                  && (location.protocol === 'http:' || location.protocol === 'dsh-app:' || location.protocol === 'file:' || directProto === 'wss')) {
                   list.push(directUrl)
                 }
                 // 隧道/反代或非回环场景尝试同源 /gw 转发
@@ -1200,6 +1208,88 @@
             if (node && size.w > 0) applySurfaceSize(node, size.w, size.h, true)
           }
 
+          const canvasEl = h('canvas', {
+            ref: canvasRef,
+            className: 'bm-modal-canvas',
+            width: screenSizeRef.current.w,
+            height: screenSizeRef.current.h,
+            tabIndex: 0,
+            'aria-label': modal.botId,
+            onPointerDown: handlePointerDown,
+            onPointerMove: handlePointerMove,
+            onPointerUp: finishPointer,
+            onPointerCancel: finishPointer,
+            onLostPointerCapture: finishPointer,
+            onContextMenu: (e) => { e.preventDefault() },
+            onWheel: (e) => {
+              e.preventDefault()
+              const pos = mapRatio(e)
+              if (!pos) return
+              const clicks = e.deltaY > 0 ? 3 : -3
+              void sendInput({ kind: 'scroll', rx: pos.rx, ry: pos.ry, x: pos.x, y: pos.y, clicks })
+            },
+            onKeyDown: handleKeyDown,
+          })
+          const hudEl = h('div', { className: 'bm-screen-hud' },
+            h('span', { className: 'bm-screen-hud-chip' },
+              `${t('screen.hudFps')} `, h('strong', null, `${hud.fps || '—'}${fpsCap ? ` / ${fpsCap}` : ''}`)),
+            h('span', { className: 'bm-screen-hud-chip', 'data-warn': hud.latency > 600 ? '1' : '0' },
+              `${t('screen.hudLatency')} `, h('strong', null, hud.latency ? `${hud.latency}ms` : '—'), ` ${t('screen.hudTarget')}`))
+          const barEl = h('form', { className: 'bm-modal-bar', onSubmit: (e) => { e.preventDefault() } },
+            h('input', {
+              className: 'bm-help-note',
+              ref: keyboardRef,
+              placeholder: t('screen.typeLivePlaceholder'),
+              autocomplete: 'off',
+              autocapitalize: 'off',
+              spellCheck: false,
+              enterKeyHint: 'send',
+              onInput: (e) => { if (!composingRef.current) void flushTypedText(e.target.value) },
+              onCompositionStart: () => { composingRef.current = true },
+              onCompositionEnd: (e) => { composingRef.current = false; void flushTypedText(e.target.value) },
+              onKeyDown: (e) => {
+                if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); pressEnterAndClear() }
+              },
+            }),
+            h('button', { type: 'button', className: 'bm-btn small primary', onClick: focusKeyboard }, t('screen.typeKeyboard')),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: pressEnterAndClear }, 'Enter'),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom((zoomRef.current || 1) - 0.5) }, '−'),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom((zoomRef.current || 1) + 0.5) }, '＋'),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom(1) }, '适应'),
+            ['Return', 'Tab', 'Escape', 'BackSpace', 'ctrl+l', 'ctrl+r'].map(combo => h('button', {
+              key: combo,
+              type: 'button',
+              className: 'bm-btn small',
+              onClick: () => void sendInput({ kind: 'key', combo }),
+            }, combo)),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'chrome' }) }, t('screen.browser')),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'terminal' }) }, t('screen.terminal')),
+            h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'files' }) }, t('screen.filesApp')))
+          const errEl = err ? h('div', { className: 'bm-error', style: { margin: '0 14px 8px' } }, err) : null
+
+          if (inline) {
+            // 内嵌到“屏幕”标签页：不再用遮罩弹层，直接铺满标签内容区。
+            return h('div', {
+              className: 'bm-screen-tab-inline',
+              style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0, height: '100%' },
+            },
+            h('div', { className: 'bm-modal-head' },
+              h('span', { className: 'bm-screen-dot', 'data-state': (screen && screen.state) || 'HUMAN_TAKEOVER' }),
+              h('strong', { style: { fontSize: '13px' } }, `${modal.botName || modal.botId} · ${t('screen.takeoverState')}`),
+              modal.reason
+                ? h('span', { className: 'bm-muted', style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, modal.reason)
+                : h('span', { style: { flex: 1 } }),
+              popoutUrl
+                ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => { try { if (onPopout) onPopout(popoutUrl) } catch (_e) { /* ignore */ } } }, t('screen.popout'))
+                : null,
+              h('button', { type: 'button', className: 'bm-btn small primary', onClick: () => { try { if (onClose) onClose() } catch (_e) { /* ignore */ } } }, t('screen.tabCloseRelease'))),
+            h('div', { className: 'bm-modal-stage', style: { flex: '1 1 auto', minHeight: 0 } }, canvasEl, hudEl),
+            barEl,
+            errEl,
+            h('div', { className: 'bm-modal-foot' },
+              h('span', { className: 'bm-muted', style: { marginRight: 'auto' } }, t('screen.tabHint'))))
+          }
+
           return h('div', { className: 'bm-modal-backdrop', onClick: (e) => { if (e.target === e.currentTarget) void shrinkAndRelease() } },
             h('div', { className: 'bm-modal' },
               h('div', { className: 'bm-modal-head' },
@@ -1224,65 +1314,9 @@
                   }, t('screen.openVnc'))
                 })(),
                 h('button', { type: 'button', className: 'bm-btn small primary', disabled: busy, onClick: () => void shrinkAndRelease() }, `⤡ ${t('screen.shrinkRelease')}`)),
-              h('div', { className: 'bm-modal-stage' },
-                h('canvas', {
-                  ref: canvasRef,
-                  className: 'bm-modal-canvas',
-                  width: screenSizeRef.current.w,
-                  height: screenSizeRef.current.h,
-                  tabIndex: 0,
-                  'aria-label': modal.botId,
-                  onPointerDown: handlePointerDown,
-                  onPointerMove: handlePointerMove,
-                  onPointerUp: finishPointer,
-                  onPointerCancel: finishPointer,
-                  onLostPointerCapture: finishPointer,
-                  onContextMenu: (e) => { e.preventDefault() },
-                  onWheel: (e) => {
-                    e.preventDefault()
-                    const pos = mapRatio(e)
-                    if (!pos) return
-                    const clicks = e.deltaY > 0 ? 3 : -3
-                    void sendInput({ kind: 'scroll', rx: pos.rx, ry: pos.ry, x: pos.x, y: pos.y, clicks })
-                  },
-                  onKeyDown: handleKeyDown,
-                }),
-                h('div', { className: 'bm-screen-hud' },
-                  h('span', { className: 'bm-screen-hud-chip' },
-                    `${t('screen.hudFps')} `, h('strong', null, `${hud.fps || '—'}${fpsCap ? ` / ${fpsCap}` : ''}`)),
-                  h('span', { className: 'bm-screen-hud-chip', 'data-warn': hud.latency > 600 ? '1' : '0' },
-                    `${t('screen.hudLatency')} `, h('strong', null, hud.latency ? `${hud.latency}ms` : '—'), ` ${t('screen.hudTarget')}`))),
-              h('form', { className: 'bm-modal-bar', onSubmit: (e) => { e.preventDefault() } },
-                h('input', {
-                  className: 'bm-help-note',
-                  ref: keyboardRef,
-                  placeholder: t('screen.typeLivePlaceholder'),
-                  autocomplete: 'off',
-                  autocapitalize: 'off',
-                  spellCheck: false,
-                  enterKeyHint: 'send',
-                  onInput: (e) => { if (!composingRef.current) void flushTypedText(e.target.value) },
-                  onCompositionStart: () => { composingRef.current = true },
-                  onCompositionEnd: (e) => { composingRef.current = false; void flushTypedText(e.target.value) },
-                  onKeyDown: (e) => {
-                    if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); pressEnterAndClear() }
-                  },
-                }),
-                h('button', { type: 'button', className: 'bm-btn small primary', onClick: focusKeyboard }, t('screen.typeKeyboard')),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: pressEnterAndClear }, 'Enter'),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom((zoomRef.current || 1) - 0.5) }, '−'),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom((zoomRef.current || 1) + 0.5) }, '＋'),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: () => applyZoom(1) }, '适应'),
-                ['Return', 'Tab', 'Escape', 'BackSpace', 'ctrl+l', 'ctrl+r'].map(combo => h('button', {
-                  key: combo,
-                  type: 'button',
-                  className: 'bm-btn small',
-                  onClick: () => void sendInput({ kind: 'key', combo }),
-                }, combo)),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'chrome' }) }, t('screen.browser')),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'terminal' }) }, t('screen.terminal')),
-                h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'files' }) }, t('screen.filesApp'))),
-              err ? h('div', { className: 'bm-error', style: { margin: '0 14px 8px' } }, err) : null,
+              h('div', { className: 'bm-modal-stage' }, canvasEl, hudEl),
+              barEl,
+              errEl,
               h('div', { className: 'bm-modal-foot' },
                 h('span', { className: 'bm-muted', style: { marginRight: 'auto' } }, t('screen.modalHint')),
                 h('input', {

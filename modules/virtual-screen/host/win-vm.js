@@ -382,14 +382,43 @@ const WSL_VIRT_DISABLED_RE = /(?:0x80370102|HCS_E_HYPERV_NOT_INSTALLED|WSL_E_HYP
 const WSL_KERNEL_UPDATE_RE = /(?:0x800701bc|kernel\s+component|内核组件|核心元件|wsl(?:\.exe)?\s+--update)/iu
 const WSL_NO_DISTRO_RE = /(?:no\s+installed\s+distributions|没有已安装的分发|沒有已安裝的發佈)/iu
 
+let _cachedWinRegArch = undefined
+
 /**
  * Detect true Windows host CPU architecture even when running inside an x64-emulated
- * Electron/Node process on Windows 11 ARM64 (`PROCESSOR_ARCHITEW6432=ARM64`).
+ * Electron/Node process on Windows 11 ARM64 (where both `os.arch()` and
+ * `process.env.PROCESSOR_ARCHITECTURE` report `x64`/`AMD64` and `PROCESSOR_ARCHITEW6432`
+ * is unset under 64-bit Prism emulation, while the HKLM Environment registry key always
+ * holds the true OS architecture `ARM64` or `AMD64`).
  */
-export function resolveWindowsHostArch(arch = os.arch(), env = process.env) {
-  const raw = String(env?.PROCESSOR_ARCHITEW6432 || env?.PROCESSOR_ARCHITECTURE || '').trim().toUpperCase()
-  if (raw === 'ARM64') return 'arm64'
-  if (raw === 'AMD64' || raw === 'X64') return 'x64'
+export function resolveWindowsHostArch(arch = os.arch(), env = process.env, { platform = os.platform(), readRegArch = null } = {}) {
+  const rawW64 = String(env?.PROCESSOR_ARCHITEW6432 || '').trim().toUpperCase()
+  if (rawW64 === 'ARM64') return 'arm64'
+  const rawProc = String(env?.PROCESSOR_ARCHITECTURE || '').trim().toUpperCase()
+  if (rawProc === 'ARM64') return 'arm64'
+
+  if (typeof readRegArch === 'function') {
+    const regVal = String(readRegArch() || '').trim().toUpperCase()
+    if (regVal === 'ARM64') return 'arm64'
+    if (regVal === 'AMD64' || regVal === 'X64') return 'x64'
+  } else if (platform === 'win32') {
+    if (_cachedWinRegArch === undefined) {
+      _cachedWinRegArch = ''
+      try {
+        const out = execFileSync(
+          'reg.exe',
+          ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment', '/v', 'PROCESSOR_ARCHITECTURE'],
+          { encoding: 'utf8', timeout: 2500, windowsHide: true },
+        )
+        const m = /PROCESSOR_ARCHITECTURE\s+REG_SZ\s+([^\r\n]+)/i.exec(String(out || ''))
+        if (m) _cachedWinRegArch = m[1].trim().toUpperCase()
+      } catch { /* ignore */ }
+    }
+    if (_cachedWinRegArch === 'ARM64') return 'arm64'
+    if (_cachedWinRegArch === 'AMD64' || _cachedWinRegArch === 'X64') return 'x64'
+  }
+
+  if (rawProc === 'AMD64' || rawProc === 'X64') return 'x64'
   return String(arch || os.arch())
 }
 
@@ -402,11 +431,12 @@ export function detectWinVmSupport({
   arch = os.arch(),
   release = os.release(),
   env = process.env,
+  readRegArch = null,
   distro = process.env.BOTSCREEN_WSL_DISTRO || DEFAULT_WSL_DISTRO,
   runWslSync = defaultRunWslSync,
 } = {}) {
   const isWin = platform === 'win32'
-  const effectiveArch = isWin ? resolveWindowsHostArch(arch, env) : arch
+  const effectiveArch = isWin ? resolveWindowsHostArch(arch, env, { platform: os.platform(), readRegArch }) : arch
   const buildNumber = parseWindowsBuild(release)
   const supportedArch = effectiveArch === 'x64' || effectiveArch === 'arm64'
   const vmArch = effectiveArch === 'arm64' ? 'arm64' : 'amd64'
@@ -583,15 +613,19 @@ export function detectWinVmSupport({
   const distros = parseWslListVerbose(listRes.stdout)
   const found = distros.find(d => d.name.toLowerCase() === String(distro).toLowerCase())
   if (found && found.version === 1) {
+    // WSL1 fallback is fully supported (e.g. Parallels on Apple Silicon Mac or Windows PCs without BIOS VT-x):
+    // Xvfb + Openbox + BotScreen gateway run natively in userspace with Xlib ZPixmap capture.
     return {
       ...base,
       ...versionInfo,
+      supported: true,
+      status: 'ready',
       distroImported: true,
       distroState: found.state,
-      status: 'needs_wsl_update',
-      reason: `发行版 ${distro} 当前运行在 WSL1，BotScreen 虚拟屏需要 WSL2`,
-      fixHint: `在 PowerShell 执行：wsl --set-version ${distro} 2`,
-      diagnosticDetail: detailSample,
+      wslRuntimeVersion: 1,
+      reason: '',
+      fixHint: '',
+      diagnosticDetail: '',
     }
   }
 
@@ -613,6 +647,7 @@ export function detectWinVmSupport({
       status: 'ready',
       distroImported: true,
       distroState: found.state,
+      wslRuntimeVersion: found.version || 2,
       reason: '',
       fixHint: '',
       diagnosticDetail: '',
@@ -626,6 +661,7 @@ export function detectWinVmSupport({
     status: 'needs_import',
     distroImported: false,
     distroState: 'NotImported',
+    wslRuntimeVersion: 2,
     reason: '',
     fixHint: '',
     diagnosticDetail: '',
@@ -1175,24 +1211,41 @@ export class WinVmManager {
       })
 
       emit({ phase: 'importing', artifact: spec.filename, message: `正在导入独立 WSL2 实例 (${this.#distro})…`, percent: 100 })
-      const importRes = await this.#runWslAsync(
+      let importedWslVersion = 2
+      let importRes = await this.#runWslAsync(
         ['--import', this.#distro, this.distroInstallDir(), tarDest, '--version', '2'],
         { timeoutMs: 300_000 },
       )
       if (!importRes.ok) {
         const rawErr = `${importRes.stderr || ''}\n${importRes.stdout || ''}`.trim()
         if (WSL_VIRT_DISABLED_RE.test(rawErr) || /HCS_E_HYPERV_NOT_INSTALLED|0x80370102|0x80370114/iu.test(rawErr)) {
-          const virtMsg = 'WSL2 启动失败：当前环境未开启硬件虚拟化（物理机请在 BIOS 启用 VT-x/AMD-V；若在 Parallels Desktop / VMware 虚拟机中运行，请先关闭虚拟机并在「硬件 → CPU 与内存 → 高级」中勾选「启用嵌套虚拟化」）'
-          this.#platformInfo = {
-            ...this.#platformInfo,
-            supported: false,
-            status: 'virtualization_disabled',
-            reason: virtMsg,
-            fixHint: 'Parallels Desktop：关机后在虚拟机配置 → 硬件 → CPU 与内存 → 高级 → 启用嵌套虚拟化',
+          // Automatic WSL1 fallback when nested virtualization / Hyper-V EL2 is unavailable
+          // (e.g. Parallels Desktop on Apple Silicon Mac or Windows PCs with BIOS VT-x disabled).
+          this.#logger?.warn?.(`win-vm: WSL2 import unavailable (${rawErr.slice(0, 120)}); falling back to WSL1 compat mode`)
+          emit({ phase: 'importing', artifact: spec.filename, message: `当前环境未开启硬件虚拟化，正在自动切换为 WSL1 兼容模式导入 (${this.#distro})…`, percent: 100 })
+          await this.#runWslAsync(['--unregister', this.#distro], { timeoutMs: 15_000 }).catch(() => undefined)
+          mkdirSync(this.distroInstallDir(), { recursive: true })
+          importRes = await this.#runWslAsync(
+            ['--import', this.#distro, this.distroInstallDir(), tarDest, '--version', '1'],
+            { timeoutMs: 300_000 },
+          )
+          if (importRes.ok) {
+            importedWslVersion = 1
+          } else {
+            const wsl1Err = `${importRes.stderr || ''}\n${importRes.stdout || ''}`.trim()
+            const virtMsg = `WSL2 未开启硬件虚拟化且 WSL1 兼容导入失败：${wsl1Err || rawErr}`
+            this.#platformInfo = {
+              ...this.#platformInfo,
+              supported: false,
+              status: 'virtualization_disabled',
+              reason: virtMsg,
+              fixHint: '请在 Windows 启用「适用于 Linux 的 Windows 子系统」功能，或在 BIOS 开启虚拟化',
+            }
+            throw new Error(virtMsg)
           }
-          throw new Error(virtMsg)
+        } else {
+          throw new Error(`wsl --import ${this.#distro} 失败: ${rawErr || `exit ${importRes.code}`}`)
         }
-        throw new Error(`wsl --import ${this.#distro} 失败: ${rawErr || `exit ${importRes.code}`}`)
       }
 
       if (process.env.BOTSCREEN_KEEP_WSL_TARBALL !== '1') {
@@ -1204,10 +1257,15 @@ export class WinVmManager {
         status: 'ready',
         distroImported: true,
         distroState: 'Stopped',
+        wslRuntimeVersion: importedWslVersion,
       }
-      this.#setProvisioning({ phase: 'ready', message: 'Windows 虚拟屏底座已就绪', percent: 100 })
-      this.#logger?.info?.(`win-vm: imported private WSL2 distro '${this.#distro}' (${vmArch})`)
-      return { imported: true, distro: this.#distro, installDir: this.distroInstallDir() }
+      this.#setProvisioning({
+        phase: 'ready',
+        message: importedWslVersion === 1 ? 'Windows 虚拟屏底座已就绪（WSL1 兼容模式）' : 'Windows 虚拟屏底座已就绪',
+        percent: 100,
+      })
+      this.#logger?.info?.(`win-vm: imported private WSL${importedWslVersion} distro '${this.#distro}' (${vmArch})`)
+      return { imported: true, distro: this.#distro, wslVersion: importedWslVersion, installDir: this.distroInstallDir() }
     })().catch((err) => {
       const errMsg = err instanceof Error ? err.message : String(err)
       this.#setProvisioning({
@@ -1334,13 +1392,20 @@ export class WinVmManager {
     mkdirSync(this.#logDir, { recursive: true })
     const hostAssetsWslPath = winPathToWsl(this.#dataDir)
 
+    const totalHostMb = Math.floor(os.totalmem() / (1024 * 1024))
+    const defaultMinFreeMb = totalHostMb > 0 && totalHostMb <= 6144 ? 256 : 512
+    const minFreeMb = String(process.env.BOTSCREEN_MIN_FREE_MB || defaultMinFreeMb).trim()
     const envPairs = [
       `BOTSCREEN_PORT=${gwPort}`,
       'BOTSCREEN_HOST=0.0.0.0',
       'BOTSCREEN_DATA_ROOT=/var/lib/dsh-botscreen',
       `BOTSCREEN_HOST_ASSETS_ROOT=${hostAssetsWslPath}`,
+      `BOTSCREEN_MIN_FREE_MB=${minFreeMb}`,
       'BOTSCREEN_AUTO_INSTALL_DEPS=0',
     ]
+    if (this.#platformInfo?.wslRuntimeVersion === 1) {
+      envPairs.push('BOTSCREEN_CAPTURE=xlib')
+    }
     const adminTok = String(process.env.BOTSCREEN_ADMIN_TOKEN || '').trim()
     if (adminTok) envPairs.push(`BOTSCREEN_ADMIN_TOKEN=${adminTok}`)
 

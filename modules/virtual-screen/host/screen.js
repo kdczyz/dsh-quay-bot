@@ -195,8 +195,9 @@ export function collectLocalHostSystem(
   const usedMb = Math.floor(usedBytes / MIB)
   const availMb = Math.floor(availBytes / MIB)
   const rawMinFree = process.env.BOTSCREEN_MIN_FREE_MB
-  const parsedMinFree = rawMinFree !== undefined && rawMinFree !== '' ? Number.parseInt(rawMinFree, 10) : 1024
-  const minFreeMb = Number.isFinite(parsedMinFree) ? Math.max(0, parsedMinFree) : 1024
+  const defaultMinFree = totalMb > 0 && totalMb <= 6144 ? 256 : 1024
+  const parsedMinFree = rawMinFree !== undefined && rawMinFree !== '' ? Number.parseInt(rawMinFree, 10) : defaultMinFree
+  const minFreeMb = Number.isFinite(parsedMinFree) ? Math.max(0, parsedMinFree) : defaultMinFree
   const blocker = (minFreeMb > 0 && availMb < minFreeMb)
     ? `内存不足，暂不拉起虚拟屏：可用 ${availMb} MB / 限额 ${totalMb} MB，需要至少 ${minFreeMb} MB（BOTSCREEN_MIN_FREE_MB）。`
     : null

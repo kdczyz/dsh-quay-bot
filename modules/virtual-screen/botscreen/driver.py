@@ -17,6 +17,7 @@ from __future__ import annotations
 import ctypes
 import io
 import os
+import platform
 import subprocess
 import threading
 import time
@@ -27,7 +28,17 @@ from PIL import Image
 
 from .config import SHARED_XAUTHORITY, BotPaths, SCREEN_HEIGHT, SCREEN_WIDTH, THUMB_WIDTH
 
-CAPTURE_BACKEND = os.environ.get("BOTSCREEN_CAPTURE", "xshm").strip().lower()
+
+def _is_wsl1() -> bool:
+    """WSL 1 (`4.4.0-*-Microsoft`) returns zeroed frames over cross-process SysV XShm; use Xlib ZPixmap."""
+    rel = platform.release()
+    return "microsoft" in rel.lower() and "wsl2" not in rel.lower()
+
+
+CAPTURE_BACKEND = os.environ.get(
+    "BOTSCREEN_CAPTURE",
+    "xlib" if _is_wsl1() else "xshm",
+).strip().lower()
 
 
 class DriverError(RuntimeError):

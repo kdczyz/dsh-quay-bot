@@ -113,7 +113,7 @@ const noopLogger = { info() {}, warn() {}, error() {}, debug() {} }
   assert.equal(noVirt.supported, false)
   assert.equal(noVirt.status, 'virtualization_disabled')
 
-  // 4e. distro stuck on WSL1 -> needs_wsl_update
+  // 4e. distro running on WSL1 -> supported in WSL1 compat mode (for Parallels on Apple Silicon / non-VT-x PCs)
   const wsl1 = detectWinVmSupport({
     platform: 'win32',
     arch: 'x64',
@@ -123,9 +123,9 @@ const noopLogger = { info() {}, warn() {}, error() {}, debug() {} }
       return { ok: true, code: 0, stdout: '  NAME STATE VERSION\n  dsh-botscreen Stopped 1\n', stderr: '' }
     },
   })
-  assert.equal(wsl1.supported, false)
-  assert.equal(wsl1.status, 'needs_wsl_update')
-  assert.match(wsl1.fixHint, /wsl --set-version dsh-botscreen 2/)
+  assert.equal(wsl1.supported, true)
+  assert.equal(wsl1.status, 'ready')
+  assert.equal(wsl1.wslRuntimeVersion, 1)
 
   // 4f. WSL2 healthy, distro not imported yet -> needs_import (supported=true!)
   const needsImport = detectWinVmSupport({
@@ -204,13 +204,15 @@ const noopLogger = { info() {}, warn() {}, error() {}, debug() {} }
   assert.equal(win11ZeroDistroZh.status, 'needs_import')
   assert.equal(win11ZeroDistroZh.wslVersion, '3.0.5.0')
 
-  // 4k. Windows 11 ARM64 running x64-emulated Electron (`os.arch()='x64'`, `PROCESSOR_ARCHITEW6432='ARM64'`) -> MUST pick `vmArch='arm64'`!
+  // 4k. Windows 11 ARM64 running x64-emulated Electron (both WoW64 env & 64-bit Prism via HKLM registry) -> MUST pick `vmArch='arm64'`!
   assert.equal(resolveWindowsHostArch('x64', { PROCESSOR_ARCHITEW6432: 'ARM64', PROCESSOR_ARCHITECTURE: 'AMD64' }), 'arm64')
+  assert.equal(resolveWindowsHostArch('x64', { PROCESSOR_ARCHITECTURE: 'AMD64' }, { readRegArch: () => 'ARM64' }), 'arm64')
   const wow64Arm = detectWinVmSupport({
     platform: 'win32',
     arch: 'x64',
     release: '10.0.26300',
-    env: { PROCESSOR_ARCHITEW6432: 'ARM64', PROCESSOR_ARCHITECTURE: 'AMD64' },
+    env: { PROCESSOR_ARCHITECTURE: 'AMD64' },
+    readRegArch: () => 'ARM64',
     runWslSync: (args) => {
       if (args[0] === '--version') return { ok: true, code: 0, stdout: 'WSL 版本: 3.0.5.0\n内核版本: 6.18.58.1-1\n', stderr: '' }
       return { ok: false, code: 1, stdout: '适用于 Linux 的 Windows 子系统没有已安装的分发。', stderr: '' }

@@ -468,8 +468,16 @@ async function downloadFromSingleChannel({
         const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength)
         if (!writer.write(chunk)) {
           await new Promise((resolveDrain, rejectDrain) => {
-            writer.once('drain', resolveDrain)
-            writer.once('error', rejectDrain)
+            const onDrain = () => {
+              writer.off('error', onError)
+              resolveDrain()
+            }
+            const onError = (err) => {
+              writer.off('drain', onDrain)
+              rejectDrain(err)
+            }
+            writer.once('drain', onDrain)
+            writer.once('error', onError)
           })
         }
         downloadedBytes += chunk.byteLength

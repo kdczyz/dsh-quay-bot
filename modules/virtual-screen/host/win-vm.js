@@ -1452,7 +1452,12 @@ export class WinVmManager {
         'wsl.exe',
         ['-d', this.#distro, '-u', 'root', '--', 'env', ...envPairs, '/usr/local/bin/dsh-wsl-init'],
         {
-          detached: true,
+          // CRITICAL on Windows 11: NEVER pass `detached: true` to `wsl.exe`!
+          // In Node/libuv, `detached: true` omits `CREATE_NO_WINDOW` (uses `DETACHED_PROCESS`),
+          // causing `wsl.exe` to allocate a console and pop open a visible Windows Terminal window.
+          // Keeping `detached: false` + `windowsHide: true` sets `CREATE_NO_WINDOW` (0x08000000),
+          // making `wsl.exe` run 100% silently in the background with zero terminal window.
+          detached: false,
           windowsHide: true,
           env: { ...process.env, WSL_UTF8: '1' },
           stdio: logFd !== null ? ['ignore', logFd, logFd] : 'ignore',

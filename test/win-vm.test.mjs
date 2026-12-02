@@ -567,8 +567,8 @@ const noopLogger = { info() {}, warn() {}, error() {}, debug() {} }
         }
         return { ok: true, code: 0, stdout: '', stderr: '' }
       },
-      spawnImpl: (cmd, args) => {
-        spawnedArgs.push({ cmd, args })
+      spawnImpl: (cmd, args, opts) => {
+        spawnedArgs.push({ cmd, args, opts })
         return { exitCode: null, killed: false, unref() {}, kill() {} }
       },
     })
@@ -579,6 +579,8 @@ const noopLogger = { info() {}, warn() {}, error() {}, debug() {} }
       bootTimeoutMs: 5000,
     })
     assert.equal(spawnedArgs.length, 1)
+    assert.equal(spawnedArgs[0].opts.detached, false, 'Windows wsl.exe must NOT use detached:true (avoids Windows Terminal popup)')
+    assert.equal(spawnedArgs[0].opts.windowsHide, true)
     assert.equal(spawnedArgs[0].args.includes('HTTPS_PROXY=http://172.28.16.1:7890'), true)
     assert.equal(spawnedArgs[0].args.includes('HTTP_PROXY=http://172.28.16.1:7890'), true)
     await mgr2.stopVm({ port: 6298 })

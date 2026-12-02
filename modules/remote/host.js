@@ -506,10 +506,11 @@ export class RemoteGateway {
   }
 
   async #resolveWorkDir() {
-    const candidate = this.bin ? dirname(dirname(this.bin)) : null
-    if (candidate && existsSync(candidate)) return candidate
+    // 绝不能把 cwd 设在 node_modules/dsh-quay-bot 内：Windows NTFS 下任何存活子进程
+    // （dsh-remote / cloudflared）持有该目录句柄都会导致 pnpm 升级重命名报 ERR_PNPM_EPERM。
     await mkdir(this.home, { recursive: true }).catch(() => {})
-    return existsSync(this.home) ? this.home : homedir()
+    if (existsSync(this.home)) return this.home
+    return homedir()
   }
 
   async #runDetachedUp({ timeoutMs = 120_000 } = {}) {

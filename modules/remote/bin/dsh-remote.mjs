@@ -86,6 +86,7 @@ async function cmdUp() {
         process.execPath,
         [scriptPath, 'up', '--foreground', '--config', config.configPath ?? join(config.home, 'config.json')],
         {
+          cwd: config.home,
           detached: true,
           windowsHide: true,
           stdio: ['ignore', out, out],

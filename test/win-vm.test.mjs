@@ -26,6 +26,7 @@ import {
   parseWslListVerbose,
   parseWslVersionInfo,
   readWindowsSystemProxy,
+  resolveWindowsHostArch,
   resolveWindowsHostProxyUrl,
   rewriteProxyForWsl,
   startWslTcpBridge,
@@ -202,6 +203,21 @@ const noopLogger = { info() {}, warn() {}, error() {}, debug() {} }
   assert.equal(win11ZeroDistroZh.supported, true)
   assert.equal(win11ZeroDistroZh.status, 'needs_import')
   assert.equal(win11ZeroDistroZh.wslVersion, '3.0.5.0')
+
+  // 4k. Windows 11 ARM64 running x64-emulated Electron (`os.arch()='x64'`, `PROCESSOR_ARCHITEW6432='ARM64'`) -> MUST pick `vmArch='arm64'`!
+  assert.equal(resolveWindowsHostArch('x64', { PROCESSOR_ARCHITEW6432: 'ARM64', PROCESSOR_ARCHITECTURE: 'AMD64' }), 'arm64')
+  const wow64Arm = detectWinVmSupport({
+    platform: 'win32',
+    arch: 'x64',
+    release: '10.0.26300',
+    env: { PROCESSOR_ARCHITEW6432: 'ARM64', PROCESSOR_ARCHITECTURE: 'AMD64' },
+    runWslSync: (args) => {
+      if (args[0] === '--version') return { ok: true, code: 0, stdout: 'WSL 版本: 3.0.5.0\n内核版本: 6.18.58.1-1\n', stderr: '' }
+      return { ok: false, code: 1, stdout: '适用于 Linux 的 Windows 子系统没有已安装的分发。', stderr: '' }
+    },
+  })
+  assert.equal(wow64Arm.arch, 'arm64')
+  assert.equal(wow64Arm.vmArch, 'arm64')
 }
 
 // 5. Pure-JS POSIX tar builder (verified with real `tar -xf` + CRLF->LF normalization on .sh)

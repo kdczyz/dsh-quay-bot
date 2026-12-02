@@ -10324,7 +10324,8 @@ window.__ModuleLoader__.load({
                   const showProv = provisioningActive || provPhase === 'reboot_required' || (provPhase === 'error' && Boolean(vmProvisioning && vmProvisioning.error))
                   const showMirrors = mirrors.length > 0
                   if (!showProv && !showMirrors) return null
-                  const pctNum = vmProvisioning && typeof vmProvisioning.percent === 'number' && Number.isFinite(vmProvisioning.percent)
+                  const isProvError = provPhase === 'error'
+                  const pctNum = !isProvError && vmProvisioning && typeof vmProvisioning.percent === 'number' && Number.isFinite(vmProvisioning.percent)
                     ? Math.max(0, Math.min(100, vmProvisioning.percent))
                     : null
                   const phaseTitleMap = {
@@ -10340,10 +10341,12 @@ window.__ModuleLoader__.load({
                     reboot_required: 'WSL2 已启用，请重启 Windows 生效',
                     error: '虚拟屏初始化失败',
                   }
-                  const titleText = (vmProvisioning && vmProvisioning.message) || phaseTitleMap[provPhase] || '镜像源延迟测速'
-                  const speedText = vmProvisioning ? fmtSpeed(vmProvisioning.speedBps) : ''
-                  const etaText = vmProvisioning ? fmtEta(vmProvisioning.etaSec) : ''
-                  const hasBytes = Boolean(vmProvisioning && Number(vmProvisioning.downloadedBytes) > 0)
+                  const titleText = isProvError
+                    ? ((vmProvisioning && (vmProvisioning.error || vmProvisioning.message)) || phaseTitleMap.error)
+                    : ((vmProvisioning && vmProvisioning.message) || phaseTitleMap[provPhase] || '镜像源延迟测速')
+                  const speedText = !isProvError && vmProvisioning ? fmtSpeed(vmProvisioning.speedBps) : ''
+                  const etaText = !isProvError && vmProvisioning ? fmtEta(vmProvisioning.etaSec) : ''
+                  const hasBytes = Boolean(!isProvError && vmProvisioning && Number(vmProvisioning.downloadedBytes) > 0)
                   const bytesText = hasBytes
                     ? (Number(vmProvisioning.totalBytes) > 0
                       ? `${fmtBytesMb(vmProvisioning.downloadedBytes)} / ${fmtBytesMb(vmProvisioning.totalBytes)}`
@@ -10356,8 +10359,13 @@ window.__ModuleLoader__.load({
                   },
                     showProv
                       ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '5px', marginBottom: showMirrors ? '8px' : '0' } },
-                        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '11.5px' } },
-                          h('span', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: titleText }, titleText),
+                        h('div', { style: { display: 'flex', alignItems: isProvError ? 'flex-start' : 'center', justifyContent: 'space-between', gap: '8px', fontSize: '11.5px' } },
+                          h('span', {
+                            style: isProvError
+                              ? { fontWeight: 600, color: '#ef4444', lineHeight: '1.4', whiteSpace: 'normal', wordBreak: 'break-word' }
+                              : { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                            title: titleText,
+                          }, titleText),
                           pctNum !== null
                             ? h('strong', { style: { fontFamily: 'monospace', fontSize: '12px', flexShrink: 0 } }, `${pctNum.toFixed(1)}%`)
                             : null),

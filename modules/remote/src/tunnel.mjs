@@ -615,7 +615,9 @@ export class Tunnel {
     const fd = openSync(logPath, 'a')
     let child
     try {
+      ensureDir(this.config.home)
       child = spawn(command, args, {
+        cwd: this.config.home,
         stdio: ['ignore', fd, fd],
         detached: true,
         windowsHide: true,

@@ -383,6 +383,17 @@ const WSL_KERNEL_UPDATE_RE = /(?:0x800701bc|kernel\s+component|内核组件|核�
 const WSL_NO_DISTRO_RE = /(?:no\s+installed\s+distributions|没有已安装的分发|沒有已安裝的發佈)/iu
 
 /**
+ * Detect true Windows host CPU architecture even when running inside an x64-emulated
+ * Electron/Node process on Windows 11 ARM64 (`PROCESSOR_ARCHITEW6432=ARM64`).
+ */
+export function resolveWindowsHostArch(arch = os.arch(), env = process.env) {
+  const raw = String(env?.PROCESSOR_ARCHITEW6432 || env?.PROCESSOR_ARCHITECTURE || '').trim().toUpperCase()
+  if (raw === 'ARM64') return 'arm64'
+  if (raw === 'AMD64' || raw === 'X64') return 'x64'
+  return String(arch || os.arch())
+}
+
+/**
  * Inspect Windows host + WSL2 readiness synchronously.
  * Injectable `runWslSync` makes all diagnostic branches 100% unit-testable on non-Windows hosts.
  */
@@ -390,20 +401,22 @@ export function detectWinVmSupport({
   platform = os.platform(),
   arch = os.arch(),
   release = os.release(),
+  env = process.env,
   distro = process.env.BOTSCREEN_WSL_DISTRO || DEFAULT_WSL_DISTRO,
   runWslSync = defaultRunWslSync,
 } = {}) {
   const isWin = platform === 'win32'
+  const effectiveArch = isWin ? resolveWindowsHostArch(arch, env) : arch
   const buildNumber = parseWindowsBuild(release)
-  const supportedArch = arch === 'x64' || arch === 'arm64'
-  const vmArch = arch === 'arm64' ? 'arm64' : 'amd64'
+  const supportedArch = effectiveArch === 'x64' || effectiveArch === 'arm64'
+  const vmArch = effectiveArch === 'arm64' ? 'arm64' : 'amd64'
 
   const base = {
     isWin,
     supported: false,
     status: 'not-win32',
     platform,
-    arch,
+    arch: effectiveArch,
     vmArch,
     buildNumber,
     distro,
@@ -966,7 +979,7 @@ export class WinVmManager {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      this.#setProvisioning({ phase: 'error', error: `自动启用 WSL2 失败：${msg}` })
+      this.#setProvisioning({ phase: 'error', message: `自动启用 WSL2 失败：${msg}`, error: `自动启用 WSL2 失败：${msg}`, percent: null, speedBps: 0, etaSec: null })
       return { ok: false, status: info.status, rebootRequired: false, message: `自动启用 WSL2 失败（可能取消了管理员授权）：${msg}`, fixHint: info.fixHint || '' }
     }
 
@@ -976,8 +989,9 @@ export class WinVmManager {
       return { ok: true, status: after.status, rebootRequired: false, message: 'WSL2 已自动就绪' }
     }
     if (after.status === 'virtualization_disabled') {
-      this.#setProvisioning({ phase: 'error', error: after.reason || '硬件虚拟化或嵌套虚拟化未开启' })
-      return { ok: false, status: after.status, rebootRequired: false, message: after.reason || '硬件虚拟化或嵌套虚拟化未开启', fixHint: after.fixHint || '' }
+      const virtReason = after.reason || '硬件虚拟化或嵌套虚拟化未开启'
+      this.#setProvisioning({ phase: 'error', message: virtReason, error: virtReason, percent: null, speedBps: 0, etaSec: null })
+      return { ok: false, status: after.status, rebootRequired: false, message: virtReason, fixHint: after.fixHint || '' }
     }
     this.#setProvisioning({
       phase: 'reboot_required',
@@ -1195,7 +1209,15 @@ export class WinVmManager {
       this.#logger?.info?.(`win-vm: imported private WSL2 distro '${this.#distro}' (${vmArch})`)
       return { imported: true, distro: this.#distro, installDir: this.distroInstallDir() }
     })().catch((err) => {
-      this.#setProvisioning({ phase: 'error', error: err instanceof Error ? err.message : String(err) })
+      const errMsg = err instanceof Error ? err.message : String(err)
+      this.#setProvisioning({
+        phase: 'error',
+        message: errMsg,
+        error: errMsg,
+        percent: null,
+        speedBps: 0,
+        etaSec: null,
+      })
       throw err
     }).finally(() => {
       this.#provisionPromise = null

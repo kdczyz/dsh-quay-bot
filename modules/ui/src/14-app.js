@@ -85,7 +85,8 @@
             const maxW = which === 'pane' ? Math.min(560, Math.round(window.innerWidth * 0.5)) : Math.min(620, Math.round(window.innerWidth * 0.55))
             try { event.currentTarget.setPointerCapture(event.pointerId) } catch (_e) { /* ignore */ }
             const onMove = (ev) => {
-              const dx = ev.clientX - startX
+              // 页面整体 zoom 1.1：换算回未缩放的 CSS px，拖拽才跟手。
+              const dx = (ev.clientX - startX) / 1.1
               const next = Math.max(minW, Math.min(maxW, which === 'pane' ? startW + dx : startW - dx))
               if (which === 'pane') setPaneWidth(next)
               else setRailWidth(next)
@@ -327,13 +328,43 @@
             : undefined
           const isSettingsView = selection && (selection.kind === 'settings' || selection.kind === 'memory')
           const activeBot = selectedBot
+          // 打开设置页时自动折叠左侧 Bot 列表栏；离开时恢复此前状态。
+          // 设置针对当前 Bot，左栏折叠后右侧设置区即可全宽展示。
+          const paneCollapsedBeforeSettingsRef = useRef(null)
+          useEffect(() => {
+            if (isSettingsView) {
+              if (paneCollapsedBeforeSettingsRef.current === null) paneCollapsedBeforeSettingsRef.current = paneCollapsed
+              if (!paneCollapsed) setPaneCollapsed(true)
+            } else if (paneCollapsedBeforeSettingsRef.current !== null) {
+              setPaneCollapsed(paneCollapsedBeforeSettingsRef.current)
+              paneCollapsedBeforeSettingsRef.current = null
+            }
+          }, [isSettingsView])
           const activeGroup = selection && selection.kind === 'group'
             ? groups.find(group => group.id === selection.id)
             : undefined
           const activeSessionId = activeBot ? activeBot.sessionId : null
           const activeRows = activeBot ? sessionRowsOf(activeBot) : []
+          // Human-interaction cards live in the conversation now, filtered to
+          // whichever Bot/Group Room the user is currently looking at.
+          const inScope = (entry) => {
+            if (!entry) return false
+            if (activeGroup) return entry.roomId === activeGroup.id
+            if (activeBot) return entry.botId === activeBot.id && !entry.roomId
+            return false
+          }
+          const scopedInteractions = {
+            approvals: approvals.filter(inScope),
+            questions: questions.filter(inScope),
+            screenHelps: screenHelps.filter(inScope),
+            onCommand: hostCommand,
+            onTakeover: (entry) => { void openScreenTakeover(null, entry) },
+          }
 
-          const tabKeyOf = (page) => page.kind === 'settings' ? `settings:${page.module || 'soul'}` : `${page.kind}:${page.refId}`
+          // 设置标签按 botId + module 区分：设置针对当前 Bot，不同 Bot 的设置互不串台。
+          const tabKeyOf = (page) => page.kind === 'settings'
+            ? `settings:${page.botId || 'all'}:${page.module || 'soul'}`
+            : `${page.kind}:${page.refId}`
           const openPage = (page) => {
             setForm(null)
             const key = tabKeyOf(page)
@@ -374,15 +405,15 @@
             if (tab.kind === 'bot') { const b = bots.find(x => x.id === tab.refId); return b ? b.name : tab.refId }
             if (tab.kind === 'group') { const g = groups.find(x => x.id === tab.refId); return g ? g.name : tab.refId }
             if (tab.kind === 'screen') return `${tab.botName || tab.refId} · ${t('screen.tabLabel')}`
+            if (tab.kind === 'settings') {
+              const b = bots.find(x => x.id === tab.botId)
+              return b ? `${b.name} · ${t('pane.settings')}` : t('pane.settings')
+            }
             return t('pane.settings')
           }
           const openBotEntry = (bot) => openPage({ kind: 'bot', refId: bot.id })
           const openGroupEntry = (group) => openPage({ kind: 'group', refId: group.id })
           const openSettingsView = (moduleKey = 'soul', targetBotId = '') => openPage({ kind: 'settings', module: moduleKey, botId: targetBotId || (activeBot && activeBot.id) || '' })
-          useEffect(() => {
-            if (didInitTabRef.current) return
-            if (bots.length > 0) { didInitTabRef.current = true; openPage({ kind: 'bot', refId: bots[0].id }) }
-          }, [bots.length])
           const createGroup = async (draft) => {
             const room = await hostCommand('room.save', { draft: {
               name: draft.name,
@@ -470,28 +501,6 @@
               hostSnapshot.status === 'error'
                 ? h('button', { className: 'bm-btn small', onClick: () => { void refreshHost() } }, t('host.retry'))
                 : null)
-          const approvalBanner = (approvals.length === 0 && questions.length === 0 && screenHelps.length === 0) ? null : h('div', { className: 'bm-approvals' },
-            screenHelps.map(help => h(ScreenHelpCard, {
-              key: help.id,
-              entry: help,
-              onCommand: hostCommand,
-              onTakeover: (entry) => { void openScreenTakeover(null, entry) },
-            })),
-            approvals.map(approval => h('div', { key: approval.id, className: 'bm-approval' },
-              h('div', { className: 'bm-approval-text' },
-                h('span', { className: 'bm-approval-name' }, approval.botName),
-                h('span', { className: 'bm-approval-tool' }, approval.toolName),
-                approval.reason ? h('span', { className: 'bm-approval-reason' }, approval.reason) : null),
-              h('div', { className: 'bm-approval-actions' },
-                h('button', { className: 'bm-btn small primary', onClick: () => hostCommand('approval.decide', { approvalId: approval.id, decision: 'once' }).catch(() => {}) }, t('approval.once')),
-                !approval.roomId
-                  ? h('button', { className: 'bm-btn small', onClick: () => hostCommand('approval.decide', { approvalId: approval.id, decision: 'session' }).catch(() => {}) }, t('approval.session'))
-                  : null,
-                !approval.roomId
-                  ? h('button', { className: 'bm-btn small', onClick: () => hostCommand('approval.decide', { approvalId: approval.id, decision: 'always' }).catch(() => {}) }, t('approval.always'))
-                  : null,
-                h('button', { className: 'bm-btn small danger', onClick: () => hostCommand('approval.decide', { approvalId: approval.id, decision: 'deny' }).catch(() => {}) }, t('approval.deny'))))),
-            questions.map(question => h(QuestionCard, { key: question.id, entry: question })))
           const paneToggleLabel = t(paneCollapsed ? 'pane.expand' : 'pane.collapse')
           const paneCollapseButton = h('button', {
             type: 'button',
@@ -561,7 +570,7 @@
           const pane = h('aside', {
             className: 'bm-pane',
             'data-collapsed': paneCollapsed ? 'true' : undefined,
-            style: paneCollapsed ? undefined : { width: `${Math.round(paneWidth)}px` },
+            style: paneCollapsed ? undefined : { width: `${Math.round(paneWidth)}px`, transition: 'none' },
           },
             brandHeader,
             h('div', { className: 'bm-pane-head' },
@@ -741,6 +750,7 @@
                 group: activeGroup,
                 bots,
                 settings: appSettings,
+                interactions: scopedInteractions,
                 onEdit: () => setForm({ mode: 'groupEdit', group: activeGroup }),
               })
               : activeBot && activeSessionId
@@ -756,38 +766,57 @@
                     onToggleRail: () => setRailOpen(v => !v),
                     onActivity: botActivity(activeBot),
                     onSeen: botSeen(activeBot),
+                    interactions: scopedInteractions,
                   }),
                   railOpen
-                    ? h(RightScreenPanel, {
-                      key: `rail-${activeBot.id}`,
-                      bot: activeBot,
-                      screen: screensMap[activeBot.id] || null,
-                      screenGateway,
-                      systemInfo: (hostSnapshot.state && hostSnapshot.state.system) || null,
-                      hostScreenSupported: Boolean(hostSnapshot.state && 'screenGateway' in hostSnapshot.state),
-                      gatewayAvailable: screenGateway.available === true,
-                      routines: routines.filter(routine => routine.botId === activeBot.id),
-                      onCommand: hostCommand,
-                      onRefreshHost: () => { void refreshHost() },
-                      onOpenSystemSettings: () => openSettingsView('system'),
-                      onOpenTakeover: (b) => openScreenTakeover(b, screenHelps.find(s => s.botId === b.id) || null),
-                    })
+                    ? h(React.Fragment, null,
+                      h('div', {
+                        className: 'bm-col-resizer',
+                        role: 'separator',
+                        'aria-orientation': 'vertical',
+                        title: t('layout.resize'),
+                        onPointerDown: beginColumnResize('rail'),
+                      }),
+                      h(RightScreenPanel, {
+                        key: `rail-${activeBot.id}`,
+                        width: railWidth,
+                        bot: activeBot,
+                        screen: screensMap[activeBot.id] || null,
+                        screenGateway,
+                        systemInfo: (hostSnapshot.state && hostSnapshot.state.system) || null,
+                        hostScreenSupported: Boolean(hostSnapshot.state && 'screenGateway' in hostSnapshot.state),
+                        gatewayAvailable: screenGateway.available === true,
+                        routines: routines.filter(routine => routine.botId === activeBot.id),
+                        onCommand: hostCommand,
+                        onRefreshHost: () => { void refreshHost() },
+                        onOpenSystemSettings: () => openSettingsView('system'),
+                        onOpenTakeover: (b) => openScreenTakeover(b, screenHelps.find(s => s.botId === b.id) || null),
+                      }))
                     : null)
                 : activeBot
                   ? h('section', { className: 'bm-detail-col' }, detailBody)
-                  : h('section', { className: 'bm-empty bm-detail-empty' },
-                  h('h2', null, t('page.empty.title')),
-                  h('p', null, t('page.empty.body')),
-                  h('button', { className: 'bm-btn primary', onClick: () => setForm({ mode: 'create' }) }, t('page.empty.cta')))
+                  : h('div', { className: 'bm-empty-companion-host' },
+                    h(EmptyBotCompanion, {
+                      bots,
+                      onCreate: () => setForm({ mode: 'create' }),
+                      onPick: (bot) => openBotEntry(bot),
+                    }))
 
-          const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || activeGroup || (activeBot && activeSessionId))
+          const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || activeGroup || (activeBot && activeSessionId) || !activeTab)
           return h('div', { className: 'bm-page bm-page-split' },
             h('style', null, CSS + DS_THEME_CSS),
             pane,
+            paneCollapsed ? null : h('div', {
+              className: 'bm-col-resizer',
+              role: 'separator',
+              'aria-orientation': 'vertical',
+              title: t('layout.resize'),
+              onPointerDown: beginColumnResize('pane'),
+            }),
             h('section', {
               className: 'bm-detail-col',
               style: fullBleedRight ? { padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' } : undefined,
-            }, tabBar, hostNotice, approvalBanner, detail),
+            }, tabBar, hostNotice, detail),
             h(ScreenTakeoverModal, {
               modal: takeoverModal,
               screen: takeoverModal ? (screensMap[takeoverModal.botId] || null) : null,

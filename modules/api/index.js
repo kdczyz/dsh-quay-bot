@@ -1485,7 +1485,27 @@ export class BotApi {
   #usageSummary(state) {
     let totalTokens = 0
     let totalRoomMessages = 0
+    let todayTokens = 0
+    const todayKey = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
     const byRoom = []
+    // 汇总每个 Bot 的每日 token 历史，供用量页按天堆叠面积图展示。
+    const dailyMap = new Map() // day -> { day, [botId]: tokens }
+    const botsMeta = []
+    for (const bot of state.bots ?? []) {
+      botsMeta.push({ id: bot.id, name: bot.name || bot.id, color: bot.color || '' })
+      const usage = bot.tokenUsage
+      if (usage && usage.day === todayKey) todayTokens += Number(usage.tokens) || 0
+      const rows = Array.isArray(usage?.history) && usage.history.length
+        ? usage.history
+        : (usage && usage.day ? [{ day: usage.day, tokens: Number(usage.tokens) || 0 }] : [])
+      for (const row of rows) {
+        if (!row || typeof row.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.day)) continue
+        let entry = dailyMap.get(row.day)
+        if (!entry) { entry = { day: row.day }; dailyMap.set(row.day, entry) }
+        entry[bot.id] = (entry[bot.id] || 0) + (Number(row.tokens) || 0)
+      }
+    }
+    const byBotDaily = [...dailyMap.values()].sort((a, b) => a.day.localeCompare(b.day)).slice(-30)
     for (const room of state.rooms ?? []) {
       const tokens = Number(room.budget?.tokensUsed) || 0
       const messages = Number(room.budget?.messages) || (room.transcript?.length ?? 0)
@@ -1503,10 +1523,13 @@ export class BotApi {
     }
     return {
       totalTokens,
+      todayTokens,
       totalRoomMessages,
       botCount: (state.bots ?? []).length,
       roomCount: (state.rooms ?? []).length,
       routineCount: (state.routines ?? []).length,
+      byBotDaily,
+      bots: botsMeta,
       byRoom,
     }
   }
@@ -3094,7 +3117,7 @@ export class BotApi {
         approvalPolicy: resolvedApproval ?? 'ask',
         permissionRole: draft.permissionRole === 'admin' ? 'admin' : 'worker',
         dailyTokenLimit: clampInt(draft.dailyTokenLimit, 0, 1_000_000_000, 0),
-        tokenUsage: { day: '', tokens: 0 },
+        tokenUsage: { day: '', tokens: 0, history: [] },
         disabledSkills: Array.isArray(draft.disabledSkills)
           ? [...new Set(draft.disabledSkills.filter(s => typeof s === 'string' && s.trim() !== '').map(s => s.trim()))].sort()
           : [],

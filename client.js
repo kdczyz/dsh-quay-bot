@@ -90,6 +90,25 @@ window.__ModuleLoader__.load({
         'chat.toolTitle.message': 'Message',
         'chat.toolTitle.botTeam': 'Bot team',
         'chat.toolTitle.generic': 'Tool call',
+        'chat.card.approval': 'Approval needed',
+        'chat.card.question': 'A Bot asked you a question',
+        'chat.card.screenHelp': 'Screen takeover requested',
+        'chat.card.vaultTitle': 'Save login to password vault',
+        'chat.card.vaultDesc': 'Enter the account and password below. The password is encrypted in your browser and never enters the chat or the model.',
+        'chat.card.vaultOrigin': 'Site / app',
+        'chat.card.vaultUsername': 'Account',
+        'chat.card.vaultPassword': 'Password',
+        'chat.card.vaultUsernamePlaceholder': 'Account / email',
+        'chat.card.vaultPasswordPlaceholder': 'Password',
+        'chat.card.vaultSave': 'Save to vault',
+        'chat.card.vaultSaved': 'Saved. Your Bot has been resumed automatically.',
+        'chat.card.vaultMode': 'Save mode',
+        'chat.card.vaultModeUpdate': 'Update this account',
+        'chat.card.vaultModeNew': 'Add another account',
+        'chat.card.vaultExpired': 'This card has expired. Ask the Bot to send a new one.',
+        'chat.card.vaultError': 'Could not load the card.',
+        'chat.card.vaultEncryptFail': 'Your browser could not encrypt the password (secure context required).',
+        'chat.card.vaultOriginHint': 'Save the exact login address so the Bot can fill it later.',
         'chat.toolArgs': 'Arguments',
         'chat.toolOutput': 'Output',
         'chat.toolRunning': 'running',
@@ -136,6 +155,13 @@ window.__ModuleLoader__.load({
         'model.effort': 'Effort',
         'model.effortDefault': 'Default',
         'model.createDefaultNote': 'Every new Bot starts with the DSH default model. You can switch models anytime from the chat input box.',
+        'model.searchPlaceholder': 'Search models by name, ID, description or provider…',
+        'model.searchClear': 'Clear search',
+        'model.allProviders': 'All providers',
+        'model.resultCount': '{n} of {total} models',
+        'model.searchEmpty': 'No models match your search.',
+        'model.vision': 'Vision',
+        'model.reasoning': 'Reasoning',
         'perm.label': 'Permission',
         'perm.readOnly': 'Read Only',
         'perm.readOnlyDesc': 'Inspect only; deny actions that require approval.',
@@ -380,6 +406,8 @@ window.__ModuleLoader__.load({
         'pane.memory': 'Memory Hub',
         'pane.settings': 'Settings',
         'settings.title': 'Bot Settings',
+        'settings.currentBot': 'Current Bot',
+        'settings.hint': 'All settings below apply only to this Bot.',
         'settings.back': 'Overview',
         'settings.groupWork': 'Work',
         'settings.groupAgent': 'Agent',
@@ -395,11 +423,65 @@ window.__ModuleLoader__.load({
         'settings.memory': 'Memory',
         'settings.format': 'Response Format',
         'settings.usage': 'Usage',
+        'usage.todayTokens': 'Today Tokens',
+        'usage.chartTitle': 'Daily token usage (stacked by Bot)',
+        'usage.chartEmpty': 'No usage data yet. Daily totals appear here after Bots run.',
+        'usage.chartAria': 'Stacked area chart of daily token usage per Bot',
+        'usage.modelDefault': 'Default model',
         'settings.approval': 'Approval & Governance',
         'settings.mcp': 'MCP Servers',
         'settings.channels': 'Webhooks & Alerts',
         'settings.integrations': 'Plugins & Tools',
         'settings.logs': 'Logs',
+        'settings.vault': 'Password Vault',
+        'vault.subtitle': 'One encrypted vault shared by every Bot. Review stored logins, audit their usage, edit or delete them, and save a new one here — the password is encrypted in your browser and never enters the chat or any model.',
+        'vault.entries': 'entries',
+        'vault.refresh': 'Refresh',
+        'vault.empty': 'No logins saved yet. Add one below, or ask a Bot to request a vault card in chat.',
+        'vault.origin': 'Site / app',
+        'vault.account': 'Account',
+        'vault.uses': 'Uses',
+        'vault.created': 'Created',
+        'vault.lastUsed': 'Last used',
+        'vault.actions': 'Actions',
+        'vault.audit': 'Usage trail',
+        'vault.hideAudit': 'Hide trail',
+        'vault.auditEmpty': 'No usage events recorded yet.',
+        'vault.time': 'Time',
+        'vault.event': 'Event',
+        'vault.actor': 'Actor',
+        'vault.bot': 'Bot',
+        'vault.editAccount': 'Edit account',
+        'vault.delete': 'Delete',
+        'vault.confirmDelete': 'Confirm delete',
+        'vault.cancel': 'Cancel',
+        'vault.updated': 'Account updated.',
+        'vault.removed': 'Entry removed.',
+        'vault.saved': 'Saved to the vault.',
+        'vault.addTitle': 'Save a new login',
+        'vault.addHint': 'The origin must match the exact login URL the Bot will fill. Passwords are encrypted in your browser before leaving it.',
+        'vault.kind': 'Type',
+        'vault.kindWeb': 'Web',
+        'vault.kindApp': 'App',
+        'vault.kindDesktop': 'Desktop',
+        'vault.title': 'Label',
+        'vault.titlePlaceholder': 'Optional short label',
+        'vault.originPlaceholder': 'https://example.com/login',
+        'vault.password': 'Password',
+        'vault.needOrigin': 'Enter the site / app first.',
+        'vault.needPassword': 'Enter a password.',
+        'vault.needUsername': 'Enter an account name.',
+        'vault.saving': 'Saving…',
+        'vault.save': 'Save to vault',
+        'vault.addEntry': 'Add login',
+        'vault.accountCount': '{n} account(s)',
+        'memory.graph': 'Memory Map',
+        'memory.graphHint': 'Visual map of this Bot\'s long-term notes. Click a node to read it, toggle to edit the raw Markdown.',
+        'memory.editRaw': 'Edit raw notes',
+        'memory.viewGraph': 'View map',
+        'memory.graphEmpty': 'No notes yet — switch to raw editing to add the first section.',
+        'memory.nodeCount': '{n} notes',
+        'memory.section': 'Section',
         'settings.mcpDesc': 'Shared with normal mode with reversed precedence: Bot Mode uses Bot MCP > Normal MCP; Normal Mode uses Normal MCP > Bot MCP.',
         'settings.mcpAdd': 'Add / Edit Bot MCP Server',
         'settings.mcpTest': 'Test',
@@ -451,6 +533,19 @@ window.__ModuleLoader__.load({
         'rich.copyPath': 'Copy path',
         'memory.title': 'Team Memory Hub',
         'memory.subtitle': 'One pluggable memory provider shared across all Bots, isolated per Bot by agent_id. Switch built-in providers or download new ones.',
+        'memory.subtitleShort': 'Memories are saved and recalled automatically, isolated per Bot. Switch providers and view diagnostics under Advanced.',
+        'memory.statusOkHint': 'Memory is healthy — saving and recalling automatically.',
+        'memory.statusFallbackHint': 'Memory is healthy · Running in local mode; memories are saved as usual.',
+        'memory.statusOffHint': 'Memory is temporarily unavailable — check the connection.',
+        'memory.modeFallbackShort': 'Local mode',
+        'memory.prefetchShort': 'Recall before turns',
+        'memory.syncShort': 'Save after turns',
+        'memory.autoReflectionShort': 'Auto-organize notes',
+        'memory.advanced': 'Advanced settings',
+        'memory.advancedHint': 'Providers · Diagnostics · Install',
+        'memory.identity': 'Identity',
+        'memory.diagnostics': 'Connection diagnostics',
+        'memory.installHintShort': 'Enter an npm package, Git URL or local plugin folder to install and activate.',
         'memory.test': 'Test health',
         'memory.testing': 'Testing…',
         'memory.modeGateway': 'Gateway online',
@@ -516,6 +611,12 @@ window.__ModuleLoader__.load({
         'screen.copyLink': 'Copy link',
         'screen.copied': 'Link copied',
         'tabs.new': 'New tab',
+        'layout.resize': 'Drag to resize',
+        'empty.selectBot': 'Choose a Bot conversation',
+        'empty.selectBotSub': 'Pick a Bot on the left, or click me to morph',
+        'empty.morph': 'Morph',
+        'empty.morphPoke': 'Poke me',
+        'empty.morphHint': 'My eyes follow your cursor · click me to poke',
         'screen.tabLabel': 'Screen',
         'screen.popout': 'Pop out',
         'screen.tabCloseRelease': 'Hand back & close',
@@ -726,6 +827,25 @@ window.__ModuleLoader__.load({
         'chat.toolTitle.message': '消息',
         'chat.toolTitle.botTeam': 'Bot 团队',
         'chat.toolTitle.generic': '工具调用',
+        'chat.card.approval': '需要工具审批',
+        'chat.card.question': 'Bot 向你提了一个问题',
+        'chat.card.screenHelp': '请求人工接管屏幕',
+        'chat.card.vaultTitle': '保存登录到密码箱',
+        'chat.card.vaultDesc': '在下方填写账号和密码。密码会在浏览器内加密，绝不进入对话或模型上下文。',
+        'chat.card.vaultOrigin': '站点 / 应用',
+        'chat.card.vaultUsername': '账号',
+        'chat.card.vaultPassword': '密码',
+        'chat.card.vaultUsernamePlaceholder': '账号 / 邮箱',
+        'chat.card.vaultPasswordPlaceholder': '密码',
+        'chat.card.vaultSave': '保存到密码箱',
+        'chat.card.vaultSaved': '已保存，你的 Bot 已自动继续运行。',
+        'chat.card.vaultMode': '保存方式',
+        'chat.card.vaultModeUpdate': '更新此账号',
+        'chat.card.vaultModeNew': '新增另一个账号',
+        'chat.card.vaultExpired': '该卡片已过期，请让 Bot 重新发送。',
+        'chat.card.vaultError': '卡片加载失败。',
+        'chat.card.vaultEncryptFail': '浏览器无法加密密码（需要 HTTPS 安全上下文）。',
+        'chat.card.vaultOriginHint': '保存准确的登录地址，便于 Bot 之后自动填入。',
         'chat.toolArgs': '参数',
         'chat.toolOutput': '输出',
         'chat.toolRunning': '运行中',
@@ -772,6 +892,13 @@ window.__ModuleLoader__.load({
         'model.effort': '推理等级',
         'model.effortDefault': '默认',
         'model.createDefaultNote': '所有新建 Bot 默认使用 DSH 默认模型，创建后可在聊天输入框随时切换指定模型。',
+        'model.searchPlaceholder': '按名称、ID、描述或供应商搜索模型…',
+        'model.searchClear': '清空搜索',
+        'model.allProviders': '全部供应商',
+        'model.resultCount': '{n} / {total} 个模型',
+        'model.searchEmpty': '没有匹配的模型。',
+        'model.vision': '视觉',
+        'model.reasoning': '推理',
         'perm.label': '权限',
         'perm.readOnly': '仅可查看',
         'perm.readOnlyDesc': '仅允许查看，拒绝需要审批的操作',
@@ -1016,6 +1143,8 @@ window.__ModuleLoader__.load({
         'pane.memory': '记忆库',
         'pane.settings': '设置',
         'settings.title': 'Bot 设置',
+        'settings.currentBot': '当前 Bot',
+        'settings.hint': '以下所有设置仅针对当前 Bot 生效。',
         'settings.back': '返回概览',
         'settings.groupWork': '工作',
         'settings.groupAgent': '智能体',
@@ -1031,11 +1160,65 @@ window.__ModuleLoader__.load({
         'settings.memory': '记忆',
         'settings.format': '回复格式',
         'settings.usage': '用量',
+        'usage.todayTokens': '今日 Tokens',
+        'usage.chartTitle': '每日 Token 用量（按 Bot 堆叠）',
+        'usage.chartEmpty': '暂无用量数据。Bot 产生对话后会按天记录在这里。',
+        'usage.chartAria': '按天堆叠的各 Bot Token 用量面积图',
+        'usage.modelDefault': '默认模型',
         'settings.approval': '审批与治理',
         'settings.mcp': 'MCP 服务',
         'settings.channels': 'Webhook 与通知',
         'settings.integrations': '插件与集成',
         'settings.logs': '日志',
+        'settings.vault': '密码箱',
+        'vault.subtitle': '所有 Bot 共用一套加密密码箱。在这里查看已存登录、审计使用记录、修改账号或删除，也可直接新增保存——密码在浏览器内加密，绝不进入聊天或任何模型。',
+        'vault.entries': '条记录',
+        'vault.refresh': '刷新',
+        'vault.empty': '暂无已保存的登录。可在下方新增，或让 Bot 在聊天中发送密码箱卡片。',
+        'vault.origin': '站点 / 应用',
+        'vault.account': '账号',
+        'vault.uses': '使用次数',
+        'vault.created': '创建时间',
+        'vault.lastUsed': '最近使用',
+        'vault.actions': '操作',
+        'vault.audit': '使用记录',
+        'vault.hideAudit': '收起记录',
+        'vault.auditEmpty': '暂无使用记录。',
+        'vault.time': '时间',
+        'vault.event': '事件',
+        'vault.actor': '操作者',
+        'vault.bot': 'Bot',
+        'vault.editAccount': '修改账号',
+        'vault.delete': '删除',
+        'vault.confirmDelete': '确认删除',
+        'vault.cancel': '取消',
+        'vault.updated': '账号已更新。',
+        'vault.removed': '记录已删除。',
+        'vault.saved': '已保存到密码箱。',
+        'vault.addTitle': '新增登录',
+        'vault.addHint': '站点地址必须与 Bot 自动填入时的登录地址完全一致。密码在浏览器内加密后才离开本机。',
+        'vault.kind': '类型',
+        'vault.kindWeb': '网页',
+        'vault.kindApp': '应用',
+        'vault.kindDesktop': '桌面',
+        'vault.title': '名称',
+        'vault.titlePlaceholder': '可选简短名称',
+        'vault.originPlaceholder': 'https://example.com/login',
+        'vault.password': '密码',
+        'vault.needOrigin': '请先填写站点 / 应用。',
+        'vault.needPassword': '请输入密码。',
+        'vault.needUsername': '请输入账号。',
+        'vault.saving': '保存中…',
+        'vault.save': '保存到密码箱',
+        'vault.addEntry': '新增登录',
+        'vault.accountCount': '{n} 个账号',
+        'memory.graph': '记忆图谱',
+        'memory.graphHint': '该 Bot 长期记忆的可视化地图。点击节点查看内容，切换可编辑原始 Markdown。',
+        'memory.editRaw': '编辑原文',
+        'memory.viewGraph': '查看图谱',
+        'memory.graphEmpty': '暂无记忆——切换到编辑原文添加第一个章节。',
+        'memory.nodeCount': '{n} 条记忆',
+        'memory.section': '章节',
         'settings.mcpDesc': '与普通模式互通但优先级相反：Bot 模式下 Bot MCP 优先于普通 MCP（同名自动独立覆写）；普通模式下普通 MCP 优先。',
         'settings.mcpAdd': '新增 / 编辑 Bot MCP 服务',
         'settings.mcpTest': '测试连接',
@@ -1087,6 +1270,19 @@ window.__ModuleLoader__.load({
         'rich.copyPath': '复制路径',
         'memory.title': '团队记忆库（Memory Hub）',
         'memory.subtitle': '所有 Bot 共用一套可插拔记忆库插件，按 agent_id 为每个 Bot 隔离记忆。默认内置 Memory_tencentdb，支持下载与随时切换其他记忆库。',
+        'memory.subtitleShort': '记忆自动保存、自动召回，各 Bot 独立隔离。高级设置里可切换插件和查看连接诊断。',
+        'memory.statusOkHint': '记忆服务正常，正在自动保存与召回。',
+        'memory.statusFallbackHint': '记忆服务正常 · 当前使用本地模式，记忆照常保存，不影响使用。',
+        'memory.statusOffHint': '记忆服务暂时不可用，请检查连接。',
+        'memory.modeFallbackShort': '本地模式',
+        'memory.prefetchShort': '发言前自动回忆',
+        'memory.syncShort': '结束后自动保存',
+        'memory.autoReflectionShort': '自动整理经验',
+        'memory.advanced': '高级设置',
+        'memory.advancedHint': '插件切换 · 连接诊断 · 下载安装',
+        'memory.identity': '身份标识',
+        'memory.diagnostics': '连接诊断',
+        'memory.installHintShort': '填写 npm 包、Git 地址或本地插件目录，一键安装并启用。',
         'memory.test': '检测连接',
         'memory.testing': '检测中…',
         'memory.modeGateway': 'Gateway 在线',
@@ -1152,6 +1348,12 @@ window.__ModuleLoader__.load({
         'screen.copyLink': '复制链接',
         'screen.copied': '链接已复制',
         'tabs.new': '新建标签页',
+        'layout.resize': '拖拽调整宽度',
+        'empty.selectBot': '选择一个 Bot 会话吧',
+        'empty.selectBotSub': '从左侧挑一个 Bot，或者点我换个形象',
+        'empty.morph': '换一个形象',
+        'empty.morphPoke': '逗一下',
+        'empty.morphHint': '眼睛会跟着你的鼠标转 · 点我逗一下',
         'screen.tabLabel': '屏幕',
         'screen.popout': '弹出独立窗口',
         'screen.tabCloseRelease': '归还并关闭',
@@ -1506,7 +1708,9 @@ window.__ModuleLoader__.load({
         background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); cursor: pointer; }
       .bm-rail:hover { background: var(--dsw-alias-button-floating-hover); }
       .bm-page { box-sizing: border-box; height: 100%; overflow: auto; padding: 40px 32px 64px;
-        background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; }
+        background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit;
+        /* Bot 模式整体按 1.1× 渲染（字体与控件等比放大，保持排版一致） */
+        zoom: var(--bm-ui-zoom, 1.1); }
       .bm-inner { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
       .bm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
       .bm-eyebrow { font-size: 12px; line-height: 16px; letter-spacing: 0.04em; text-transform: uppercase;
@@ -1615,9 +1819,10 @@ window.__ModuleLoader__.load({
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .bm-unread { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--dsw-alias-brand-primary); }
       .bm-msg-name { font-size: 10px; line-height: 14px; font-weight: 600; color: var(--dsw-alias-label-tertiary); margin-bottom: 3px; }
-      .bm-page-split { display: flex; height: 100%; padding: 0; overflow: hidden;
-        /* Standalone page has no shell sidebar: still clear the window strip (macOS). */
-        padding-top: var(--dsh-frame-top-clearance, 0px); }
+      .bm-page-split { display: flex; height: 100%; padding: 0; overflow: hidden; }
+      /* 中/右两栏顶到窗口最上方（不再整体下移），窗口顶部留白只在左栏内部消化，
+         并让左栏从最顶部就铺满侧栏底色，消除顶部与左侧分区块的色差。 */
+      .bm-page-split > .bm-pane { padding-top: calc((var(--dsh-frame-top-clearance, 0px) + 10px) / 1.1); }
       .bm-pane { width: 296px; flex: none; box-sizing: border-box; display: flex; flex-direction: column;
         border-right: 0.5px solid var(--dsw-alias-border-l2); padding: 12px 8px; gap: 6px; overflow: hidden; }
       .bm-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 6px; }
@@ -1912,6 +2117,39 @@ window.__ModuleLoader__.load({
         padding: 0 5px; border-radius: 4px; background: var(--dsw-alias-bg-layer-2); }
       .bm-approval-reason { color: var(--dsw-alias-label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 380px; }
       .bm-approval-actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+      /* In-conversation human-interaction cards (approval / question / screen help) */
+      .bm-interaction-cards { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; }
+      .bm-interaction-item { border: 0.5px solid var(--dsw-alias-border-selected);
+        border-radius: 10px; padding: 9px 11px; background: var(--dsw-alias-bg-layer-1);
+        box-shadow: 0 2px 12px rgba(0,0,0,.1); }
+      .bm-interaction-kind { font-size: 10px; line-height: 14px; font-weight: 600; letter-spacing: .04em;
+        text-transform: uppercase; color: var(--dsw-alias-brand-primary); margin-bottom: 6px; }
+      .bm-inline-approval { border: 0; background: transparent; padding: 0; box-shadow: none; }
+      .bm-interaction-item .bm-qcard, .bm-interaction-item .bm-help-card { border: 0; padding: 0; box-shadow: none; }
+      /* Password-vault card embedded in assistant text */
+      .bm-vault-adjacent .bm-md { display: contents; }
+      .bm-vault-card { border: 0.5px solid var(--dsw-alias-border-selected); border-radius: 10px;
+        padding: 11px 13px; margin: 8px 0; background: var(--dsw-alias-bg-layer-1);
+        box-shadow: 0 2px 14px rgba(0,0,0,.12); max-width: 440px; }
+      .bm-vault-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+      .bm-vault-icon { font-size: 16px; line-height: 1; }
+      .bm-vault-title { font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+      .bm-vault-badge { margin-left: auto; font-size: 10px; line-height: 15px; padding: 1px 7px;
+        border-radius: 999px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-tertiary); }
+      .bm-vault-body { display: flex; flex-direction: column; gap: 8px; }
+      .bm-vault-desc { font-size: 11.5px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
+      .bm-vault-origin { display: flex; flex-direction: column; gap: 3px; }
+      .bm-vault-origin code { font-family: var(--dsw-alias-font-mono, monospace); font-size: 11px;
+        padding: 5px 7px; border-radius: 5px; background: var(--dsw-alias-bg-layer-2);
+        color: var(--dsw-alias-label-primary); word-break: break-all; }
+      .bm-vault-field { display: flex; flex-direction: column; gap: 3px; }
+      .bm-vault-label { font-size: 10.5px; line-height: 14px; font-weight: 600;
+        color: var(--dsw-alias-label-secondary); }
+      .bm-vault-hint { font-size: 10px; line-height: 14px; color: var(--dsw-alias-label-tertiary); }
+      .bm-vault-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
+      .bm-vault-note { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+      .bm-vault-saved { font-size: 12px; line-height: 18px; color: #16a34a; font-weight: 600; }
+      .bm-vault-card[data-state='saved'] { border-color: color-mix(in srgb, #16a34a 50%, transparent); }
       .bm-bot-group { display: flex; flex-direction: column; gap: 1px; padding-bottom: 4px; }
       .bm-group-title { font-size: 10px; line-height: 14px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
         color: var(--dsw-alias-label-tertiary); padding: 6px 8px 2px; }
@@ -2087,13 +2325,23 @@ window.__ModuleLoader__.load({
       .bm-settings { display: flex; height: 100%; min-height: 0; overflow: hidden; }
       .bm-set-nav { width: 310px; flex: none; overflow: auto; padding: 18px 16px 32px;
         border-right: 0.5px solid var(--dsw-alias-border-l2); display: flex; flex-direction: column; gap: 14px; }
+      /* Flex-column children default to flex-shrink:1; combined with the cards'
+         overflow:hidden that squashes rows (labels clipped) instead of scrolling. */
+      .bm-set-nav > * { flex: 0 0 auto; min-height: 0; }
       .bm-set-hero { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 4px 4px; }
       .bm-set-hero-top { display: flex; align-items: center; justify-content: space-between; width: 100%; }
+      .bm-set-scope { margin-top: 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
+        color: var(--dsw-alias-brand-primary, var(--bm-mc, #e04a4a));
+        padding: 3px 9px; border-radius: 999px;
+        background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--bm-mc, #e04a4a)) 12%, transparent); }
+      .bm-set-scope-hint { margin: 0; text-align: center; font-size: 11px; line-height: 1.5;
+        color: var(--dsw-alias-label-tertiary); }
       .bm-set-botpills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
       .bm-set-group-label { font-size: 11px; font-weight: 600; color: var(--dsw-alias-label-tertiary);
         padding: 4px 6px 0; letter-spacing: 0.03em; }
       .bm-set-card { border-radius: 14px; border: 0.5px solid var(--dsw-alias-border-l2);
         background: var(--dsw-alias-card-fill); overflow: hidden; display: flex; flex-direction: column; }
+      .bm-set-card > * { flex: 0 0 auto; }
       .bm-set-row { appearance: none; border: 0; background: transparent; font: inherit; width: 100%; box-sizing: border-box;
         display: flex; align-items: center; gap: 11px; padding: 11px 14px; color: var(--dsw-alias-label-primary);
         cursor: pointer; text-align: left; border-bottom: 0.5px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2)); }
@@ -2108,6 +2356,32 @@ window.__ModuleLoader__.load({
       .bm-set-chev { font-size: 14px; color: var(--dsw-alias-label-tertiary); opacity: 0.7; }
       .bm-set-body { flex: 1; min-width: 0; overflow: auto; padding: 24px 28px 48px; }
       .bm-set-panel { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+      /* Password vault: site groups -> accounts */
+      .bm-vault-add { border-radius: 12px; border: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); padding: 14px 16px; }
+      .bm-vault-group { border-radius: 12px; border: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-card-fill); overflow: hidden; margin-top: 10px; }
+      .bm-vault-group-head { appearance: none; border: 0; background: transparent; width: 100%; box-sizing: border-box;
+        display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; font: inherit;
+        color: var(--dsw-alias-label-primary); text-align: left; }
+      .bm-vault-group-head:hover { background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-vault-caret { font-size: 15px; color: var(--dsw-alias-label-tertiary); width: 12px; flex: none; }
+      .bm-vault-site { font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-vault-kind, .bm-vault-count { font-size: 11px; color: var(--dsw-alias-label-tertiary); flex: none;
+        padding: 2px 8px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); }
+      .bm-vault-count { margin-left: auto; }
+      .bm-vault-accounts { border-top: 0.5px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2)); padding: 6px 14px 10px; }
+      .bm-vault-account { padding: 10px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2)); }
+      .bm-vault-account:last-child { border-bottom: 0; }
+      .bm-vault-account-row { display: flex; flex-direction: column; gap: 2px; }
+      .bm-vault-audit .bm-table { font-size: 11px; }
+      /* Memory map visualisation */
+      .bm-mgraph { border-radius: 12px; border: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-card-fill); padding: 14px 16px; }
+      .bm-mgraph-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+      .bm-mgraph-head h2 { margin: 0 0 4px; font-size: 14px; }
+      .bm-mgraph-stage { margin-top: 12px; border-radius: 10px; background: var(--dsw-alias-bg-layer-2); overflow: hidden; }
+      .bm-mgraph-node { cursor: pointer; }
+      .bm-mgraph-label { font-size: 10.5px; font-weight: 600; fill: var(--dsw-alias-label-secondary); pointer-events: none; }
+      .bm-mgraph-detail { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2);
+        display: flex; gap: 10px; align-items: flex-start; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-primary); }
       .bm-sys-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
       .bm-sys-card { border-radius: 12px; border: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2);
         padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
@@ -2156,6 +2430,56 @@ window.__ModuleLoader__.load({
       .bm-mem-results { display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 18px;
         padding: 10px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1);
         border: 0.5px solid var(--dsw-alias-border-l2); white-space: pre-wrap; }
+      /* Memory Hub — compact layout: one-line status + collapsible advanced area. */
+      .bm-mem-status-hint { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+      .bm-mem-status-hint[data-state='ok'] { color: #2f9e6e; }
+      .bm-mem-status-hint[data-state='warn'] { color: #b06a00; }
+      .bm-mem-status-hint[data-state='err'] { color: var(--dsw-alias-label-error); }
+      .bm-mem-main { gap: 12px; }
+      .bm-mem-disclosure { appearance: none; border: 0; border-top: 0.5px solid var(--dsw-alias-border-l2);
+        background: transparent; color: var(--dsw-alias-label-primary); font: inherit;
+        display: flex; align-items: center; gap: 8px; width: 100%; padding: 12px 2px 2px; cursor: pointer; text-align: left; }
+      .bm-mem-disclosure:hover { color: var(--dsw-alias-brand-primary); }
+      .bm-mem-disclosure .bm-routine-meta { margin-left: auto; font-size: 11px; }
+      .bm-mem-caret { display: inline-block; width: 12px; color: var(--dsw-alias-label-tertiary); font-size: 15px; }
+      .bm-mem-advanced { display: flex; flex-direction: column; gap: 16px; padding-top: 12px; }
+      .bm-mem-advanced-block { display: flex; flex-direction: column; gap: 8px; }
+      .bm-mem-advanced-block h3 { margin: 0; font-size: 12px; line-height: 16px; font-weight: 600;
+        color: var(--dsw-alias-label-tertiary); }
+      .bm-mem-catalog { display: flex; flex-direction: column; gap: 8px; }
+      @media (max-width: 560px) {
+        .bm-mem-panel .bm-row { grid-template-columns: 1fr; }
+        .bm-mem-card-top { gap: 6px; }
+        .bm-mem-disclosure .bm-routine-meta { display: none; }
+      }
+      /* Token usage — stacked daily area chart */
+      .bm-usage-chart { display: flex; flex-direction: column; gap: 10px;
+        border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg);
+        background: var(--dsw-alias-card-fill); padding: 16px; }
+      .bm-usage-chart-title { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+      .bm-usage-axis { font-size: 10px; fill: var(--dsw-alias-label-tertiary); }
+      .bm-usage-legend { display: flex; flex-wrap: wrap; gap: 12px; }
+      .bm-usage-legend-item { display: inline-flex; align-items: center; gap: 6px;
+        font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); }
+      .bm-usage-legend-item i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+      .bm-usage-legend-item em { font-style: normal; color: var(--dsw-alias-label-tertiary); font-size: 10px; }
+      .bm-usage-chart-stage { position: relative; }
+      .bm-usage-tooltip { position: absolute; top: 6px; transform: translateX(-50%);
+        min-width: 220px; max-width: 300px; z-index: 5; pointer-events: none;
+        background: var(--dsw-alias-bg-layer-1); border: 0.5px solid var(--dsw-alias-border-l2);
+        border-radius: var(--dsw-radius-md); padding: 10px 12px;
+        box-shadow: 0 6px 20px rgba(0,0,0,0.12); display: flex; flex-direction: column; gap: 6px; }
+      .bm-usage-tip-head { display: flex; justify-content: space-between; gap: 12px;
+        font-size: 12px; color: var(--dsw-alias-label-primary); padding-bottom: 6px;
+        border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
+      .bm-usage-tip-head span { color: var(--dsw-alias-label-secondary); }
+      .bm-usage-tip-row { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+      .bm-usage-tip-row i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+      .bm-usage-tip-name { color: var(--dsw-alias-label-primary); font-weight: 500; white-space: nowrap; }
+      .bm-usage-tip-model { color: var(--dsw-alias-label-tertiary); font-size: 10px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-usage-tip-row strong { margin-left: auto; font-variant-numeric: tabular-nums;
+        color: var(--dsw-alias-label-primary); white-space: nowrap; }
       .bm-foot-toggle:not([data-wide='true']) span { display: none; }
       .bm-foot-toggle { appearance: none; border: 0; background: transparent; color: var(--dsw-alias-label-secondary);
         font: inherit; font-size: 12px; line-height: 16px; display: inline-flex; align-items: center; gap: 6px;
@@ -2165,6 +2489,9 @@ window.__ModuleLoader__.load({
 
       /* ---- 3-column workspace + Right Rail (Screen Card + Scheduled Tasks) ---- */
       .bm-workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+      /* 中间对话页保持原本大小：抵消 .bm-page 的 1.1 缩放（1 / 1.1），
+         左侧 Bot 列表与右侧屏幕/任务栏仍按 1.1 放大。 */
+      .bm-workspace > .bm-chat { zoom: calc(1 / 1.1); }
       .bm-right-rail { width: 296px; flex: none; border-left: 0.5px solid var(--dsw-alias-border-l2);
         background: var(--dsw-alias-bg-layer-0, var(--dsw-alias-card-fill)); display: flex; flex-direction: column; overflow-y: auto; }
       @media (max-width: 1020px) { .bm-right-rail { width: 256px; } }
@@ -2641,6 +2968,104 @@ window.__ModuleLoader__.load({
       .bm-tab-pick:hover { background: var(--dsw-alias-interactive-bg-hover); }
       .bm-screen-tab-inline .bm-modal-head { border-radius: 0; }
       .bm-screen-tab-inline .bm-modal-stage { max-height: none; flex: 1 1 auto; min-height: 0; }
+
+      /* 分栏拖拽调整大小（参考 DSH 三栏） */
+      .bm-col-resizer { flex: 0 0 6px; align-self: stretch; cursor: col-resize; position: relative; z-index: 5;
+        background: transparent; -webkit-app-region: no-drag; }
+      .bm-col-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px;
+        background: transparent; transition: background .12s ease; }
+      .bm-col-resizer:hover::after, .bm-col-resizer:active::after { background: var(--dsw-alias-state-business-primary, #3964FE); }
+
+      /* 顶部可拖拽移动窗口：只在“非交互区”生效，标签/按钮/输入永远可点击。
+         不要再给整条 tabbar / 右栏 tab 设 drag —— 它们会吞掉点击、只触发拖窗。 */
+      .bm-ds-brand, .bm-pane-head { -webkit-app-region: drag; }
+      .bm-pane { position: relative; }
+      .bm-pane::before { content: ''; position: absolute; top: 0; left: 0; right: 0;
+        height: calc(var(--dsh-frame-top-clearance, 0px) / 1.1); -webkit-app-region: drag; }
+      .bm-tab, .bm-tab-close, .bm-tab-add, .bm-tab-picker, .bm-tab-pick,
+      .bm-pane-head button, .bm-pane-head input, .bm-pane-collapse,
+      .bm-rail-tab, .bm-rail-tabs button { -webkit-app-region: no-drag; }
+
+      /* 空状态：随机形象 + 艺术标题 */
+      .bm-empty-companion-host { flex: 1; min-height: 0; display: flex; }
+      .bm-empty-companion { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 8px; padding: 28px 24px; text-align: center; overflow: auto; }
+      .bm-empty-title { font-family: "Snell Roundhand","Segoe Script","Brush Script MT","Kaiti SC","STKaiti","KaiTi","楷体",cursive,serif;
+        font-style: italic; font-weight: 700; font-size: clamp(24px, 3vw, 38px); letter-spacing: .05em; line-height: 1.25;
+        color: #111418; }
+      body[data-ds-dark-theme] .bm-empty-title { color: #9aa3b2; }
+      .bm-empty-sub { font-size: 13px; color: var(--dsw-alias-label-tertiary); }
+      .bm-companion-stage { margin: 6px 0 0; cursor: pointer; user-select: none; outline: none;
+        display: flex; align-items: center; justify-content: center;
+        animation: bm-bot-float 4.2s ease-in-out infinite; will-change: transform; }
+      .bm-companion-avatar { display: inline-flex; }
+      .bm-companion-actions { display: flex; gap: 8px; justify-content: center; margin-top: 4px; }
+      .bm-companion-stage:focus-visible { filter: drop-shadow(0 0 10px rgba(122,162,255,.7)); }
+      .bm-companion-stage[data-pop='true'] { animation: bm-bot-pop .44s cubic-bezier(.34,1.56,.64,1); }
+      .bm-companion-hint { font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+      .bm-companion-bots { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; max-width: 460px; }
+      .bm-companion-bot { appearance: none; border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31);
+        background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.08)); color: var(--dsw-alias-label-primary);
+        font-size: 12.5px; padding: 7px 14px; border-radius: 999px; cursor: pointer;
+        transition: transform .12s ease, background .12s ease; }
+      .bm-companion-bot:hover { background: var(--dsw-alias-interactive-bg-hover); transform: translateY(-1px); }
+      @keyframes bm-bot-float { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-10px) } }
+      @keyframes bm-bot-pop { 0% { transform: scale(1) } 40% { transform: scale(1.14) rotate(-3deg) } 70% { transform: scale(.97) rotate(2deg) } 100% { transform: scale(1) } }
+      @media (prefers-reduced-motion: reduce) { .bm-companion-stage { animation: none; } }
+      /* Bot model picker — full-width searchable card grid */
+      .bm-model-page { display: flex; flex-direction: column; gap: 16px; min-height: 100%; box-sizing: border-box; }
+      .bm-model-top { display: flex; flex-direction: column; gap: 12px;
+        border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg);
+        background: var(--dsw-alias-card-fill); padding: 20px 22px; }
+      .bm-model-headline h2 { margin: 0 0 4px; font-size: 18px; line-height: 26px; }
+      .bm-model-mode { align-self: flex-start; }
+      .bm-model-mode button { font-size: 12px; padding: 6px 16px; }
+      .bm-model-toolbar { display: flex; gap: 10px; align-items: center; }
+      .bm-model-search { position: relative; flex: 1; display: flex; align-items: center; }
+      .bm-model-search-icon { position: absolute; left: 12px; font-size: 17px; color: var(--dsw-alias-label-tertiary); pointer-events: none; }
+      .bm-model-search .bm-input { padding-left: 34px; padding-right: 32px; font-size: 14px; height: 40px; }
+      .bm-model-search-clear { position: absolute; right: 8px; appearance: none; border: 0; background: transparent;
+        color: var(--dsw-alias-label-tertiary); font-size: 18px; line-height: 1; cursor: pointer; padding: 4px 8px; }
+      .bm-model-search-clear:hover { color: var(--dsw-alias-label-primary); }
+      .bm-model-provider-select { width: 220px; flex: none; height: 40px; }
+      .bm-model-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+      .bm-model-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+        gap: 14px; align-content: start; flex: 1; }
+      .bm-model-card { appearance: none; text-align: left; cursor: pointer; box-sizing: border-box;
+        display: flex; flex-direction: column; gap: 8px; min-height: 148px; padding: 18px;
+        border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg);
+        background: var(--dsw-alias-card-fill); color: var(--dsw-alias-label-primary);
+        transition: border-color .12s ease, transform .12s ease, box-shadow .12s ease; }
+      .bm-model-card:hover { border-color: var(--dsw-alias-border-selected); transform: translateY(-2px);
+        box-shadow: 0 6px 18px rgba(0,0,0,0.08); }
+      .bm-model-card[data-active='true'] { border-color: var(--dsw-alias-brand-primary);
+        box-shadow: inset 0 0 0 0.5px var(--dsw-alias-brand-primary); }
+      .bm-model-card-top { display: flex; align-items: center; gap: 8px; }
+      .bm-model-card-name { font-size: 15px; line-height: 22px; font-weight: 600; }
+      .bm-model-card-badge { font-size: 10px; line-height: 16px; padding: 1px 7px; border-radius: 999px;
+        background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); }
+      .bm-model-card-check { margin-left: auto; width: 20px; height: 20px; border-radius: 50%;
+        background: var(--dsw-alias-brand-primary); color: #fff; font-size: 12px;
+        display: inline-flex; align-items: center; justify-content: center; }
+      .bm-model-card-id { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .bm-model-card-desc { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary);
+        display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+      .bm-model-card-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; }
+      .bm-model-tag { font-size: 10px; line-height: 16px; padding: 1px 7px; border-radius: 5px;
+        background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); }
+      .bm-model-effort { margin-top: 6px; padding-top: 10px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+      .bm-model-empty { grid-column: 1 / -1; text-align: center; padding: 48px 20px; }
+      .bm-model-savebar { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 14px 22px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg);
+        background: var(--dsw-alias-card-fill); }
+      .bm-model-selection { font-size: 13px; color: var(--dsw-alias-label-secondary); }
+      @media (max-width: 680px) {
+        .bm-model-toolbar { flex-direction: column; align-items: stretch; }
+        .bm-model-provider-select { width: 100%; }
+        .bm-model-grid { grid-template-columns: 1fr; }
+      }
       ${REMOTE_CSS}
     `
 
@@ -4906,6 +5331,21 @@ const DS_THEME_CSS = `
           const mentionMembers = props.mentionMembers || null
           const nodes = []
           const source = String(props.text || '')
+
+          // Password-vault markers render as an inline card instead of raw text.
+          // Split on VAULT_CARD_MARKER_RE so the rest keeps its normal markdown flow.
+          if (source.indexOf('[vault-card:') !== -1) {
+            const segments = source.split(VAULT_CARD_MARKER_RE)
+            for (let si = 0; si < segments.length; si += 1) {
+              if (si % 2 === 1) {
+                nodes.push(h(VaultCard, { key: `vault-${si}-${segments[si]}`, cardId: segments[si] }))
+              } else if (segments[si].trim() !== '') {
+                nodes.push(h('div', { key: `vault-text-${si}`, className: 'bm-vault-adjacent' },
+                  h(MarkdownText, { text: segments[si], formatOptions: fmt, mentionMembers })))
+              }
+            }
+            return h('div', { className: 'bm-md' }, nodes)
+          }
           let index = 0
 
           const renderFencedOrPlain = (segment) => {
@@ -5113,6 +5553,216 @@ const DS_THEME_CSS = `
         function reasoningSummary(text) {
           const line = String(text || '').split(/\r?\n/).map(part => part.trim()).find(part => part !== '') || ''
           return line.replaceAll('**', '').replace(/^[-*>#\s]+/, '').slice(0, 200)
+        }
+
+        /* ---- Password-vault card ------------------------------------------------
+           A Bot emits `[vault-card:vc_xxx]` verbatim in its reply. The App swaps
+           that marker for this form, fetches the one-shot card (origin + RSA
+           public key) straight from the gateway, and encrypts the account +
+           password entirely in the browser. The plaintext never reaches the
+           chat, the model, or any log. */
+        const VAULT_CARD_MARKER_RE = /\[vault-card:(vc_[a-z0-9]+)\]/g
+        const vaultBytesToB64 = (bytes) => {
+          let binary = ''
+          const chunk = 0x8000
+          for (let i = 0; i < bytes.length; i += chunk) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk))
+          }
+          return window.btoa(binary)
+        }
+        const vaultB64ToBytes = (b64) => {
+          const binary = window.atob(String(b64 || '').replace(/\s/g, ''))
+          const out = new Uint8Array(binary.length)
+          for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i)
+          return out
+        }
+        const vaultImportPublicKey = (pem) => {
+          const body = String(pem || '')
+            .replace(/-----BEGIN PUBLIC KEY-----/g, '')
+            .replace(/-----END PUBLIC KEY-----/g, '')
+            .replace(/\s/g, '')
+          return window.crypto.subtle.importKey(
+            'spki',
+            vaultB64ToBytes(body),
+            { name: 'RSA-OAEP', hash: 'SHA-256' },
+            false,
+            ['encrypt'],
+          )
+        }
+
+        function VaultCard(props) {
+          const t = useT()
+          const cardId = props.cardId
+          const [card, setCard] = useState(null)
+          const [state, setState] = useState('loading') // loading | ready | expired | error | saved
+          const [error, setError] = useState('')
+          const [username, setUsername] = useState('')
+          const [password, setPassword] = useState('')
+          const [mode, setMode] = useState('update')
+          const [busy, setBusy] = useState(false)
+          useEffect(() => {
+            let cancelled = false
+            setState('loading')
+            fetch(`/botmode/api/vault/card?cardId=${encodeURIComponent(cardId)}`, {
+              credentials: 'include', cache: 'no-store',
+            })
+              .then(async (response) => {
+                let payload = null
+                try { payload = await response.json() } catch (_e) { payload = null }
+                if (cancelled) return
+                if (!response.ok || !payload || payload.ok !== true) {
+                  setState(response.status === 404 ? 'expired' : 'error')
+                  return
+                }
+                setCard(payload)
+                setUsername(String(payload.usernamePrefill || ''))
+                setMode(payload.targetEntryId ? 'update' : 'new')
+                setState('ready')
+              })
+              .catch(() => { if (!cancelled) setState('error') })
+            return () => { cancelled = true }
+          }, [cardId])
+          const submit = async (event) => {
+            if (event && typeof event.preventDefault === 'function') event.preventDefault()
+            if (busy || !card || !card.publicKey) return
+            if (String(password).length === 0) { setError(t('chat.card.vaultPassword')); return }
+            setBusy(true)
+            setError('')
+            try {
+              if (!window.crypto || !window.crypto.subtle) throw new Error(t('chat.card.vaultEncryptFail'))
+              const aesKey = await window.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt'])
+              const rawKey = await window.crypto.subtle.exportKey('raw', aesKey)
+              const iv = window.crypto.getRandomValues(new Uint8Array(12))
+              const payloadBytes = new TextEncoder().encode(JSON.stringify({
+                username: String(username || '').slice(0, 200),
+                password: String(password),
+              }))
+              // The vault sets AAD = cardId; WebCrypto must use the same AAD or
+              // GCM authentication fails on the server side.
+              const aad = new TextEncoder().encode(cardId)
+              const ciphertext = new Uint8Array(await window.crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, payloadBytes))
+              // WebCrypto appends the 16-byte GCM auth tag to the ciphertext;
+              // the vault expects ct and tag as separate fields.
+              const tagBytes = ciphertext.slice(ciphertext.length - 16)
+              const ctBytes = ciphertext.slice(0, ciphertext.length - 16)
+              const publicKey = await vaultImportPublicKey(card.publicKey)
+              const wrappedKey = await window.crypto.subtle.encrypt(
+                { name: 'RSA-OAEP' }, publicKey, rawKey,
+              )
+              const response = await fetch('/botmode/api/vault/entry', {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  cardId,
+                  wrappedKey: vaultBytesToB64(new Uint8Array(wrappedKey)),
+                  iv: vaultBytesToB64(iv),
+                  ct: vaultBytesToB64(ctBytes),
+                  tag: vaultBytesToB64(tagBytes),
+                  ...(mode === 'new' ? { mode: 'new' } : {}),
+                }),
+              })
+              let saved = null
+              try { saved = await response.json() } catch (_e) { saved = null }
+              if (!response.ok || !saved || saved.ok !== true) throw new Error((saved && saved.error) || `Vault answered ${response.status}`)
+              setPassword('')
+              setState('saved')
+            } catch (failure) {
+              setError((failure && failure.message) || t('chat.card.vaultError'))
+              setBusy(false)
+            }
+          }
+          const title = (card && card.title) || t('chat.card.vaultTitle')
+          const origin = (card && card.origin) || ''
+          return h('div', { className: 'bm-vault-card', 'data-state': state },
+            h('div', { className: 'bm-vault-head' },
+              h('span', { className: 'bm-vault-icon' }, '🔐'),
+              h('span', { className: 'bm-vault-title' }, title),
+              h('span', { className: 'bm-vault-badge' }, 'vault')),
+            state === 'loading'
+              ? h('div', { className: 'bm-vault-body bm-muted' }, '…')
+              : state === 'expired'
+                ? h('div', { className: 'bm-vault-body bm-vault-note' }, t('chat.card.vaultExpired'))
+                : state === 'error'
+                  ? h('div', { className: 'bm-vault-body bm-vault-note' }, t('chat.card.vaultError'))
+                  : state === 'saved'
+                    ? h('div', { className: 'bm-vault-body bm-vault-saved' }, '✓ ', t('chat.card.vaultSaved'))
+                    : h('form', { className: 'bm-vault-body', onSubmit: submit },
+                      h('div', { className: 'bm-vault-desc' }, t('chat.card.vaultDesc')),
+                      origin !== ''
+                        ? h('div', { className: 'bm-vault-origin' },
+                          h('span', { className: 'bm-vault-label' }, t('chat.card.vaultOrigin')),
+                          h('code', null, origin))
+                        : null,
+                      h('label', { className: 'bm-vault-field' },
+                        h('span', { className: 'bm-vault-label' }, t('chat.card.vaultUsername')),
+                        h('input', {
+                          className: 'bm-input', value: username, autoComplete: 'username',
+                          placeholder: t('chat.card.vaultUsernamePlaceholder'),
+                          onChange: e => setUsername(e.target.value),
+                        })),
+                      h('label', { className: 'bm-vault-field' },
+                        h('span', { className: 'bm-vault-label' }, t('chat.card.vaultPassword')),
+                        h('input', {
+                          className: 'bm-input', type: 'password', value: password, autoComplete: 'current-password',
+                          placeholder: t('chat.card.vaultPasswordPlaceholder'),
+                          onChange: e => setPassword(e.target.value),
+                        })),
+                      h('div', { className: 'bm-vault-hint' }, t('chat.card.vaultOriginHint')),
+                      error !== '' ? h('div', { className: 'bm-error' }, error) : null,
+                      h('div', { className: 'bm-vault-actions' },
+                        h('button', { type: 'submit', className: 'bm-btn small primary', disabled: busy }, t('chat.card.vaultSave')))))
+        }
+
+        /** A tool-approval card rendered inline in the conversation. */
+        function ApprovalCard(props) {
+          const t = useT()
+          const approval = props.entry
+          const decide = (decision) => {
+            props.onCommand('approval.decide', { approvalId: approval.id, decision }).catch(() => {})
+          }
+          return h('div', { className: 'bm-approval bm-inline-approval' },
+            h('div', { className: 'bm-approval-text' },
+              h('span', { className: 'bm-approval-name' }, approval.botName || 'Bot'),
+              h('span', { className: 'bm-approval-tool' }, approval.toolName),
+              approval.reason ? h('span', { className: 'bm-approval-reason' }, approval.reason) : null),
+            h('div', { className: 'bm-approval-actions' },
+              h('button', { type: 'button', className: 'bm-btn small primary', onClick: () => decide('once') }, t('approval.once')),
+              !approval.roomId
+                ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => decide('session') }, t('approval.session'))
+                : null,
+              !approval.roomId
+                ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => decide('always') }, t('approval.always'))
+                : null,
+              h('button', { type: 'button', className: 'bm-btn small danger', onClick: () => decide('deny') }, t('approval.deny'))))
+        }
+
+        /**
+         * Pending human-interaction cards (tool approval / ask_user_question /
+         * screen takeover) rendered IN the conversation instead of a top banner.
+         * The caller pre-filters entries to the current Bot or Group Room.
+         */
+        function InteractionCards(props) {
+          const t = useT()
+          const approvals = props.approvals || []
+          const questions = props.questions || []
+          const helps = props.screenHelps || []
+          const total = approvals.length + questions.length + helps.length
+          if (total === 0) return null
+          return h('div', { className: 'bm-interaction-cards' },
+            approvals.map(approval => h('div', { key: `apr-${approval.id}`, className: 'bm-interaction-item' },
+              h('div', { className: 'bm-interaction-kind' }, t('chat.card.approval')),
+              h(ApprovalCard, { entry: approval, onCommand: props.onCommand }))),
+            questions.map(question => h('div', { key: `q-${question.id}`, className: 'bm-interaction-item' },
+              h('div', { className: 'bm-interaction-kind' }, t('chat.card.question')),
+              h(QuestionCard, { entry: question }))),
+            helps.map(help => h('div', { key: `help-${help.id}`, className: 'bm-interaction-item' },
+              h('div', { className: 'bm-interaction-kind' }, t('chat.card.screenHelp')),
+              h(ScreenHelpCard, {
+                entry: help,
+                onCommand: props.onCommand,
+                onTakeover: props.onTakeover,
+              }))))
         }
 
         function ToolCallRow(props) {
@@ -5681,8 +6331,11 @@ const DS_THEME_CSS = `
                 throw new Error((payload && payload.error) || `History answered ${response.status}`)
               }
               if (payload.sessionId === '') {
+                // First-mount race: the Bot is visible in state, but the Host
+                // store has not attached its Session id yet. Do NOT mark ready
+                // here — that would stop the periodic retry in `tick` and leave
+                // the pane stuck on the empty placeholder until a manual refresh.
                 liveRef.current.last = Date.now()
-                setFeedReady(true)
                 return
               }
               applyFeed(payload.entries, payload.cursor)
@@ -5691,6 +6344,8 @@ const DS_THEME_CSS = `
               if (!silent) setFeedError((failure && failure.message) || String(failure))
             }
           }, [props.bot.id, applyFeed, refreshTranscript])
+          const tRef = useRef(t)
+          tRef.current = t
           const connectLive = useCallback(() => {
             const current = liveRef.current.source
             if (current) {
@@ -5757,13 +6412,13 @@ const DS_THEME_CSS = `
             source.addEventListener('feed-error', (message) => {
               touch()
               const payload = readFrame(message)
-              setFeedError((payload && payload.error) || t('chat.liveRetry'))
+              setFeedError((payload && payload.error) || tRef.current('chat.liveRetry'))
             })
             source.addEventListener('error', () => {
               if (liveRef.current.source !== source) return
-              setFeedError(t('chat.liveRetry'))
+              setFeedError(tRef.current('chat.liveRetry'))
             })
-          }, [props.bot.id, applyFeed, appendFeed, t])
+          }, [props.bot.id, applyFeed, appendFeed])
           useEffect(() => {
             setFeed([])
             setSnapshotTurns([])
@@ -5956,6 +6611,15 @@ const DS_THEME_CSS = `
                     h('span', { className: 'bm-run-icon' }, h('span', { className: 'bm-spin' })),
                     h('span', { className: 'bm-run-text' }, t('chat.runningFor', { time: elapsedText })),
                     h('span', { className: 'bm-run-dots', 'aria-hidden': true }, '···'))
+                  : null,
+                props.interactions
+                  ? h(InteractionCards, {
+                    approvals: props.interactions.approvals,
+                    questions: props.interactions.questions,
+                    screenHelps: props.interactions.screenHelps,
+                    onCommand: props.interactions.onCommand,
+                    onTakeover: props.interactions.onTakeover,
+                  })
                   : null,
                 feedError !== '' && !running
                   ? h('div', { className: 'bm-feed-note' }, feedError)
@@ -6757,6 +7421,15 @@ const DS_THEME_CSS = `
                     message.seq ? h('span', { className: 'bm-muted', style: { marginLeft: 'auto', fontWeight: 400 } }, `#${message.seq}`) : null),
                   h(MarkdownText, { text: stripInjectedContext(message.text), mentionMembers: members }))
               }),
+              props.interactions
+                ? h(InteractionCards, {
+                  approvals: props.interactions.approvals,
+                  questions: props.interactions.questions,
+                  screenHelps: props.interactions.screenHelps,
+                  onCommand: props.interactions.onCommand,
+                  onTakeover: props.interactions.onTakeover,
+                })
+                : null,
               // Real-time main reply streams rendered directly inline in `.bm-log` (zero tool calls, zero separate bottom cards)
               members.map(bot => h(RoomInlineStreamMessage, {
                 key: `live-${bot.id}`,
@@ -6882,6 +7555,189 @@ const DS_THEME_CSS = `
                         h('path', { d: 'M10 16V4M4 10l6-6 6 6', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }))))))))
         }
 
+        /**
+         * Stacked area chart of daily token usage, one smooth (curved) series
+         * per Bot. Hovering a day shows a tooltip with each Bot's model + tokens.
+         */
+        function TokenUsageChart(props) {
+          const t = useT()
+          const [hover, setHover] = useState(-1)
+          const rows = Array.isArray(props.rows) ? props.rows : []
+          const bots = Array.isArray(props.bots) ? props.bots : []
+          const W = 720
+          const H = 280
+          const PAD = { l: 44, r: 12, t: 16, b: 30 }
+          const plotW = W - PAD.l - PAD.r
+          const plotH = H - PAD.t - PAD.b
+          const palette = COLORS
+
+          const catalog = props.catalog
+          const modelLabel = (m) => {
+            const effective = effectiveModelOf(catalog, m)
+            return modelLabelOf(catalog, effective) || t('usage.modelDefault')
+          }
+          const series = bots.map((bot, i) => ({
+            id: bot.id,
+            name: bot.name || bot.id,
+            color: bot.color && /^#[0-9a-fA-F]{6}$/.test(bot.color) ? bot.color : palette[i % palette.length],
+            model: modelLabel(bot.model),
+          }))
+          const maxTotal = rows.reduce((m, row) => {
+            const total = series.reduce((s, b) => s + (Number(row[b.id]) || 0), 0)
+            return Math.max(m, total)
+          }, 0)
+          const niceMax = maxTotal <= 0 ? 1 : Math.ceil(maxTotal / 1000) * 1000 || 1000
+          const n = rows.length
+          const xAt = (i) => PAD.l + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW)
+          const yAt = (v) => PAD.t + plotH - (v / niceMax) * plotH
+
+          // Build cumulative stacks: for each series keep {lower, upper} per day.
+          const stacks = []
+          const running = new Array(n).fill(0)
+          for (const bot of series) {
+            const upper = rows.map((row, i) => {
+              const v = Number(row[bot.id]) || 0
+              running[i] += v
+              return running[i]
+            })
+            const lower = rows.map((_row, i) => running[i] - (Number(rows[i][bot.id]) || 0))
+            stacks.push({ bot, lower, upper })
+          }
+          // Smooth curve through points using Catmull-Rom → cubic Bézier.
+          const smoothLine = (pts) => {
+            if (pts.length === 0) return ''
+            if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`
+            let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`
+            for (let i = 0; i < pts.length - 1; i++) {
+              const p0 = pts[i - 1] || pts[i]
+              const p1 = pts[i]
+              const p2 = pts[i + 1]
+              const p3 = pts[i + 2] || p2
+              const c1x = p1.x + (p2.x - p0.x) / 6
+              const c1y = p1.y + (p2.y - p0.y) / 6
+              const c2x = p2.x - (p3.x - p1.x) / 6
+              const c2y = p2.y - (p3.y - p1.y) / 6
+              d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`
+            }
+            return d
+          }
+          const areaPath = (s) => {
+            if (n === 0) return ''
+            // 单个数据点时画成居中的柱，避免面积图退化成看不见的竖线。
+            if (n === 1) {
+              const cx = PAD.l + plotW / 2
+              const bw = Math.min(64, plotW / 4)
+              const top = yAt(s.upper[0])
+              const bottom = yAt(s.lower[0])
+              return `M ${(cx - bw / 2).toFixed(1)} ${bottom.toFixed(1)} L ${(cx - bw / 2).toFixed(1)} ${top.toFixed(1)} L ${(cx + bw / 2).toFixed(1)} ${top.toFixed(1)} L ${(cx + bw / 2).toFixed(1)} ${bottom.toFixed(1)} Z`
+            }
+            const topPts = s.upper.map((v, i) => ({ x: xAt(i), y: yAt(v) }))
+            const bottomPts = s.lower.map((v, i) => ({ x: xAt(i), y: yAt(v) })).reverse()
+            // 去掉闭合段里的闭合指令，用 L 连接保证填充闭合。
+            const top = smoothLine(topPts)
+            const bottom = smoothLine(bottomPts).replace(/^M/, 'L')
+            return `${top} ${bottom} Z`
+          }
+          // 每个 Bot 的上边界折线（弧线），与面积填充叠加，让曲线更清晰。
+          const linePath = (s) => smoothLine(s.upper.map((v, i) => ({ x: xAt(i), y: yAt(v) })))
+          const hoverIdx = hover >= 0 && hover < n ? hover : -1
+          const hoverRow = hoverIdx >= 0 ? rows[hoverIdx] : null
+          const hoverTotal = hoverRow ? series.reduce((s, b) => s + (Number(hoverRow[b.id]) || 0), 0) : 0
+          const fmtK = (v) => v >= 1000 ? `${Math.round(v / 100) / 10}k` : String(Math.round(v))
+          const labelStep = Math.max(1, Math.ceil(n / 6))
+          const fmtFull = (v) => Math.round(v || 0).toLocaleString()
+          const tooltipPct = n <= 1 ? 50 : (hoverIdx / (n - 1)) * 100
+
+          if (n === 0) {
+            return h('p', { className: 'bm-form-hint' }, t('usage.chartEmpty'))
+          }
+          return h('div', { className: 'bm-usage-chart' },
+            h('div', { className: 'bm-usage-chart-title' }, t('usage.chartTitle')),
+            h('div', { className: 'bm-usage-chart-stage' },
+              h('svg', {
+                viewBox: `0 0 ${W} ${H}`, width: '100%',
+                style: { display: 'block', maxHeight: '300px' }, role: 'img',
+                'aria-label': t('usage.chartAria'),
+                onMouseLeave: () => setHover(-1),
+              },
+                // grid + y-axis labels
+                [0, 0.25, 0.5, 0.75, 1].map(frac => {
+                  const y = PAD.t + plotH * (1 - frac)
+                  const val = Math.round(niceMax * frac)
+                  return h('g', { key: `g${frac}` },
+                    h('line', {
+                      x1: PAD.l, x2: W - PAD.r, y1: y, y2: y,
+                      stroke: 'var(--dsw-alias-border-l2)', 'stroke-width': 0.5,
+                    }),
+                    h('text', {
+                      x: PAD.l - 6, y: y + 4, 'text-anchor': 'end',
+                      className: 'bm-usage-axis',
+                    }, fmtK(val)))
+                }),
+                // 平滑弧线面积 + 上边界描边
+                stacks.map(s => h('g', { key: s.bot.id },
+                  h('path', {
+                    d: areaPath(s),
+                    fill: s.bot.color, 'fill-opacity': 0.42,
+                  }),
+                  n > 1 ? h('path', {
+                    d: linePath(s), fill: 'none',
+                    stroke: s.bot.color, 'stroke-width': 2, 'stroke-opacity': 0.95,
+                    'stroke-linecap': 'round',
+                  }) : null)),
+                // hover 竖线 + 各层圆点
+                hoverIdx >= 0 ? h('g', null,
+                  h('line', {
+                    x1: xAt(hoverIdx), x2: xAt(hoverIdx), y1: PAD.t, y2: PAD.t + plotH,
+                    stroke: 'var(--dsw-alias-label-tertiary)', 'stroke-width': 1,
+                    'stroke-dasharray': '3 3',
+                  }),
+                  stacks.map(s => h('circle', {
+                    key: s.bot.id, cx: xAt(hoverIdx), cy: yAt(s.upper[hoverIdx]),
+                    r: 3.5, fill: s.bot.color, stroke: '#fff', 'stroke-width': 1.2,
+                  }))) : null,
+                // x-axis day labels (thinned)
+                rows.map((row, i) => (i % labelStep === 0 || i === n - 1)
+                  ? h('text', {
+                    key: `x${i}`, x: xAt(i), y: H - 8, 'text-anchor': 'middle',
+                    className: 'bm-usage-axis',
+                  }, String(row.day).slice(5))
+                  : null),
+                // invisible per-day hit strips for hover
+                rows.map((row, i) => {
+                  const step = plotW / Math.max(1, n - 1)
+                  const hx = n <= 1 ? PAD.l : xAt(i) - step / 2
+                  const hw = n <= 1 ? plotW : step
+                  return h('rect', {
+                    key: `hit${i}`, x: hx, y: PAD.t, width: hw, height: plotH,
+                    fill: 'transparent', style: { cursor: 'crosshair' },
+                    onMouseEnter: () => setHover(i),
+                    onMouseMove: () => setHover(i),
+                  })
+                }),
+              ),
+              // HTML tooltip anchored above the hovered day
+              hoverRow ? h('div', {
+                className: 'bm-usage-tooltip',
+                style: { left: `${Math.max(12, Math.min(88, tooltipPct))}%` },
+              },
+                h('div', { className: 'bm-usage-tip-head' },
+                  h('strong', null, hoverRow.day),
+                  h('span', null, `${fmtFull(hoverTotal)} tokens`)),
+                series.slice().sort((a, b) => (Number(hoverRow[b.id]) || 0) - (Number(hoverRow[a.id]) || 0)).map(b =>
+                  h('div', { key: b.id, className: 'bm-usage-tip-row' },
+                    h('i', { style: { background: b.color } }),
+                    h('span', { className: 'bm-usage-tip-name' }, b.name),
+                    h('span', { className: 'bm-usage-tip-model' }, b.model),
+                    h('strong', null, fmtFull(hoverRow[b.id]))))) : null,
+            ),
+            h('div', { className: 'bm-usage-legend' }, series.map(b =>
+              h('span', { key: b.id, className: 'bm-usage-legend-item' },
+                h('i', { style: { background: b.color } }), b.name,
+                h('em', null, b.model))))
+          )
+        }
+
         function MemoryHubPanel(props) {
           const t = useT()
           const memory = props.memory || {
@@ -6903,11 +7759,9 @@ const DS_THEME_CSS = `
           const [userId, setUserId] = useState(memory.userId || 'default')
           const [prefetchEnabled, setPrefetchEnabled] = useState(memory.prefetchEnabled !== false)
           const [syncEnabled, setSyncEnabled] = useState(memory.syncEnabled !== false)
-          const [syncGroupRooms, setSyncGroupRooms] = useState(memory.syncGroupRooms !== false)
           const [autoReflectionEnabled, setAutoReflectionEnabled] = useState(memory.autoReflectionEnabled !== false)
-          const [reflectionOnTurnEnd, setReflectionOnTurnEnd] = useState(memory.reflectionOnTurnEnd !== false)
-          const [reflectionThreshold, setReflectionThreshold] = useState(Number(memory.reflectionContextTokenThreshold ?? 120000))
-          const [reflectionGroupRooms, setReflectionGroupRooms] = useState(memory.reflectionGroupRooms === true)
+          const [showAdvanced, setShowAdvanced] = useState(false)
+          const [showSearch, setShowSearch] = useState(false)
           const [expandedId, setExpandedId] = useState('')
           const [cfgDrafts, setCfgDrafts] = useState({})
           const [installSource, setInstallSource] = useState('')
@@ -6923,12 +7777,8 @@ const DS_THEME_CSS = `
             setUserId(memory.userId || 'default')
             setPrefetchEnabled(memory.prefetchEnabled !== false)
             setSyncEnabled(memory.syncEnabled !== false)
-            setSyncGroupRooms(memory.syncGroupRooms !== false)
             setAutoReflectionEnabled(memory.autoReflectionEnabled !== false)
-            setReflectionOnTurnEnd(memory.reflectionOnTurnEnd !== false)
-            setReflectionThreshold(Number(memory.reflectionContextTokenThreshold ?? 120000))
-            setReflectionGroupRooms(memory.reflectionGroupRooms === true)
-          }, [memory.teamId, memory.userId, memory.prefetchEnabled, memory.syncEnabled, memory.syncGroupRooms, memory.autoReflectionEnabled, memory.reflectionOnTurnEnd, memory.reflectionContextTokenThreshold, memory.reflectionGroupRooms])
+          }, [memory.teamId, memory.userId, memory.prefetchEnabled, memory.syncEnabled, memory.autoReflectionEnabled])
 
           const runAction = async (fn, successMsg = '') => {
             setBusy(true)
@@ -6947,15 +7797,20 @@ const DS_THEME_CSS = `
           }
 
           const health = memory.health
+          // 状态只分三档：正常 / 兜底中 / 离线，避免英文堆栈直接吓到新手。
           const healthState = !health ? 'warn'
             : health.ok && health.mode === 'fallback-local' ? 'warn'
               : health.ok ? 'ok' : 'err'
           const modeLabel = !health ? t('memory.modeOffline')
             : health.mode === 'gateway' ? t('memory.modeGateway')
-              : health.mode === 'fallback-local' ? t('memory.modeFallback')
+              : health.mode === 'fallback-local' ? t('memory.modeFallbackShort')
                 : health.mode === 'local-sqlite' ? t('memory.modeLocal')
                   : health.mode === 'builtin' ? t('memory.modeBuiltin')
                     : (health.ok ? health.mode : t('memory.modeOffline'))
+          // 兜底状态下用一句中文解释，detail 原文收纳进「高级 · 连接诊断」。
+          const statusHint = healthState === 'ok' ? t('memory.statusOkHint')
+            : healthState === 'warn' ? t('memory.statusFallbackHint')
+              : t('memory.statusOffHint')
 
           const openConfig = (provider) => {
             if (expandedId === provider.id) { setExpandedId(''); return }
@@ -6985,6 +7840,18 @@ const DS_THEME_CSS = `
             }), t('memory.saved'))
           }
 
+          // 保存时把已收起的复盘参数按原值回传，避免折叠=丢失配置。
+          const saveSettings = () => runAction(() => props.onCommand('memory.configure', {
+            teamId: teamId.trim(),
+            userId: userId.trim(),
+            prefetchEnabled,
+            syncEnabled,
+            autoReflectionEnabled,
+            reflectionOnTurnEnd: memory.reflectionOnTurnEnd !== false,
+            reflectionContextTokenThreshold: Number(memory.reflectionContextTokenThreshold ?? 120000),
+            reflectionGroupRooms: memory.reflectionGroupRooms === true,
+          }), t('memory.saved'))
+
           const doSearch = async (event) => {
             event.preventDefault()
             if (!searchQuery.trim()) return
@@ -7001,185 +7868,667 @@ const DS_THEME_CSS = `
               h('div', null,
                 h('div', { className: 'bm-eyebrow' }, t('pane.memory')),
                 h('h2', { className: 'bm-title' }, t('memory.title')),
-                h('p', { className: 'bm-sub' }, t('memory.subtitle'))),
-              h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
-                h('span', { className: 'bm-mem-badge', 'data-state': healthState }, modeLabel),
-                h('button', {
-                  type: 'button', className: 'bm-btn small', disabled: busy,
-                  onClick: () => runAction(() => props.onCommand('memory.test', { providerId: memory.provider }), ''),
-                }, busy ? t('memory.testing') : t('memory.test')))),
-            health && health.detail ? h('div', { className: 'bm-muted' }, health.detail) : null,
-            error ? h('div', { className: 'bm-error' }, error) : null,
-            notice ? h('div', { className: 'bm-ok' }, notice) : null,
+                h('p', { className: 'bm-sub' }, t('memory.subtitleShort'))),
+              h('span', { className: 'bm-mem-badge', 'data-state': healthState }, modeLabel)),
+            h('p', { className: 'bm-mem-status-hint', 'data-state': healthState }, statusHint),
+            error ? h('div', { className: 'bm-error', role: 'alert', 'aria-live': 'assertive' }, error) : null,
+            notice ? h('div', { className: 'bm-ok', role: 'status', 'aria-live': 'polite' }, notice) : null,
 
-            h('section', { className: 'bm-form' },
+            h('section', { className: 'bm-form bm-mem-main' },
               h('h2', null, t('memory.globalSettings')),
-              h('div', { className: 'bm-row' },
-                h('label', { className: 'bm-label' }, t('memory.teamId'),
-                  h('input', { className: 'bm-input', value: teamId, onChange: e => setTeamId(e.target.value) })),
-                h('label', { className: 'bm-label' }, t('memory.userId'),
-                  h('input', { className: 'bm-input', value: userId, onChange: e => setUserId(e.target.value) }))),
               h('div', { className: 'bm-mem-checks' },
                 h('label', null,
                   h('input', { type: 'checkbox', checked: prefetchEnabled, onChange: e => setPrefetchEnabled(e.target.checked) }),
-                  t('memory.prefetch')),
+                  t('memory.prefetchShort')),
                 h('label', null,
                   h('input', { type: 'checkbox', checked: syncEnabled, onChange: e => setSyncEnabled(e.target.checked) }),
-                  t('memory.sync')),
-                h('label', null,
-                  h('input', { type: 'checkbox', checked: syncGroupRooms, onChange: e => setSyncGroupRooms(e.target.checked) }),
-                  t('memory.syncRooms'))),
-              h('div', { className: 'bm-mem-checks' },
+                  t('memory.syncShort')),
                 h('label', null,
                   h('input', { type: 'checkbox', checked: autoReflectionEnabled, onChange: e => setAutoReflectionEnabled(e.target.checked) }),
-                  t('memory.autoReflection')),
-                h('label', null,
-                  h('input', { type: 'checkbox', checked: reflectionOnTurnEnd, disabled: !autoReflectionEnabled, onChange: e => setReflectionOnTurnEnd(e.target.checked) }),
-                  t('memory.reflectionOnTurnEnd')),
-                h('label', null,
-                  h('input', { type: 'checkbox', checked: reflectionGroupRooms, disabled: !autoReflectionEnabled, onChange: e => setReflectionGroupRooms(e.target.checked) }),
-                  t('memory.reflectionRooms'))),
-              h('label', { className: 'bm-label' }, t('memory.reflectionThreshold'),
-                h('input', {
-                  className: 'bm-input', type: 'number', min: 0, step: 10000,
-                  value: reflectionThreshold, disabled: !autoReflectionEnabled,
-                  onChange: e => setReflectionThreshold(Math.max(0, Number(e.target.value) || 0)),
-                })),
-              h('p', { className: 'bm-form-hint' }, t('memory.reflectionHint')),
-              memory.reflection && (memory.reflection.running > 0 || memory.reflection.queued > 0 || memory.reflection.retrying > 0)
-                ? h('p', { className: 'bm-muted' }, `Reflection: ${memory.reflection.running || 0} running · ${memory.reflection.queued || 0} queued · ${memory.reflection.retrying || 0} retrying`)
-                : null,
+                  t('memory.autoReflectionShort'))),
               h('div', { className: 'bm-form-actions' },
                 h('button', {
                   type: 'button', className: 'bm-btn primary small', disabled: busy,
-                  onClick: () => runAction(() => props.onCommand('memory.configure', {
-                    teamId: teamId.trim(),
-                    userId: userId.trim(),
-                    prefetchEnabled,
-                    syncEnabled,
-                    syncGroupRooms,
-                    autoReflectionEnabled,
-                    reflectionOnTurnEnd,
-                    reflectionContextTokenThreshold: reflectionThreshold,
-                    reflectionGroupRooms,
-                  }), t('memory.saved')),
-                }, t('memory.saveSettings')))),
+                  onClick: saveSettings,
+                }, t('memory.saveSettings'))),
 
-            h('section', { className: 'bm-block' },
-              h('h3', null, t('memory.providers')),
-              h('div', { className: 'bm-mem-grid' }, (memory.providers || []).map(provider => {
-                const isExpanded = expandedId === provider.id
-                const draft = cfgDrafts[provider.id] || provider.config || {}
-                return h('div', { key: provider.id, className: 'bm-mem-card', 'data-active': provider.active === true },
-                  h('div', { className: 'bm-mem-card-top' },
-                    h('strong', { className: 'bm-name' }, provider.displayName),
-                    h('span', { className: 'bm-mem-badge' }, provider.bundled ? t('memory.bundled') : t('memory.downloaded')),
-                    h('span', { className: 'bm-mem-badge' }, `v${provider.version}`),
-                    provider.active
-                      ? h('span', { className: 'bm-mem-badge', 'data-state': 'ok' }, t('memory.inUse'))
-                      : null,
-                    h('div', { style: { marginLeft: 'auto', display: 'flex', gap: '6px' } },
-                      (provider.configSchema || []).length > 0
-                        ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => openConfig(provider) },
-                          isExpanded ? t('memory.hideConfig') : t('memory.config'))
-                        : null,
-                      !provider.active
-                        ? h('button', {
-                          type: 'button', className: 'bm-btn small primary', disabled: busy,
-                          onClick: () => runAction(() => props.onCommand('memory.select', { providerId: provider.id }), ''),
-                        }, t('memory.use'))
-                        : null,
-                      !provider.bundled
-                        ? h('button', {
-                          type: 'button', className: 'bm-btn small danger', disabled: busy,
-                          onClick: () => runAction(() => props.onCommand('memory.uninstall', { providerId: provider.id }), ''),
-                        }, t('memory.uninstall'))
-                        : null)),
-                  provider.description ? h('p', { className: 'bm-muted', style: { margin: 0 } }, provider.description) : null,
-                  isExpanded
-                    ? h('div', { className: 'bm-mem-cfg' },
-                      (provider.configSchema || []).map(field => {
-                        const val = draft[field.key] ?? field.default ?? ''
-                        if (field.type === 'boolean') {
-                          return h('label', { key: field.key, style: { display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12px' } },
-                            h('input', {
-                              type: 'checkbox', checked: Boolean(val),
-                              onChange: e => updateDraftField(provider.id, field.key, e.target.checked),
-                            }),
-                            field.label || field.key)
-                        }
-                        return h('label', { key: field.key, className: 'bm-label' },
-                          field.label || field.key,
-                          h('input', {
-                            className: 'bm-input',
-                            type: field.secret ? 'password' : (field.type === 'integer' || field.type === 'number' ? 'number' : 'text'),
-                            value: String(val),
-                            placeholder: field.description || '',
-                            onChange: e => updateDraftField(provider.id, field.key, e.target.value),
-                          }))
-                      }),
-                      h('div', { className: 'bm-form-actions' },
-                        h('button', {
-                          type: 'button', className: 'bm-btn small primary', disabled: busy,
-                          onClick: () => saveProviderConfig(provider),
-                        }, t('memory.saveConfig'))))
-                    : null)
-              }))),
+              // 高级设置默认折叠：诊断信息 / 插件管理 / 安装 / 记忆测试都收纳于此。
+              h('button', {
+                type: 'button', className: 'bm-mem-disclosure',
+                'aria-expanded': showAdvanced ? 'true' : 'false',
+                onClick: () => setShowAdvanced(v => !v),
+              },
+                h('span', { className: 'bm-mem-caret' }, showAdvanced ? '⌄' : '›'),
+                h('span', null, t('memory.advanced')),
+                h('span', { className: 'bm-routine-meta' }, t('memory.advancedHint'))),
+              showAdvanced ? h('div', { className: 'bm-mem-advanced' },
+                h('div', { className: 'bm-mem-advanced-block' },
+                  h('h3', null, t('memory.identity')),
+                  h('div', { className: 'bm-row' },
+                    h('label', { className: 'bm-label' }, t('memory.teamId'),
+                      h('input', { className: 'bm-input', value: teamId, onChange: e => setTeamId(e.target.value) })),
+                    h('label', { className: 'bm-label' }, t('memory.userId'),
+                      h('input', { className: 'bm-input', value: userId, onChange: e => setUserId(e.target.value) })))),
+                h('div', { className: 'bm-mem-advanced-block' },
+                  h('h3', null, t('memory.diagnostics')),
+                  health && health.detail ? h('p', { className: 'bm-muted' }, health.detail) : null,
+                  h('button', {
+                    type: 'button', className: 'bm-btn small', disabled: busy,
+                    onClick: () => runAction(() => props.onCommand('memory.test', { providerId: memory.provider }), ''),
+                  }, busy ? t('memory.testing') : t('memory.test'))),
 
-            h('section', { className: 'bm-form' },
-              h('h2', null, t('memory.installTitle')),
-              h('p', { className: 'bm-form-hint' }, t('memory.installHint')),
-              h('div', { className: 'bm-compose-row' },
-                h('input', {
-                  className: 'bm-input', value: installSource, placeholder: t('memory.installPlaceholder'),
-                  onChange: e => setInstallSource(e.target.value),
-                }),
-                h('button', {
-                  type: 'button', className: 'bm-btn primary', disabled: busy || installSource.trim() === '',
-                  onClick: async () => {
-                    const ok = await runAction(() => props.onCommand('memory.install', {
-                      source: installSource.trim(),
-                      activate: true,
-                      overwrite: true,
-                    }), t('memory.saved'))
-                    if (ok) setInstallSource('')
-                  },
-                }, t('memory.installBtn'))),
-              (memory.catalog || []).length > 0
-                ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px' } },
-                  h('div', { className: 'bm-muted' }, t('memory.catalogTitle')),
-                  (memory.catalog || []).map(item => h('div', { key: item.id, className: 'bm-mem-card' },
-                    h('div', { className: 'bm-mem-card-top' },
-                      h('strong', { className: 'bm-name' }, item.displayName),
-                      h('span', { className: 'bm-mem-badge' }, `v${item.version}`),
-                      h('button', {
-                        type: 'button', className: 'bm-btn small', style: { marginLeft: 'auto' },
-                        disabled: busy || item.installed,
-                        onClick: () => runAction(() => props.onCommand('memory.install', {
-                          source: item.installSource,
-                          activate: true,
-                          overwrite: true,
-                        }), t('memory.saved')),
-                      }, item.installed ? t('memory.installed') : t('memory.catalogInstall'))),
-                    h('p', { className: 'bm-muted', style: { margin: 0 } }, item.description))))
-                : null),
+                h('div', { className: 'bm-mem-advanced-block' },
+                  h('h3', null, t('memory.providers')),
+                  h('div', { className: 'bm-mem-grid' }, (memory.providers || []).map(provider => {
+                    const isExpanded = expandedId === provider.id
+                    const draft = cfgDrafts[provider.id] || provider.config || {}
+                    return h('div', { key: provider.id, className: 'bm-mem-card', 'data-active': provider.active === true },
+                      h('div', { className: 'bm-mem-card-top' },
+                        h('strong', { className: 'bm-name' }, provider.displayName),
+                        provider.active
+                          ? h('span', { className: 'bm-mem-badge', 'data-state': 'ok' }, t('memory.inUse'))
+                          : null,
+                        h('div', { style: { marginLeft: 'auto', display: 'flex', gap: '6px' } },
+                          (provider.configSchema || []).length > 0
+                            ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => openConfig(provider) },
+                              isExpanded ? t('memory.hideConfig') : t('memory.config'))
+                            : null,
+                          !provider.active
+                            ? h('button', {
+                              type: 'button', className: 'bm-btn small primary', disabled: busy,
+                              onClick: () => runAction(() => props.onCommand('memory.select', { providerId: provider.id }), ''),
+                            }, t('memory.use'))
+                            : null,
+                          !provider.bundled
+                            ? h('button', {
+                              type: 'button', className: 'bm-btn small danger', disabled: busy,
+                              onClick: () => runAction(() => props.onCommand('memory.uninstall', { providerId: provider.id }), ''),
+                            }, t('memory.uninstall'))
+                            : null)),
+                      isExpanded
+                        ? h('div', { className: 'bm-mem-cfg' },
+                          (provider.configSchema || []).map(field => {
+                            const val = draft[field.key] ?? field.default ?? ''
+                            if (field.type === 'boolean') {
+                              return h('label', { key: field.key, style: { display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12px' } },
+                                h('input', {
+                                  type: 'checkbox', checked: Boolean(val),
+                                  onChange: e => updateDraftField(provider.id, field.key, e.target.checked),
+                                }),
+                                field.label || field.key)
+                            }
+                            return h('label', { key: field.key, className: 'bm-label' },
+                              field.label || field.key,
+                              h('input', {
+                                className: 'bm-input',
+                                type: field.secret ? 'password' : (field.type === 'integer' || field.type === 'number' ? 'number' : 'text'),
+                                value: String(val),
+                                placeholder: field.description || '',
+                                onChange: e => updateDraftField(provider.id, field.key, e.target.value),
+                              }))
+                          }),
+                          h('div', { className: 'bm-form-actions' },
+                            h('button', {
+                              type: 'button', className: 'bm-btn small primary', disabled: busy,
+                              onClick: () => saveProviderConfig(provider),
+                            }, t('memory.saveConfig'))))
+                        : null)
+                    }))),
 
-            props.bots.length > 0
-              ? h('form', { className: 'bm-form', onSubmit: doSearch },
-                h('h2', null, t('memory.searchTitle')),
-                h('div', { className: 'bm-row' },
-                  h('select', {
-                    className: 'bm-input', value: searchBotId || props.bots[0].id,
-                    onChange: e => setSearchBotId(e.target.value),
-                  }, props.bots.map(bot => h('option', { key: bot.id, value: bot.id }, bot.name))),
+                h('div', { className: 'bm-mem-advanced-block' },
+                  h('h3', null, t('memory.installTitle')),
+                  h('p', { className: 'bm-form-hint' }, t('memory.installHintShort')),
                   h('div', { className: 'bm-compose-row' },
                     h('input', {
-                      className: 'bm-input', value: searchQuery, placeholder: t('memory.searchPlaceholder'),
-                      onChange: e => setSearchQuery(e.target.value),
+                      className: 'bm-input', value: installSource, placeholder: t('memory.installPlaceholder'),
+                      onChange: e => setInstallSource(e.target.value),
                     }),
-                    h('button', { type: 'submit', className: 'bm-btn primary', disabled: busy || searchQuery.trim() === '' }, t('memory.searchBtn')))),
-                searchOut !== '' ? h('div', { className: 'bm-mem-results' }, searchOut) : null)
-              : null)
+                    h('button', {
+                      type: 'button', className: 'bm-btn primary', disabled: busy || installSource.trim() === '',
+                      onClick: async () => {
+                        const ok = await runAction(() => props.onCommand('memory.install', {
+                          source: installSource.trim(),
+                          activate: true,
+                          overwrite: true,
+                        }), t('memory.saved'))
+                        if (ok) setInstallSource('')
+                      },
+                    }, t('memory.installBtn'))),
+                  (memory.catalog || []).length > 0
+                    ? h('div', { className: 'bm-mem-catalog' },
+                      h('div', { className: 'bm-muted' }, t('memory.catalogTitle')),
+                      (memory.catalog || []).map(item => h('div', { key: item.id, className: 'bm-mem-card' },
+                        h('div', { className: 'bm-mem-card-top' },
+                          h('strong', { className: 'bm-name' }, item.displayName),
+                          h('button', {
+                            type: 'button', className: 'bm-btn small', style: { marginLeft: 'auto' },
+                            disabled: busy || item.installed,
+                            onClick: () => runAction(() => props.onCommand('memory.install', {
+                              source: item.installSource,
+                              activate: true,
+                              overwrite: true,
+                            }), t('memory.saved')),
+                          }, item.installed ? t('memory.installed') : t('memory.catalogInstall'))),
+                        h('p', { className: 'bm-muted', style: { margin: 0 } }, item.description))))
+                    : null),
+              ) : null),
+
+            // 记忆搜索测试：独立折叠，默认收起，不占用主视图。
+            props.bots.length > 0 ? h('button', {
+              type: 'button', className: 'bm-mem-disclosure',
+              onClick: () => setShowSearch(v => !v),
+              'aria-expanded': showSearch ? 'true' : 'false',
+            },
+              h('span', { className: 'bm-mem-caret' }, showSearch ? '⌄' : '›'),
+              h('span', null, t('memory.searchTitle')))
+              : null,
+            props.bots.length > 0 && showSearch ? h('form', { className: 'bm-form', onSubmit: doSearch },
+              h('div', { className: 'bm-row' },
+                h('select', {
+                  className: 'bm-input', value: searchBotId || props.bots[0].id,
+                  onChange: e => setSearchBotId(e.target.value),
+                }, props.bots.map(bot => h('option', { key: bot.id, value: bot.id }, bot.name))),
+                h('div', { className: 'bm-compose-row' },
+                  h('input', {
+                    className: 'bm-input', value: searchQuery, placeholder: t('memory.searchPlaceholder'),
+                    onChange: e => setSearchQuery(e.target.value),
+                  }),
+                  h('button', { type: 'submit', className: 'bm-btn primary', disabled: busy || searchQuery.trim() === '' }, t('memory.searchBtn')))),
+              searchOut !== '' ? h('div', { className: 'bm-mem-results' }, searchOut) : null)
+              : null
+          )
+        }
+
+        /* Parse MEMORY.md headings and bullets into a radial memory map.
+           Deterministic layout: no d3 dependency, stable positions per content. */
+        function parseMemoryMap(text, rootLabel) {
+          const nodes = []
+          const links = []
+          const lines = String(text || '').split(/\r?\n/)
+          const root = { id: 'root', label: rootLabel || 'MEMORY.md', kind: 'root', preview: rootLabel || 'MEMORY.md', line: -1 }
+          nodes.push(root)
+          const stack = [{ level: 0, id: 'root' }]
+          let sectionCount = 0
+          let noteCount = 0
+          lines.forEach((raw, index) => {
+            const line = raw.replace(/\s+$/, '')
+            const heading = /^(#{1,6})\s+(.+)$/.exec(line)
+            if (heading) {
+              const level = heading[1].length
+              const label = heading[2].trim().slice(0, 60)
+              const id = `h${index}`
+              nodes.push({ id, label, kind: 'section', preview: label, line: index })
+              while (stack.length && stack[stack.length - 1].level >= level) stack.pop()
+              const parent = stack.length ? stack[stack.length - 1].id : 'root'
+              links.push({ source: parent, target: id })
+              stack.push({ level, id })
+              sectionCount += 1
+              return
+            }
+            const bullet = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/.exec(line)
+            if (bullet) {
+              const body = bullet[1]
+                .replace(/`([^`]+)`/g, '$1')
+                .replace(/\*\*([^*]+)\*\*/g, '$1')
+                .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+                .trim()
+              if (body === '') return
+              const id = `n${index}`
+              const label = body.slice(0, 28)
+              nodes.push({ id, label, kind: 'note', preview: body.slice(0, 160), line: index })
+              const parent = stack.length ? stack[stack.length - 1].id : 'root'
+              links.push({ source: parent, target: id })
+              noteCount += 1
+            }
+          })
+          return { nodes, links, sectionCount, noteCount }
+        }
+
+        function MemoryGraph(props) {
+          const t = useT()
+          const text = props.text || ''
+          const parsed = useMemo(() => parseMemoryMap(text, props.label), [text, props.label])
+          const [selected, setSelected] = useState('root')
+          const [width, setWidth] = useState(760)
+          const ref = useRef(null)
+          useEffect(() => {
+            const el = ref.current
+            if (!el || typeof ResizeObserver === 'undefined') return undefined
+            const ro = new ResizeObserver(entries => {
+              const w = entries && entries[0] && entries[0].contentRect && entries[0].contentRect.width
+              if (w) setWidth(Math.max(320, Math.floor(w)))
+            })
+            ro.observe(el)
+            return () => ro.disconnect()
+          }, [])
+
+          const height = 460
+          const cx = width / 2
+          const cy = height / 2
+          const layout = useMemo(() => {
+            const pos = new Map()
+            pos.set('root', { x: cx, y: cy })
+            const children = new Map()
+            for (const link of parsed.links) {
+              if (!children.has(link.source)) children.set(link.source, [])
+              children.get(link.source).push(link.target)
+            }
+            const place = (id, angleStart, angleEnd, depth) => {
+              const kids = children.get(id) || []
+              if (kids.length === 0) return
+              const radius = depth === 1 ? Math.min(width, height) * 0.34 : Math.min(width, height) * 0.42
+              kids.forEach((kid, i) => {
+                const angle = angleStart + (angleEnd - angleStart) * ((i + 0.5) / kids.length)
+                const jitter = ((kid.length % 5) - 2) * 4
+                pos.set(kid, {
+                  x: cx + Math.cos(angle) * (radius + jitter),
+                  y: cy + Math.sin(angle) * (radius + jitter),
+                })
+                place(kid, angle - Math.PI / kids.length, angle + Math.PI / kids.length, depth + 1)
+              })
+            }
+            place('root', -Math.PI / 2, Math.PI * 1.5, 1)
+            // Nodes without a computed position (deep chains) get a ring fallback.
+            parsed.nodes.forEach((node, i) => {
+              if (!pos.has(node.id)) {
+                const angle = (i / parsed.nodes.length) * Math.PI * 2
+                pos.set(node.id, { x: cx + Math.cos(angle) * Math.min(width, height) * 0.3, y: cy + Math.sin(angle) * Math.min(width, height) * 0.3 })
+              }
+            })
+            return pos
+          }, [parsed, cx, cy, width, height])
+
+          const selectedNode = parsed.nodes.find(n => n.id === selected) || parsed.nodes[0]
+          const colorOf = (kind) => kind === 'root' ? '#4d6bfe' : kind === 'section' ? '#7c3aed' : '#2f9e6e'
+
+          return h('div', { className: 'bm-mgraph', ref },
+            h('div', { className: 'bm-mgraph-head' },
+              h('div', null,
+                h('h2', null, t('memory.graph')),
+                h('p', { className: 'bm-form-hint' }, t('memory.graphHint'))),
+              h('span', { className: 'bm-vault-count' }, t('memory.nodeCount', { n: parsed.noteCount }))),
+            parsed.noteCount === 0
+              ? h('p', { className: 'bm-muted' }, t('memory.graphEmpty'))
+              : h('div', { className: 'bm-mgraph-stage' },
+                h('svg', { viewBox: `0 0 ${width} ${height}`, width: '100%', height, role: 'img' },
+                  h('defs', null,
+                    h('radialGradient', { id: 'bm-mgraph-glow', cx: '50%', cy: '50%', r: '50%' },
+                      h('stop', { offset: '0%', 'stop-color': '#7c3aed', 'stop-opacity': 0.08 }),
+                      h('stop', { offset: '100%', 'stop-color': '#7c3aed', 'stop-opacity': 0 }))),
+                  h('circle', { cx, cy, r: Math.min(width, height) * 0.44, fill: 'url(#bm-mgraph-glow)' }),
+                  parsed.links.map((link, i) => {
+                    const a = layout.get(link.source)
+                    const b = layout.get(link.target)
+                    if (!a || !b) return null
+                    const active = selected === link.source || selected === link.target
+                    return h('line', {
+                      key: `l${i}`, x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+                      stroke: active ? '#4d6bfe' : '#c7c9f7',
+                      'stroke-width': active ? 2.2 : 1,
+                      'stroke-opacity': active ? 0.9 : 0.55,
+                    })
+                  }),
+                  parsed.nodes.map(node => {
+                    const p = layout.get(node.id)
+                    if (!p) return null
+                    const isRoot = node.kind === 'root'
+                    const isSelected = selected === node.id
+                    const r = isRoot ? 16 : node.kind === 'section' ? 11 : 8
+                    return h('g', {
+                      key: node.id,
+                      className: 'bm-mgraph-node',
+                      onClick: () => setSelected(node.id),
+                    },
+                      h('circle', {
+                        cx: p.x, cy: p.y, r: r + (isSelected ? 6 : 3),
+                        fill: colorOf(node.kind), 'fill-opacity': isSelected ? 0.16 : 0.08,
+                      }),
+                      h('circle', {
+                        cx: p.x, cy: p.y, r,
+                        fill: colorOf(node.kind),
+                        stroke: isSelected ? '#fff' : 'transparent',
+                        'stroke-width': isSelected ? 2 : 0,
+                      }),
+                      node.kind !== 'note'
+                        ? h('text', {
+                          x: p.x, y: p.y - r - 6, 'text-anchor': 'middle',
+                          className: 'bm-mgraph-label',
+                        }, node.label)
+                        : null)
+                  })),
+                selectedNode
+                  ? h('div', { className: 'bm-mgraph-detail' },
+                    h('span', { className: 'bm-vault-kind' }, selectedNode.kind === 'section' ? t('memory.section') : selectedNode.kind === 'root' ? 'MEMORY.md' : t('memory.nodeCount', { n: 1 })),
+                    h('span', null, selectedNode.preview))
+                  : null)
+          )
+        }
+
+        function VaultPanel(props) {
+          const t = useT()
+          const [entries, setEntries] = useState([])
+          const [scope, setScope] = useState('')
+          const [loading, setLoading] = useState(false)
+          const [saving, setSaving] = useState(false)
+          const [error, setError] = useState('')
+          const [notice, setNotice] = useState('')
+          const [auditFor, setAuditFor] = useState('')
+          const [auditRows, setAuditRows] = useState([])
+          const [editFor, setEditFor] = useState('')
+          const [editUsername, setEditUsername] = useState('')
+          const [confirmFor, setConfirmFor] = useState('')
+          const [openOrigins, setOpenOrigins] = useState({})
+          const [addOpen, setAddOpen] = useState(false)
+          const [form, setForm] = useState({ origin: '', originKind: 'web', title: '', username: '', password: '' })
+          const originKey = (value) => String(value || '').trim().toLowerCase().replace(/\/+$/, '')
+
+          const api = async (path, options) => {
+            const response = await fetch(`/botmode/api/vault/${path}`, {
+              credentials: 'include', cache: 'no-store', ...(options || {}),
+            })
+            let payload = null
+            try { payload = await response.json() } catch (_e) { payload = null }
+            if (!response.ok || !payload || payload.ok !== true) {
+              throw new Error((payload && payload.error) || `Vault answered ${response.status}`)
+            }
+            return payload
+          }
+          const postJson = (path, body) => api(path, {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+          })
+          const flash = (msg) => {
+            setNotice(msg)
+            window.setTimeout(() => setNotice(''), 2500)
+          }
+          const stamp = (value) => {
+            if (!value) return '—'
+            const date = new Date(value)
+            return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString()
+          }
+
+          const load = useCallback(async () => {
+            setLoading(true)
+            setError('')
+            try {
+              const list = await api('list')
+              setEntries(Array.isArray(list.entries) ? list.entries : [])
+              setScope(list.scope || '')
+            } catch (failure) {
+              setError(failure && failure.message ? failure.message : String(failure))
+            } finally {
+              setLoading(false)
+            }
+          }, [])
+
+          useEffect(() => { void load() }, [load])
+
+          const toggleAudit = async (entryId) => {
+            if (auditFor === entryId) { setAuditFor(''); setAuditRows([]); return }
+            setAuditFor(entryId)
+            setAuditRows([])
+            setError('')
+            try {
+              const res = await api(`audit?entryId=${encodeURIComponent(entryId)}`)
+              setAuditRows(Array.isArray(res.records) ? res.records : [])
+            } catch (failure) {
+              setError(failure && failure.message ? failure.message : String(failure))
+            }
+          }
+
+          const saveAccount = async (entry) => {
+            if (editUsername.trim() === '') return
+            setSaving(true)
+            setError('')
+            try {
+              await postJson('update', { entryId: entry.entryId, username: editUsername.trim(), actor: 'app' })
+              setEditFor('')
+              flash(t('vault.updated'))
+              await load()
+            } catch (failure) {
+              setError(failure && failure.message ? failure.message : String(failure))
+            } finally {
+              setSaving(false)
+            }
+          }
+
+          const removeEntry = async (entry) => {
+            setSaving(true)
+            setError('')
+            try {
+              await postJson('revoke', { entryId: entry.entryId })
+              setConfirmFor('')
+              if (auditFor === entry.entryId) { setAuditFor(''); setAuditRows([]) }
+              flash(t('vault.removed'))
+              await load()
+            } catch (failure) {
+              setError(failure && failure.message ? failure.message : String(failure))
+            } finally {
+              setSaving(false)
+            }
+          }
+
+          const saveNew = async (event) => {
+            if (event && typeof event.preventDefault === 'function') event.preventDefault()
+            if (form.origin.trim() === '') { setError(t('vault.needOrigin')); return }
+            if (form.username.trim() === '') { setError(t('vault.needUsername')); return }
+            if (form.password === '') { setError(t('vault.needPassword')); return }
+            setSaving(true)
+            setError('')
+            try {
+              if (!window.crypto || !window.crypto.subtle) throw new Error(t('chat.card.vaultEncryptFail'))
+              const card = await postJson('card', {
+                origin: form.origin.trim(),
+                originKind: form.originKind,
+                title: form.title.trim() || form.origin.trim(),
+                usernamePrefill: form.username.trim(),
+              })
+              if (!card.publicKey) throw new Error(t('chat.card.vaultEncryptFail'))
+              const aesKey = await window.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt'])
+              const rawKey = await window.crypto.subtle.exportKey('raw', aesKey)
+              const iv = window.crypto.getRandomValues(new Uint8Array(12))
+              const payloadBytes = new TextEncoder().encode(JSON.stringify({
+                username: form.username.trim(), password: form.password,
+              }))
+              const aad = new TextEncoder().encode(card.cardId)
+              const cipher = new Uint8Array(await window.crypto.subtle.encrypt(
+                { name: 'AES-GCM', iv, additionalData: aad }, aesKey, payloadBytes,
+              ))
+              const tagBytes = cipher.slice(cipher.length - 16)
+              const ctBytes = cipher.slice(0, cipher.length - 16)
+              const publicKey = await vaultImportPublicKey(card.publicKey)
+              const wrappedKey = await window.crypto.subtle.encrypt({ name: 'RSA-OAEP' }, publicKey, rawKey)
+              await postJson('entry', {
+                cardId: card.cardId,
+                wrappedKey: vaultBytesToB64(new Uint8Array(wrappedKey)),
+                iv: vaultBytesToB64(iv),
+                ct: vaultBytesToB64(ctBytes),
+                tag: vaultBytesToB64(tagBytes),
+                mode: 'new',
+              })
+              setForm({ origin: '', originKind: 'web', title: '', username: '', password: '' })
+              flash(t('vault.saved'))
+              await load()
+            } catch (failure) {
+              setError(failure && failure.message ? failure.message : String(failure))
+            } finally {
+              setSaving(false)
+            }
+          }
+
+          // Group entries by site/origin so one website can hold several accounts.
+          const grouped = []
+          const groupIndex = new Map()
+          for (const entry of entries) {
+            const key = originKey(entry.origin) || entry.entryId
+            let group = groupIndex.get(key)
+            if (!group) {
+              group = { key, origin: entry.origin || key, kind: entry.originKind || 'web', title: entry.title || '', entries: [] }
+              groupIndex.set(key, group)
+              grouped.push(group)
+            }
+            group.entries.push(entry)
+          }
+          const toggleOrigin = (key) => setOpenOrigins(prev => ({ ...prev, [key]: !prev[key] }))
+
+          return h('div', { className: 'bm-set-panel' },
+            h('section', { className: 'bm-form' },
+              h('header', { className: 'bm-mem-head' },
+                h('div', null,
+                  h('div', { className: 'bm-eyebrow' }, t('settings.groupAdvanced')),
+                  h('h2', { className: 'bm-title' }, `${t('settings.vault')} (${grouped.length} ${t('vault.entries')})`),
+                  h('p', { className: 'bm-sub' }, t('vault.subtitle'))),
+                h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
+                  h('button', {
+                    type: 'button', className: 'bm-btn small primary', disabled: saving || loading,
+                    onClick: () => setAddOpen(v => !v),
+                  }, addOpen ? t('vault.cancel') : `+ ${t('vault.addEntry')}`),
+                  h('button', {
+                    type: 'button', className: 'bm-btn small', disabled: loading || saving,
+                    onClick: () => void load(),
+                  }, loading ? '…' : t('vault.refresh')))),
+              scope ? h('p', { className: 'bm-muted' }, `scope: ${scope}`) : null,
+              error ? h('div', { className: 'bm-error' }, error) : null,
+              notice ? h('div', { className: 'bm-ok' }, notice) : null,
+              addOpen
+                ? h('div', { className: 'bm-vault-add', style: { marginTop: '12px' } },
+                  h('h2', null, t('vault.addTitle')),
+                  h('p', { className: 'bm-form-hint' }, t('vault.addHint')),
+                  h('form', { onSubmit: saveNew },
+                    h('div', { className: 'bm-row' },
+                      h('label', { className: 'bm-label' }, t('vault.origin'),
+                        h('input', {
+                          className: 'bm-input', value: form.origin,
+                          placeholder: t('vault.originPlaceholder'),
+                          onChange: e => setForm({ ...form, origin: e.target.value }),
+                        })),
+                      h('label', { className: 'bm-label' }, t('vault.kind'),
+                        h('select', {
+                          className: 'bm-input', value: form.originKind,
+                          onChange: e => setForm({ ...form, originKind: e.target.value }),
+                        },
+                          h('option', { value: 'web' }, t('vault.kindWeb')),
+                          h('option', { value: 'app' }, t('vault.kindApp')),
+                          h('option', { value: 'desktop' }, t('vault.kindDesktop')))),
+                      h('label', { className: 'bm-label' }, t('vault.title'),
+                        h('input', {
+                          className: 'bm-input', value: form.title,
+                          placeholder: t('vault.titlePlaceholder'),
+                          onChange: e => setForm({ ...form, title: e.target.value }),
+                        }))),
+                    h('div', { className: 'bm-row' },
+                      h('label', { className: 'bm-label' }, t('vault.account'),
+                        h('input', {
+                          className: 'bm-input', value: form.username, autoComplete: 'username',
+                          onChange: e => setForm({ ...form, username: e.target.value }),
+                        })),
+                      h('label', { className: 'bm-label' }, t('vault.password'),
+                        h('input', {
+                          className: 'bm-input', type: 'password', value: form.password,
+                          autoComplete: 'new-password',
+                          onChange: e => setForm({ ...form, password: e.target.value }),
+                        }))),
+                    h('div', { className: 'bm-form-actions' },
+                      h('button', {
+                        type: 'submit', className: 'bm-btn primary', disabled: saving || loading,
+                      }, saving ? t('vault.saving') : t('vault.save')))))
+                : null,
+              grouped.length === 0
+                ? h('p', { className: 'bm-muted' }, t('vault.empty'))
+                : grouped.map(group => {
+                  const isOpen = openOrigins[group.key] === true
+                  return h('div', { key: group.key, className: 'bm-vault-group' },
+                    h('div', {
+                      className: 'bm-vault-group-head',
+                      role: 'button', tabIndex: 0,
+                      onClick: () => toggleOrigin(group.key),
+                      onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') toggleOrigin(group.key) },
+                    },
+                      h('span', { className: 'bm-vault-caret' }, isOpen ? '⌄' : '›'),
+                      h('span', { className: 'bm-vault-site' }, group.origin),
+                      group.title && group.title !== group.origin
+                        ? h('span', { className: 'bm-routine-meta' }, group.title)
+                        : null,
+                      h('span', { className: 'bm-vault-kind' }, group.kind),
+                      h('span', { className: 'bm-vault-count' }, t('vault.accountCount', { n: group.entries.length })),
+                      h('button', {
+                        type: 'button', className: 'bm-btn small', disabled: saving || loading,
+                        onClick: (e) => { e.stopPropagation(); setForm(f => ({ ...f, origin: group.origin, originKind: group.kind })); setAddOpen(true) },
+                      }, `+ ${t('vault.addEntry')}`)),
+                    isOpen
+                      ? h('div', { className: 'bm-vault-accounts' }, group.entries.map(entry =>
+                        h('div', { key: entry.entryId, className: 'bm-vault-account' },
+                          h('div', { className: 'bm-vault-account-row' },
+                            h('div', null,
+                              h('strong', null, entry.username || '—'),
+                              h('div', { className: 'bm-routine-meta' }, `${entry.entryId}${entry.originAvailable ? '' : ' · ⚠'}`)),
+                            h('div', { className: 'bm-routine-meta' },
+                              `${t('vault.created')}: ${stamp(entry.createdAt)} · ${t('vault.lastUsed')}: ${stamp(entry.lastUsedAt)} · ${t('vault.uses')}: ${entry.useCount || 0}`),
+                            h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' } },
+                              auditFor === entry.entryId
+                                ? h('button', {
+                                  type: 'button', className: 'bm-btn small', disabled: saving,
+                                  onClick: () => void toggleAudit(entry.entryId),
+                                }, t('vault.hideAudit'))
+                                : h('button', {
+                                  type: 'button', className: 'bm-btn small', disabled: saving,
+                                  onClick: () => void toggleAudit(entry.entryId),
+                                }, t('vault.audit')),
+                              h('button', {
+                                type: 'button', className: 'bm-btn small', disabled: saving,
+                                onClick: () => { setEditFor(entry.entryId); setEditUsername(entry.username || ''); setConfirmFor('') },
+                              }, t('vault.editAccount')),
+                              confirmFor === entry.entryId
+                                ? h('button', {
+                                  type: 'button', className: 'bm-btn small', disabled: saving,
+                                  onClick: () => void removeEntry(entry),
+                                }, t('vault.confirmDelete'))
+                                : h('button', {
+                                  type: 'button', className: 'bm-btn small', disabled: saving,
+                                  onClick: () => setConfirmFor(entry.entryId),
+                                }, t('vault.delete')),
+                              confirmFor === entry.entryId
+                                ? h('button', {
+                                  type: 'button', className: 'bm-btn small', disabled: saving,
+                                  onClick: () => setConfirmFor(''),
+                                }, t('vault.cancel'))
+                                : null)),
+                          editFor === entry.entryId
+                            ? h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginTop: '8px' } },
+                              h('input', {
+                                className: 'bm-input', value: editUsername,
+                                onChange: e => setEditUsername(e.target.value),
+                              }),
+                              h('button', {
+                                type: 'button', className: 'bm-btn small primary', disabled: saving,
+                                onClick: () => void saveAccount(entry),
+                              }, t('settings.save')),
+                              h('button', {
+                                type: 'button', className: 'bm-btn small', disabled: saving,
+                                onClick: () => setEditFor(''),
+                              }, t('vault.cancel')))
+                            : null,
+                          auditFor === entry.entryId
+                            ? h('div', { className: 'bm-vault-audit', style: { marginTop: '8px' } },
+                              h('div', { className: 'bm-routine-meta' }, t('vault.audit')),
+                              auditRows.length === 0
+                                ? h('p', { className: 'bm-muted' }, t('vault.auditEmpty'))
+                                : h('div', { className: 'bm-table-wrap' },
+                                  h('table', { className: 'bm-table' },
+                                    h('thead', null,
+                                      h('tr', null,
+                                        h('th', null, t('vault.time')),
+                                        h('th', null, t('vault.event')),
+                                        h('th', null, t('vault.actor')),
+                                        h('th', null, t('vault.bot')))),
+                                    h('tbody', null, auditRows.map((row, index) => h('tr', { key: `${row.ts || ''}-${index}` },
+                                      h('td', null, stamp(row.ts)),
+                                      h('td', null, row.action || '—'),
+                                      h('td', null, row.actor || '—'),
+                                      h('td', null, row.botId || '—')))))))
+                            : null)))
+                      : null)
+                  })
+          ))
         }
 
         function SettingsIcon(props) {
@@ -7226,6 +8575,12 @@ const DS_THEME_CSS = `
           }
           if (kind === 'logs') {
             return h('svg', common, h('path', { d: 'M6 3h9l4 4v14H6z' }), h('path', { d: 'M9 11h6M9 15h6' }))
+          }
+          if (kind === 'vault') {
+            return h('svg', common,
+              h('rect', { x: 4, y: 3, width: 16, height: 18, rx: 2 }),
+              h('circle', { cx: 12, cy: 12, r: 3.4 }),
+              h('path', { d: 'M12 8.6V6.5M12 15.5v2.1M8.6 12H6.5M15.4 12h2.1' }))
           }
           if (kind === 'system') {
             return h('svg', common,
@@ -7661,8 +9016,11 @@ const DS_THEME_CSS = `
           const [botToolsAllow, setBotToolsAllow] = useState(bot && bot.tools ? (bot.tools.allow || []).join(', ') : '')
           const [botToolsDeny, setBotToolsDeny] = useState(bot && bot.tools ? (bot.tools.deny || []).join(', ') : '')
           const [botModel, setBotModel] = useState(bot && bot.model ? { ...bot.model } : { ...EMPTY_MODEL })
+          const [modelQuery, setModelQuery] = useState('')
+          const [modelProviderFilter, setModelProviderFilter] = useState('')
           const [soulMd, setSoulMd] = useState('')
           const [memoryMd, setMemoryMd] = useState('')
+          const [rawMemory, setRawMemory] = useState(false)
           const [logs, setLogs] = useState([])
 
           // Modular Global Settings state
@@ -7689,6 +9047,11 @@ const DS_THEME_CSS = `
             targetId: (bots[0] && bots[0].id) || '',
             promptTemplate: '[Webhook {{name}} · {{event}}]\n{{payload}}',
           })
+
+          useEffect(() => {
+            // 设置始终聚焦当前 Bot：外部（标签/折叠栏）切换 Bot 时同步内部选中项。
+            if (props.initialBotId && props.initialBotId !== botId) setBotId(props.initialBotId)
+          }, [props.initialBotId])
 
           useEffect(() => {
             if (!bot) return
@@ -7806,16 +9169,26 @@ const DS_THEME_CSS = `
                 h(MemoryHubPanel, { memory: props.memory, bots, onCommand: props.onCommand }),
                 bot
                   ? h('section', { className: 'bm-form' },
-                    h('h2', null, `${bot.name} · ${t('settings.memoryMdTitle')}`),
-                    h('textarea', {
-                      className: 'bm-area', rows: 8, value: memoryMd,
-                      onChange: e => setMemoryMd(e.target.value),
-                    }),
-                    h('div', { className: 'bm-form-actions' },
+                    h('header', { className: 'bm-mem-head' },
+                      h('div', null,
+                        h('div', { className: 'bm-eyebrow' }, t('settings.groupAgent')),
+                        h('h2', null, `${bot.name} · ${t('settings.memoryMdTitle')}`)),
                       h('button', {
-                        type: 'button', className: 'bm-btn primary', disabled: busy,
-                        onClick: () => runSave(() => props.onCommand('bot.files.save', { botId: bot.id, memoryMd })),
-                      }, t('settings.save'))))
+                        type: 'button', className: 'bm-btn small',
+                        onClick: () => setRawMemory(v => !v),
+                      }, rawMemory ? t('memory.viewGraph') : t('memory.editRaw'))),
+                    rawMemory
+                      ? h('div', null,
+                        h('textarea', {
+                          className: 'bm-area', rows: 16, value: memoryMd,
+                          onChange: e => setMemoryMd(e.target.value),
+                        }),
+                        h('div', { className: 'bm-form-actions' },
+                          h('button', {
+                            type: 'button', className: 'bm-btn primary', disabled: busy,
+                            onClick: () => runSave(() => props.onCommand('bot.files.save', { botId: bot.id, memoryMd })),
+                          }, t('settings.save'))))
+                      : h(MemoryGraph, { text: memoryMd, label: bot.name }))
                   : null)
             }
 
@@ -7921,18 +9294,51 @@ const DS_THEME_CSS = `
             }
 
             if (moduleKey === 'usage') {
+              // 优先使用 Host 提供的按天历史（byBotDaily）；若 Host 尚未重载，
+              // 则用 bots[].tokenUsage 里的当天快照在本地兜底，刷新即可见。
+              // 图表数据优先用 Host 的按天历史，Bot 元信息（名称/颜色/模型）以
+              // 完整 bots prop 为准——旧 Host 的 usage.bots 不带 model。
+              const modelOf = (b) => ({ id: b.id, name: b.name || b.id, color: b.color || '', model: b.model || null })
+              const chartBots = bots.length
+                ? bots.map(modelOf)
+                : (usage.bots || []).map(modelOf)
+              const chartRows = (() => {
+                const fromHost = usage.byBotDaily
+                if (Array.isArray(fromHost) && fromHost.length) {
+                  if (Array.isArray(usage.bots) && usage.bots.length) return fromHost
+                }
+                const merged = new Map()
+                for (const b of bots) {
+                  const u = b.tokenUsage
+                  const entries = (Array.isArray(u?.history) && u.history.length)
+                    ? u.history
+                    : (u && u.day ? [{ day: u.day, tokens: Number(u.tokens) || 0 }] : [])
+                  for (const row of entries) {
+                    if (!row || typeof row.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.day)) continue
+                    let entry = merged.get(row.day)
+                    if (!entry) { entry = { day: row.day }; merged.set(row.day, entry) }
+                    entry[b.id] = (entry[b.id] || 0) + (Number(row.tokens) || 0)
+                  }
+                }
+                return [...merged.values()].sort((a, b) => a.day.localeCompare(b.day)).slice(-30)
+              })()
+              const todayKey = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
+              const todayTotal = (typeof usage.todayTokens === 'number')
+                ? usage.todayTokens
+                : bots.reduce((s, b) => s + (b.tokenUsage && b.tokenUsage.day === todayKey ? (Number(b.tokenUsage.tokens) || 0) : 0), 0)
               return h('div', { className: 'bm-set-panel' },
                 h(MetricsCard, {
                   data: {
                     title: t('settings.usage'),
                     items: [
-                      { label: 'Total Tokens', value: `${Math.round((usage.totalTokens || 0) / 100) / 10}k`, tone: 'ok' },
+                      { label: t('usage.todayTokens'), value: `${Math.round(todayTotal / 100) / 10}k`, tone: 'ok' },
                       { label: t('pane.bots'), value: String(usage.botCount ?? bots.length) },
                       { label: t('pane.groups'), value: String(usage.roomCount ?? rooms.length) },
                       { label: t('settings.routines'), value: String(usage.routineCount ?? routines.length) },
                     ],
                   },
                 }),
+                h(TokenUsageChart, { rows: chartRows, bots: chartBots, catalog: props.models && props.models.catalog }),
                 (usage.byRoom || []).length > 0
                   ? h('section', { className: 'bm-form' },
                     h('h2', null, t('pane.groups')),
@@ -7958,6 +9364,10 @@ const DS_THEME_CSS = `
                 initialSystem: props.systemInfo,
                 onCommand: props.onCommand,
               })
+            }
+
+            if (moduleKey === 'vault') {
+              return h(VaultPanel, {})
             }
 
             if (moduleKey === 'mcp') {
@@ -8244,10 +9654,29 @@ const DS_THEME_CSS = `
 
             if (moduleKey === 'model') {
               const useCustom = Boolean(botModel.provider && botModel.model)
-              return h('div', { className: 'bm-set-panel' },
-                h('section', { className: 'bm-form' },
-                  h('h2', null, `${bot.name} · ${t('settings.model')}`),
-                  h('div', { className: 'bm-seg' },
+              // 扁平化所有 provider 的模型，供搜索与卡片网格使用。
+              const allModels = []
+              for (const g of providers) {
+                for (const m of (g.models || [])) allModels.push({ ...m, providerId: g.id, providerName: g.name || g.id })
+              }
+              const q = modelQuery.trim().toLowerCase()
+              const filtered = allModels.filter(m => {
+                if (modelProviderFilter && m.providerId !== modelProviderFilter) return false
+                if (!q) return true
+                return [m.name, m.id, m.description, m.providerName, m.providerId]
+                  .some(v => String(v || '').toLowerCase().includes(q))
+              })
+              const isSelected = (m) => botModel.provider === m.providerId && botModel.model === m.id
+              const pickModel = (m) => {
+                setBotModel({ provider: m.providerId, model: m.id, reasoningEffort: '' })
+              }
+              return h('div', { className: 'bm-model-page' },
+                // 顶部模式切换 + 搜索
+                h('section', { className: 'bm-model-top' },
+                  h('div', { className: 'bm-model-headline' },
+                    h('h2', null, `${bot.name} · ${t('settings.model')}`),
+                    h('p', { className: 'bm-form-hint' }, t('model.createDefaultNote'))),
+                  h('div', { className: 'bm-seg bm-model-mode' },
                     h('button', {
                       type: 'button', 'data-active': !useCustom,
                       onClick: () => setBotModel({ ...EMPTY_MODEL }),
@@ -8255,57 +9684,86 @@ const DS_THEME_CSS = `
                     h('button', {
                       type: 'button', 'data-active': useCustom,
                       onClick: () => {
-                        const firstG = providers[0]
-                        const firstM = firstG && firstG.models && firstG.models[0]
-                        setBotModel({
-                          provider: (firstG && firstG.id) || (catalog && catalog.default && catalog.default.provider) || '',
-                          model: (firstM && firstM.id) || (catalog && catalog.default && catalog.default.model) || '',
-                          reasoningEffort: '',
-                        })
+                        const first = filtered[0] || allModels[0]
+                        if (first) pickModel(first)
+                        else setBotModel({ provider: '', model: '', reasoningEffort: '' })
                       },
                     }, t('form.modelCustom'))),
-                  useCustom
-                    ? h('div', { className: 'bm-row' },
-                      h('label', { className: 'bm-label' }, t('form.modelProvider'),
-                        providers.length > 0
-                          ? h('select', {
-                            className: 'bm-input', value: botModel.provider,
-                            onChange: (e) => {
-                              const g = providers.find(item => item.id === e.target.value)
-                              const m = g && g.models && g.models[0]
-                              setBotModel({ provider: e.target.value, model: (m && m.id) || '', reasoningEffort: '' })
-                            },
-                          }, providers.map(g => h('option', { key: g.id, value: g.id }, g.name || g.id)))
-                          : h('input', {
-                            className: 'bm-input', value: botModel.provider,
-                            onChange: e => setBotModel({ ...botModel, provider: e.target.value }),
-                          })),
-                      h('label', { className: 'bm-label' }, t('form.modelPick'),
-                        selectedProvider && selectedProvider.models && selectedProvider.models.length > 0
-                          ? h('select', {
-                            className: 'bm-input', value: botModel.model,
-                            onChange: e => setBotModel({ ...botModel, model: e.target.value, reasoningEffort: '' }),
-                          }, selectedProvider.models.map(m => h('option', { key: m.id, value: m.id }, m.name || m.id)))
-                          : h('input', {
-                            className: 'bm-input', value: botModel.model,
-                            onChange: e => setBotModel({ ...botModel, model: e.target.value }),
-                          })))
-                    : h('p', { className: 'bm-form-hint' }, t('form.modelDefaultHint')),
-                  useCustom && selectedModelEntry && selectedModelEntry.reasoning && selectedModelEntry.reasoning.efforts
-                    ? h('label', { className: 'bm-label' }, t('form.reasoning'),
-                      h('select', {
-                        className: 'bm-input', value: botModel.reasoningEffort || '',
-                        onChange: e => setBotModel({ ...botModel, reasoningEffort: e.target.value }),
-                      },
-                        h('option', { value: '' }, t('form.reasoningDefault')),
-                        selectedModelEntry.reasoning.efforts.map(ef => h('option', { key: ef.id, value: ef.id }, ef.name || ef.id))))
+                  !useCustom
+                    ? h('p', { className: 'bm-form-hint' }, t('form.modelDefaultHint'))
                     : null,
-                  h('div', { className: 'bm-form-actions' },
-                    h('button', { type: 'button', className: 'bm-btn', onClick: () => props.onReloadModels(true) }, t('form.modelRefresh')),
+                  h('div', { className: 'bm-model-toolbar' },
+                    h('div', { className: 'bm-model-search' },
+                      h('span', { className: 'bm-model-search-icon' }, '⌕'),
+                      h('input', {
+                        className: 'bm-input', value: modelQuery,
+                        placeholder: t('model.searchPlaceholder'),
+                        onChange: e => setModelQuery(e.target.value),
+                      }),
+                      modelQuery ? h('button', {
+                        type: 'button', className: 'bm-model-search-clear',
+                        onClick: () => setModelQuery(''), 'aria-label': t('model.searchClear'),
+                      }, '×') : null),
+                    h('select', {
+                      className: 'bm-input bm-model-provider-select', value: modelProviderFilter,
+                      onChange: e => setModelProviderFilter(e.target.value),
+                    },
+                      h('option', { value: '' }, t('model.allProviders')),
+                      providers.map(g => h('option', { key: g.id, value: g.id }, g.name || g.id)))),
+                  h('div', { className: 'bm-model-meta' },
+                    h('span', null, t('model.resultCount', { n: filtered.length, total: allModels.length })),
                     h('button', {
-                      type: 'button', className: 'bm-btn primary', disabled: busy,
-                      onClick: () => runSave(() => saveBotPatch({ model: botModel })),
-                    }, t('settings.save')))))
+                      type: 'button', className: 'bm-btn small',
+                      onClick: () => props.onReloadModels(true),
+                    }, t('form.modelRefresh')))),
+
+                // 模型卡片网格（填充整个页面）
+                h('section', { className: 'bm-model-grid' },
+                  filtered.length === 0
+                    ? h('p', { className: 'bm-muted bm-model-empty' }, t('model.searchEmpty'))
+                    : filtered.map(m => {
+                      const active = isSelected(m)
+                      return h('button', {
+                        key: `${m.providerId}:${m.id}`,
+                        type: 'button',
+                        className: 'bm-model-card', 'data-active': active ? 'true' : 'false',
+                        onClick: () => pickModel(m),
+                      },
+                        h('div', { className: 'bm-model-card-top' },
+                          h('span', { className: 'bm-model-card-name' }, m.name || m.id),
+                          (m.badge && (typeof m.badge === 'string' ? m.badge : m.badge.text))
+                            ? h('span', { className: 'bm-model-card-badge' }, (typeof m.badge === 'string' ? m.badge : m.badge.text))
+                            : null,
+                          active ? h('span', { className: 'bm-model-card-check' }, '✓') : null),
+                        h('div', { className: 'bm-model-card-id' }, `${m.providerId} / ${m.id}`),
+                        m.description ? h('p', { className: 'bm-model-card-desc' }, m.description) : null,
+                        h('div', { className: 'bm-model-card-tags' },
+                          m.vision ? h('span', { className: 'bm-model-tag' }, t('model.vision')) : null,
+                          m.reasoning && m.reasoning.efforts && m.reasoning.efforts.length > 0
+                            ? h('span', { className: 'bm-model-tag' }, t('model.reasoning'))
+                            : null),
+                        active && m.reasoning && m.reasoning.efforts && m.reasoning.efforts.length > 0
+                          ? h('div', { className: 'bm-model-effort', onClick: e => e.stopPropagation() },
+                            h('label', { className: 'bm-label' }, t('form.reasoning'),
+                              h('select', {
+                                className: 'bm-input', value: botModel.reasoningEffort || '',
+                                onChange: e => setBotModel({ ...botModel, reasoningEffort: e.target.value }),
+                              },
+                                h('option', { value: '' }, t('form.reasoningDefault')),
+                                m.reasoning.efforts.map(ef => h('option', { key: ef.id, value: ef.id }, ef.name || ef.id)))))
+                          : null)
+                    })),
+                // 底部保存栏
+                h('div', { className: 'bm-model-savebar' },
+                  h('span', { className: 'bm-model-selection' },
+                    useCustom
+                      ? `${t('form.modelCustom')}: ${botModel.provider} / ${botModel.model}`
+                      : t('form.modelDefault')),
+                  h('button', {
+                    type: 'button', className: 'bm-btn primary', disabled: busy,
+                    onClick: () => runSave(() => saveBotPatch({ model: botModel })),
+                  }, t('settings.save')))
+              )
             }
 
             if (moduleKey === 'tools') {
@@ -8543,12 +10001,8 @@ const DS_THEME_CSS = `
                   ? h(BotAvatarBadge, { bot, avatar: botAvatar, size: 'lg', animated: true })
                   : null,
                 bot ? h('strong', { style: { fontSize: '15px' } }, bot.name) : null,
-                bots.length > 1
-                  ? h('div', { className: 'bm-set-botpills' }, bots.map(item => h('button', {
-                    key: item.id, type: 'button', className: 'bm-pick', 'data-on': bot && bot.id === item.id,
-                    onClick: () => setBotId(item.id),
-                  }, item.name)))
-                  : null),
+                h('span', { className: 'bm-set-scope' }, t('settings.currentBot')),
+                h('p', { className: 'bm-set-scope-hint' }, t('settings.hint'))),
               h('div', { className: 'bm-set-card' },
                 navRow('model', 'model', t('settings.model'), activeModelLabel),
                 navRow('skills', 'skills', t('settings.skills'), String(
@@ -8569,7 +10023,7 @@ const DS_THEME_CSS = `
                 navRow('soul', 'soul', t('settings.soul'), ''),
                 navRow('memory', 'memory', t('settings.memory'), memLabel),
                 navRow('format', 'format', t('settings.format'), rf.enabled !== false ? 'ON' : 'OFF'),
-                navRow('usage', 'usage', t('settings.usage'), `${Math.round((usage.totalTokens || 0) / 100) / 10}k`)),
+                navRow('usage', 'usage', t('settings.usage'), `${Math.round((usage.todayTokens || 0) / 100) / 10}k`)),
               h('div', { className: 'bm-set-card' },
                 h('button', {
                   type: 'button', className: 'bm-set-row',
@@ -8578,6 +10032,7 @@ const DS_THEME_CSS = `
                   h('span', { className: 'bm-set-icon' }, h(SettingsIcon, { kind: 'gear' })),
                   h('span', { className: 'bm-set-row-label' }, t('settings.groupAdvanced')),
                   h('span', { className: 'bm-set-chev' }, advOpen ? '⌄' : '›')),
+                advOpen ? navRow('vault', 'vault', t('settings.vault'), '') : null,
                 advOpen ? navRow('approval', 'approval', t('settings.approval'), bot ? `${bot.permissionRole || 'worker'} · ${bot.approvalPolicy}` : '') : null,
                 advOpen ? navRow('channels', 'routines', t('settings.channels'), String(webhooksList.length)) : null,
                 advOpen ? navRow('system', 'system', t('settings.system'), props.screenGateway && props.screenGateway.available ? 'ON' : '') : null,
@@ -8608,6 +10063,75 @@ const DS_THEME_CSS = `
           if (!bytes) return '0 MB'
           const mb = bytes / (1024 * 1024)
           return mb >= 10 ? `${Math.round(mb)} MB` : `${mb.toFixed(1)} MB`
+        }
+
+        // 「没有任何标签页」时的中央占位：用内置 Bot 形象引擎随机一个形象，
+        // 眼睛跟随鼠标，点击可「逗一下」，点按钮可换一个随机形象。
+        function EmptyBotCompanion(props) {
+          const t = useT()
+          const { engine } = useAvatarEngine()
+          const bots = Array.isArray(props.bots) ? props.bots : []
+          const COMPANION_PX = 168
+          const [avatar, setAvatar] = useState(() => pickRandomClientAvatar(null))
+          const [pop, setPop] = useState(false)
+          const mountRef = useRef(null)
+          const instRef = useRef(null)
+
+          // 引擎就绪后随机换成内置 19 款形象之一（含随机配色）。
+          useEffect(() => {
+            if (!engine) return
+            setAvatar(pickRandomClientAvatar(engine))
+          }, [engine])
+
+          // 挂载内置形象实例：followPointer=true（视线跟随）+ interactive=true（可逗）。
+          useEffect(() => {
+            const el = mountRef.current
+            if (!engine || !el || !avatar) return undefined
+            el.replaceChildren()
+            let inst = null
+            try {
+              inst = engine.mountBotAvatar(el, avatar, {
+                size: COMPANION_PX,
+                state: 'idle',
+                mood: 'auto',
+                interactive: true,
+                sleepWhenIdle: false,
+              })
+              try { inst.setFollowPointer(true) } catch (_e) { /* ignore */ }
+              instRef.current = inst
+            } catch (_e) { instRef.current = null }
+            return () => {
+              try { if (inst) inst.destroy() } catch (_e) { /* ignore */ }
+              instRef.current = null
+              el.replaceChildren()
+            }
+          }, [engine, avatar && avatar.avatarId, avatar && avatar.color, avatar && avatar.eyeColor, avatar && avatar.customJson])
+
+          const poke = () => {
+            try { if (instRef.current && instRef.current.poke) instRef.current.poke() } catch (_e) { /* ignore */ }
+            setPop(true)
+            window.setTimeout(() => setPop(false), 460)
+          }
+
+          return h('div', { className: 'bm-empty-companion' },
+            h('div', { className: 'bm-empty-title' }, t('empty.selectBot')),
+            h('div', {
+              className: 'bm-companion-stage',
+              'data-pop': pop ? 'true' : undefined,
+              role: 'button',
+              tabIndex: 0,
+              'aria-label': t('empty.morphPoke'),
+              onClick: poke,
+              onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); poke() } },
+              style: { width: `${COMPANION_PX}px`, height: `${COMPANION_PX + 8}px` },
+            }, h('span', {
+              ref: mountRef,
+              className: 'bm-avatar-live bm-companion-avatar',
+              style: { width: `${COMPANION_PX}px`, height: `${COMPANION_PX}px` },
+            })),
+            bots.length === 0
+              ? h('button', { className: 'bm-btn primary', onClick: () => props.onCreate && props.onCreate() }, t('page.empty.cta'))
+              : null)
         }
 
         function ScreenHelpCard(props) {
@@ -10388,7 +11912,10 @@ const DS_THEME_CSS = `
             }
           }
 
-          return h('aside', { className: 'bm-right-rail' },
+          return h('aside', {
+            className: 'bm-right-rail',
+            style: props.width ? { width: `${Math.round(props.width)}px`, flex: 'none' } : undefined,
+          },
             h('div', { className: 'bm-rail-tabs' },
               h('button', { type: 'button', className: 'bm-rail-tab', 'data-active': railTab === 'tasks', onClick: () => setRailTab('tasks') }, t('detail.routines')),
               h('button', { type: 'button', className: 'bm-rail-tab', 'data-active': railTab === 'files', onClick: () => setRailTab('files') }, t('screen.files'))),
@@ -10822,6 +12349,47 @@ const DS_THEME_CSS = `
           const [paneCollapsed, setPaneCollapsed] = useState(() => {
             try { return window.localStorage.getItem('botmode.paneCollapsed') === '1' } catch (_err) { return false }
           })
+          // 三栏可拖拽宽度（参考 DSH 分栏）：左侧 Bot 列表 / 右侧屏幕与任务栏。
+          const [paneWidth, setPaneWidth] = useState(() => {
+            try { const v = Number(window.localStorage.getItem('botmode.paneWidth')); return Number.isFinite(v) && v >= 200 ? v : 280 } catch (_err) { return 280 }
+          })
+          const [railWidth, setRailWidth] = useState(() => {
+            try { const v = Number(window.localStorage.getItem('botmode.railWidth')); return Number.isFinite(v) && v >= 220 ? v : 300 } catch (_err) { return 300 }
+          })
+          const beginColumnResize = (which) => (event) => {
+            if (event.button !== undefined && event.button !== 0) return
+            event.preventDefault()
+            const startX = event.clientX
+            const startW = which === 'pane' ? paneWidth : railWidth
+            const minW = which === 'pane' ? 200 : 220
+            const maxW = which === 'pane' ? Math.min(560, Math.round(window.innerWidth * 0.5)) : Math.min(620, Math.round(window.innerWidth * 0.55))
+            try { event.currentTarget.setPointerCapture(event.pointerId) } catch (_e) { /* ignore */ }
+            const onMove = (ev) => {
+              // 页面整体 zoom 1.1：换算回未缩放的 CSS px，拖拽才跟手。
+              const dx = (ev.clientX - startX) / 1.1
+              const next = Math.max(minW, Math.min(maxW, which === 'pane' ? startW + dx : startW - dx))
+              if (which === 'pane') setPaneWidth(next)
+              else setRailWidth(next)
+            }
+            const onUp = () => {
+              window.removeEventListener('pointermove', onMove)
+              window.removeEventListener('pointerup', onUp)
+              window.removeEventListener('pointercancel', onUp)
+              document.body.style.cursor = ''
+              document.body.style.userSelect = ''
+            }
+            window.addEventListener('pointermove', onMove)
+            window.addEventListener('pointerup', onUp)
+            window.addEventListener('pointercancel', onUp)
+            document.body.style.cursor = 'col-resize'
+            document.body.style.userSelect = 'none'
+          }
+          useEffect(() => {
+            try { window.localStorage.setItem('botmode.paneWidth', String(Math.round(paneWidth))) } catch (_err) { /* ignore */ }
+          }, [paneWidth])
+          useEffect(() => {
+            try { window.localStorage.setItem('botmode.railWidth', String(Math.round(railWidth))) } catch (_err) { /* ignore */ }
+          }, [railWidth])
           const [takeoverModal, setTakeoverModal] = useState(null)
           const [takeoverNotice, setTakeoverNotice] = useState(null)
           const takeoverWindowRef = useRef(null)
@@ -11040,13 +12608,43 @@ const DS_THEME_CSS = `
             : undefined
           const isSettingsView = selection && (selection.kind === 'settings' || selection.kind === 'memory')
           const activeBot = selectedBot
+          // 打开设置页时自动折叠左侧 Bot 列表栏；离开时恢复此前状态。
+          // 设置针对当前 Bot，左栏折叠后右侧设置区即可全宽展示。
+          const paneCollapsedBeforeSettingsRef = useRef(null)
+          useEffect(() => {
+            if (isSettingsView) {
+              if (paneCollapsedBeforeSettingsRef.current === null) paneCollapsedBeforeSettingsRef.current = paneCollapsed
+              if (!paneCollapsed) setPaneCollapsed(true)
+            } else if (paneCollapsedBeforeSettingsRef.current !== null) {
+              setPaneCollapsed(paneCollapsedBeforeSettingsRef.current)
+              paneCollapsedBeforeSettingsRef.current = null
+            }
+          }, [isSettingsView])
           const activeGroup = selection && selection.kind === 'group'
             ? groups.find(group => group.id === selection.id)
             : undefined
           const activeSessionId = activeBot ? activeBot.sessionId : null
           const activeRows = activeBot ? sessionRowsOf(activeBot) : []
+          // Human-interaction cards live in the conversation now, filtered to
+          // whichever Bot/Group Room the user is currently looking at.
+          const inScope = (entry) => {
+            if (!entry) return false
+            if (activeGroup) return entry.roomId === activeGroup.id
+            if (activeBot) return entry.botId === activeBot.id && !entry.roomId
+            return false
+          }
+          const scopedInteractions = {
+            approvals: approvals.filter(inScope),
+            questions: questions.filter(inScope),
+            screenHelps: screenHelps.filter(inScope),
+            onCommand: hostCommand,
+            onTakeover: (entry) => { void openScreenTakeover(null, entry) },
+          }
 
-          const tabKeyOf = (page) => page.kind === 'settings' ? `settings:${page.module || 'soul'}` : `${page.kind}:${page.refId}`
+          // 设置标签按 botId + module 区分：设置针对当前 Bot，不同 Bot 的设置互不串台。
+          const tabKeyOf = (page) => page.kind === 'settings'
+            ? `settings:${page.botId || 'all'}:${page.module || 'soul'}`
+            : `${page.kind}:${page.refId}`
           const openPage = (page) => {
             setForm(null)
             const key = tabKeyOf(page)
@@ -11087,15 +12685,15 @@ const DS_THEME_CSS = `
             if (tab.kind === 'bot') { const b = bots.find(x => x.id === tab.refId); return b ? b.name : tab.refId }
             if (tab.kind === 'group') { const g = groups.find(x => x.id === tab.refId); return g ? g.name : tab.refId }
             if (tab.kind === 'screen') return `${tab.botName || tab.refId} · ${t('screen.tabLabel')}`
+            if (tab.kind === 'settings') {
+              const b = bots.find(x => x.id === tab.botId)
+              return b ? `${b.name} · ${t('pane.settings')}` : t('pane.settings')
+            }
             return t('pane.settings')
           }
           const openBotEntry = (bot) => openPage({ kind: 'bot', refId: bot.id })
           const openGroupEntry = (group) => openPage({ kind: 'group', refId: group.id })
           const openSettingsView = (moduleKey = 'soul', targetBotId = '') => openPage({ kind: 'settings', module: moduleKey, botId: targetBotId || (activeBot && activeBot.id) || '' })
-          useEffect(() => {
-            if (didInitTabRef.current) return
-            if (bots.length > 0) { didInitTabRef.current = true; openPage({ kind: 'bot', refId: bots[0].id }) }
-          }, [bots.length])
           const createGroup = async (draft) => {
             const room = await hostCommand('room.save', { draft: {
               name: draft.name,
@@ -11183,28 +12781,6 @@ const DS_THEME_CSS = `
               hostSnapshot.status === 'error'
                 ? h('button', { className: 'bm-btn small', onClick: () => { void refreshHost() } }, t('host.retry'))
                 : null)
-          const approvalBanner = (approvals.length === 0 && questions.length === 0 && screenHelps.length === 0) ? null : h('div', { className: 'bm-approvals' },
-            screenHelps.map(help => h(ScreenHelpCard, {
-              key: help.id,
-              entry: help,
-              onCommand: hostCommand,
-              onTakeover: (entry) => { void openScreenTakeover(null, entry) },
-            })),
-            approvals.map(approval => h('div', { key: approval.id, className: 'bm-approval' },
-              h('div', { className: 'bm-approval-text' },
-                h('span', { className: 'bm-approval-name' }, approval.botName),
-                h('span', { className: 'bm-approval-tool' }, approval.toolName),
-                approval.reason ? h('span', { className: 'bm-approval-reason' }, approval.reason) : null),
-              h('div', { className: 'bm-approval-actions' },
-                h('button', { className: 'bm-btn small primary', onClick: () => hostCommand('approval.decide', { approvalId: approval.id, decision: 'once' }).catch(() => {}) }, t('approval.once')),
-                !approval.roomId
-                  ? h('button', { className: 'bm-btn small', onClick: () => hostCommand('approval.decide', { approvalId: approval.id, decision: 'session' }).catch(() => {}) }, t('approval.session'))
-                  : null,
-                !approval.roomId
-                  ? h('button', { className: 'bm-btn small', onClick: () => hostCommand('approval.decide', { approvalId: approval.id, decision: 'always' }).catch(() => {}) }, t('approval.always'))
-                  : null,
-                h('button', { className: 'bm-btn small danger', onClick: () => hostCommand('approval.decide', { approvalId: approval.id, decision: 'deny' }).catch(() => {}) }, t('approval.deny'))))),
-            questions.map(question => h(QuestionCard, { key: question.id, entry: question })))
           const paneToggleLabel = t(paneCollapsed ? 'pane.expand' : 'pane.collapse')
           const paneCollapseButton = h('button', {
             type: 'button',
@@ -11271,7 +12847,11 @@ const DS_THEME_CSS = `
             h('span', { className: 'bm-ds-brand-name' },
               h('span', { className: 'bm-ds-brand-word' }, 'deepseek'),
               h('span', { className: 'bm-ds-brand-tag' }, 'HARNESS')))
-          const pane = h('aside', { className: 'bm-pane', 'data-collapsed': paneCollapsed ? 'true' : undefined },
+          const pane = h('aside', {
+            className: 'bm-pane',
+            'data-collapsed': paneCollapsed ? 'true' : undefined,
+            style: paneCollapsed ? undefined : { width: `${Math.round(paneWidth)}px`, transition: 'none' },
+          },
             brandHeader,
             h('div', { className: 'bm-pane-head' },
               paneCollapsed ? null : h('span', { className: 'bm-pane-title' }, h(PanelIcon, { size: 16 }), t('pane.title')),
@@ -11450,6 +13030,7 @@ const DS_THEME_CSS = `
                 group: activeGroup,
                 bots,
                 settings: appSettings,
+                interactions: scopedInteractions,
                 onEdit: () => setForm({ mode: 'groupEdit', group: activeGroup }),
               })
               : activeBot && activeSessionId
@@ -11465,38 +13046,57 @@ const DS_THEME_CSS = `
                     onToggleRail: () => setRailOpen(v => !v),
                     onActivity: botActivity(activeBot),
                     onSeen: botSeen(activeBot),
+                    interactions: scopedInteractions,
                   }),
                   railOpen
-                    ? h(RightScreenPanel, {
-                      key: `rail-${activeBot.id}`,
-                      bot: activeBot,
-                      screen: screensMap[activeBot.id] || null,
-                      screenGateway,
-                      systemInfo: (hostSnapshot.state && hostSnapshot.state.system) || null,
-                      hostScreenSupported: Boolean(hostSnapshot.state && 'screenGateway' in hostSnapshot.state),
-                      gatewayAvailable: screenGateway.available === true,
-                      routines: routines.filter(routine => routine.botId === activeBot.id),
-                      onCommand: hostCommand,
-                      onRefreshHost: () => { void refreshHost() },
-                      onOpenSystemSettings: () => openSettingsView('system'),
-                      onOpenTakeover: (b) => openScreenTakeover(b, screenHelps.find(s => s.botId === b.id) || null),
-                    })
+                    ? h(React.Fragment, null,
+                      h('div', {
+                        className: 'bm-col-resizer',
+                        role: 'separator',
+                        'aria-orientation': 'vertical',
+                        title: t('layout.resize'),
+                        onPointerDown: beginColumnResize('rail'),
+                      }),
+                      h(RightScreenPanel, {
+                        key: `rail-${activeBot.id}`,
+                        width: railWidth,
+                        bot: activeBot,
+                        screen: screensMap[activeBot.id] || null,
+                        screenGateway,
+                        systemInfo: (hostSnapshot.state && hostSnapshot.state.system) || null,
+                        hostScreenSupported: Boolean(hostSnapshot.state && 'screenGateway' in hostSnapshot.state),
+                        gatewayAvailable: screenGateway.available === true,
+                        routines: routines.filter(routine => routine.botId === activeBot.id),
+                        onCommand: hostCommand,
+                        onRefreshHost: () => { void refreshHost() },
+                        onOpenSystemSettings: () => openSettingsView('system'),
+                        onOpenTakeover: (b) => openScreenTakeover(b, screenHelps.find(s => s.botId === b.id) || null),
+                      }))
                     : null)
                 : activeBot
                   ? h('section', { className: 'bm-detail-col' }, detailBody)
-                  : h('section', { className: 'bm-empty bm-detail-empty' },
-                  h('h2', null, t('page.empty.title')),
-                  h('p', null, t('page.empty.body')),
-                  h('button', { className: 'bm-btn primary', onClick: () => setForm({ mode: 'create' }) }, t('page.empty.cta')))
+                  : h('div', { className: 'bm-empty-companion-host' },
+                    h(EmptyBotCompanion, {
+                      bots,
+                      onCreate: () => setForm({ mode: 'create' }),
+                      onPick: (bot) => openBotEntry(bot),
+                    }))
 
-          const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || activeGroup || (activeBot && activeSessionId))
+          const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || activeGroup || (activeBot && activeSessionId) || !activeTab)
           return h('div', { className: 'bm-page bm-page-split' },
             h('style', null, CSS + DS_THEME_CSS),
             pane,
+            paneCollapsed ? null : h('div', {
+              className: 'bm-col-resizer',
+              role: 'separator',
+              'aria-orientation': 'vertical',
+              title: t('layout.resize'),
+              onPointerDown: beginColumnResize('pane'),
+            }),
             h('section', {
               className: 'bm-detail-col',
               style: fullBleedRight ? { padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' } : undefined,
-            }, tabBar, hostNotice, approvalBanner, detail),
+            }, tabBar, hostNotice, detail),
             h(ScreenTakeoverModal, {
               modal: takeoverModal,
               screen: takeoverModal ? (screensMap[takeoverModal.botId] || null) : null,

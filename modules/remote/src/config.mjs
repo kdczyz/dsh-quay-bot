@@ -13,8 +13,8 @@ export const DEFAULTS = Object.freeze({
   public: {
     // quick: 免账号 trycloudflare 临时域名；named: 需要 CF 账号/域名/隧道 token
     mode: 'quick',                 // quick | named | funnel | none
-    /** 隧道传输协议：auto（默认，QUIC 遇 VPN/TUN 拦截自动降级 HTTP/2）| http2 | quic */
-    protocol: 'auto',
+    /** 隧道传输协议：http2（默认，走 TCP 7844，最稳）| auto（QUIC 遇 VPN/TUN 拦截自动降级 HTTP/2）| quic */
+    protocol: 'http2',
     hostname: null,
     tunnelToken: null,
     /** 可选：隧道重启前执行的命令，stdout 即最新 tunnel token（用于 token 自动续期） */
@@ -178,7 +178,7 @@ export function assertConfig(config) {
   if (!['quick', 'named', 'funnel', 'none'].includes(config.public.mode)) {
     throw new Error(`public.mode 必须是 quick|named|funnel|none，收到 ${config.public.mode}`)
   }
-  const protocol = config.public.protocol ?? 'auto'
+  const protocol = config.public.protocol ?? 'http2'
   if (!['auto', 'http2', 'quic'].includes(protocol)) {
     throw new Error(`public.protocol 必须是 auto|http2|quic，收到 ${protocol}`)
   }

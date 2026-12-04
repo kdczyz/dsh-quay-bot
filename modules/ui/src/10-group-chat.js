@@ -673,6 +673,15 @@
                     message.seq ? h('span', { className: 'bm-muted', style: { marginLeft: 'auto', fontWeight: 400 } }, `#${message.seq}`) : null),
                   h(MarkdownText, { text: stripInjectedContext(message.text), mentionMembers: members }))
               }),
+              props.interactions
+                ? h(InteractionCards, {
+                  approvals: props.interactions.approvals,
+                  questions: props.interactions.questions,
+                  screenHelps: props.interactions.screenHelps,
+                  onCommand: props.interactions.onCommand,
+                  onTakeover: props.interactions.onTakeover,
+                })
+                : null,
               // Real-time main reply streams rendered directly inline in `.bm-log` (zero tool calls, zero separate bottom cards)
               members.map(bot => h(RoomInlineStreamMessage, {
                 key: `live-${bot.id}`,

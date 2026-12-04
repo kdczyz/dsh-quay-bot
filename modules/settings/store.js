@@ -15,6 +15,11 @@ import { randomUUID } from 'node:crypto'
 import { deterministicAvatar, normalizeAvatar } from '../avatar/host.js'
 import { DEFAULT_ROUTINE_SETTINGS, normalizeRoutine, normalizeRoutineSettings } from '../scheduler/model.js'
 import { defaultNotificationsSettings, normalizeNotificationsSettings } from './channels.js'
+import { newId } from './ids.js'
+
+// Re-exported for backward compatibility: every other module in this repo
+// imports `newId` from `store.js`. Only the definition moved to `ids.js`.
+export { newId }
 
 /** True ONLY when `candidatePath` resolves strictly inside `parentDir` (never equal, never sibling/escape). */
 export const isStrictSubpath = (parentDir, candidatePath) => {
@@ -27,6 +32,36 @@ export const isStrictSubpath = (parentDir, candidatePath) => {
 }
 
 export const STATE_VERSION = 5
+
+const TOKEN_HISTORY_DAYS = 30
+const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * Normalize a Bot's token usage: keep the current-day snapshot for the daily
+ * budget guard, plus a bounded rolling per-day history for the usage chart.
+ * History is merged with the snapshot so older state files (which only had
+ * `{ day, tokens }`) still seed their single known day.
+ */
+export const normalizeTokenUsage = (usage) => {
+  const raw = usage && typeof usage === 'object' ? usage : {}
+  const day = typeof raw.day === 'string' && DAY_KEY_RE.test(raw.day) ? raw.day : ''
+  const tokens = clampInt(raw.tokens, 0, 1_000_000_000, 0)
+  const merged = new Map()
+  if (Array.isArray(raw.history)) {
+    for (const row of raw.history.slice(-TOKEN_HISTORY_DAYS * 2)) {
+      if (!row || typeof row !== 'object') continue
+      const rowDay = typeof row.day === 'string' && DAY_KEY_RE.test(row.day) ? row.day : ''
+      if (!rowDay) continue
+      merged.set(rowDay, (merged.get(rowDay) || 0) + clampInt(row.tokens, 0, 1_000_000_000, 0))
+    }
+  }
+  if (day) merged.set(day, Math.max(merged.get(day) || 0, tokens))
+  const history = [...merged.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-TOKEN_HISTORY_DAYS)
+    .map(([rowDay, rowTokens]) => ({ day: rowDay, tokens: rowTokens }))
+  return { day, tokens, history }
+}
 export const ROOM_STATUSES = new Set([
   'idle',
   'running',
@@ -37,8 +72,6 @@ export const ROOM_STATUSES = new Set([
   'capped',
   'paused',
 ])
-
-export const newId = (prefix) => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 10)}`
 
 /** True when `pid` refers to a currently alive local process. */
 export const pidAlive = (pid) => {
@@ -523,12 +556,7 @@ export class BotStore {
       approvalPolicy: bot.approvalPolicy === 'always' || bot.approvalPolicy === 'never' ? bot.approvalPolicy : 'ask',
       permissionRole: bot.permissionRole === 'admin' ? 'admin' : 'worker',
       dailyTokenLimit: clampInt(bot.dailyTokenLimit, 0, 1_000_000_000, 0),
-      tokenUsage: bot.tokenUsage && typeof bot.tokenUsage === 'object'
-        ? {
-          day: typeof bot.tokenUsage.day === 'string' ? bot.tokenUsage.day : '',
-          tokens: clampInt(bot.tokenUsage.tokens, 0, 1_000_000_000, 0),
-        }
-        : { day: '', tokens: 0 },
+      tokenUsage: normalizeTokenUsage(bot.tokenUsage),
       tools: bot.tools && typeof bot.tools === 'object'
         ? {
           allow: Array.isArray(bot.tools.allow) ? bot.tools.allow.filter(name => typeof name === 'string') : [],

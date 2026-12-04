@@ -11,7 +11,7 @@
  *     failures are pushed out asynchronously to configured IM/Webhook endpoints.
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { newId } from './store.js'
+import { newId } from './ids.js'
 
 const MAX_PAYLOAD_PREVIEW = 8_000
 const MAX_NOTIFICATION_LOGS = 50

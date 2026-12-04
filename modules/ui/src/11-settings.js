@@ -1,3 +1,186 @@
+        /**
+         * Stacked area chart of daily token usage, one smooth (curved) series
+         * per Bot. Hovering a day shows a tooltip with each Bot's model + tokens.
+         */
+        function TokenUsageChart(props) {
+          const t = useT()
+          const [hover, setHover] = useState(-1)
+          const rows = Array.isArray(props.rows) ? props.rows : []
+          const bots = Array.isArray(props.bots) ? props.bots : []
+          const W = 720
+          const H = 280
+          const PAD = { l: 44, r: 12, t: 16, b: 30 }
+          const plotW = W - PAD.l - PAD.r
+          const plotH = H - PAD.t - PAD.b
+          const palette = COLORS
+
+          const catalog = props.catalog
+          const modelLabel = (m) => {
+            const effective = effectiveModelOf(catalog, m)
+            return modelLabelOf(catalog, effective) || t('usage.modelDefault')
+          }
+          const series = bots.map((bot, i) => ({
+            id: bot.id,
+            name: bot.name || bot.id,
+            color: bot.color && /^#[0-9a-fA-F]{6}$/.test(bot.color) ? bot.color : palette[i % palette.length],
+            model: modelLabel(bot.model),
+          }))
+          const maxTotal = rows.reduce((m, row) => {
+            const total = series.reduce((s, b) => s + (Number(row[b.id]) || 0), 0)
+            return Math.max(m, total)
+          }, 0)
+          const niceMax = maxTotal <= 0 ? 1 : Math.ceil(maxTotal / 1000) * 1000 || 1000
+          const n = rows.length
+          const xAt = (i) => PAD.l + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW)
+          const yAt = (v) => PAD.t + plotH - (v / niceMax) * plotH
+
+          // Build cumulative stacks: for each series keep {lower, upper} per day.
+          const stacks = []
+          const running = new Array(n).fill(0)
+          for (const bot of series) {
+            const upper = rows.map((row, i) => {
+              const v = Number(row[bot.id]) || 0
+              running[i] += v
+              return running[i]
+            })
+            const lower = rows.map((_row, i) => running[i] - (Number(rows[i][bot.id]) || 0))
+            stacks.push({ bot, lower, upper })
+          }
+          // Smooth curve through points using Catmull-Rom → cubic Bézier.
+          const smoothLine = (pts) => {
+            if (pts.length === 0) return ''
+            if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`
+            let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`
+            for (let i = 0; i < pts.length - 1; i++) {
+              const p0 = pts[i - 1] || pts[i]
+              const p1 = pts[i]
+              const p2 = pts[i + 1]
+              const p3 = pts[i + 2] || p2
+              const c1x = p1.x + (p2.x - p0.x) / 6
+              const c1y = p1.y + (p2.y - p0.y) / 6
+              const c2x = p2.x - (p3.x - p1.x) / 6
+              const c2y = p2.y - (p3.y - p1.y) / 6
+              d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`
+            }
+            return d
+          }
+          const areaPath = (s) => {
+            if (n === 0) return ''
+            // 单个数据点时画成居中的柱，避免面积图退化成看不见的竖线。
+            if (n === 1) {
+              const cx = PAD.l + plotW / 2
+              const bw = Math.min(64, plotW / 4)
+              const top = yAt(s.upper[0])
+              const bottom = yAt(s.lower[0])
+              return `M ${(cx - bw / 2).toFixed(1)} ${bottom.toFixed(1)} L ${(cx - bw / 2).toFixed(1)} ${top.toFixed(1)} L ${(cx + bw / 2).toFixed(1)} ${top.toFixed(1)} L ${(cx + bw / 2).toFixed(1)} ${bottom.toFixed(1)} Z`
+            }
+            const topPts = s.upper.map((v, i) => ({ x: xAt(i), y: yAt(v) }))
+            const bottomPts = s.lower.map((v, i) => ({ x: xAt(i), y: yAt(v) })).reverse()
+            // 去掉闭合段里的闭合指令，用 L 连接保证填充闭合。
+            const top = smoothLine(topPts)
+            const bottom = smoothLine(bottomPts).replace(/^M/, 'L')
+            return `${top} ${bottom} Z`
+          }
+          // 每个 Bot 的上边界折线（弧线），与面积填充叠加，让曲线更清晰。
+          const linePath = (s) => smoothLine(s.upper.map((v, i) => ({ x: xAt(i), y: yAt(v) })))
+          const hoverIdx = hover >= 0 && hover < n ? hover : -1
+          const hoverRow = hoverIdx >= 0 ? rows[hoverIdx] : null
+          const hoverTotal = hoverRow ? series.reduce((s, b) => s + (Number(hoverRow[b.id]) || 0), 0) : 0
+          const fmtK = (v) => v >= 1000 ? `${Math.round(v / 100) / 10}k` : String(Math.round(v))
+          const labelStep = Math.max(1, Math.ceil(n / 6))
+          const fmtFull = (v) => Math.round(v || 0).toLocaleString()
+          const tooltipPct = n <= 1 ? 50 : (hoverIdx / (n - 1)) * 100
+
+          if (n === 0) {
+            return h('p', { className: 'bm-form-hint' }, t('usage.chartEmpty'))
+          }
+          return h('div', { className: 'bm-usage-chart' },
+            h('div', { className: 'bm-usage-chart-title' }, t('usage.chartTitle')),
+            h('div', { className: 'bm-usage-chart-stage' },
+              h('svg', {
+                viewBox: `0 0 ${W} ${H}`, width: '100%',
+                style: { display: 'block', maxHeight: '300px' }, role: 'img',
+                'aria-label': t('usage.chartAria'),
+                onMouseLeave: () => setHover(-1),
+              },
+                // grid + y-axis labels
+                [0, 0.25, 0.5, 0.75, 1].map(frac => {
+                  const y = PAD.t + plotH * (1 - frac)
+                  const val = Math.round(niceMax * frac)
+                  return h('g', { key: `g${frac}` },
+                    h('line', {
+                      x1: PAD.l, x2: W - PAD.r, y1: y, y2: y,
+                      stroke: 'var(--dsw-alias-border-l2)', 'stroke-width': 0.5,
+                    }),
+                    h('text', {
+                      x: PAD.l - 6, y: y + 4, 'text-anchor': 'end',
+                      className: 'bm-usage-axis',
+                    }, fmtK(val)))
+                }),
+                // 平滑弧线面积 + 上边界描边
+                stacks.map(s => h('g', { key: s.bot.id },
+                  h('path', {
+                    d: areaPath(s),
+                    fill: s.bot.color, 'fill-opacity': 0.42,
+                  }),
+                  n > 1 ? h('path', {
+                    d: linePath(s), fill: 'none',
+                    stroke: s.bot.color, 'stroke-width': 2, 'stroke-opacity': 0.95,
+                    'stroke-linecap': 'round',
+                  }) : null)),
+                // hover 竖线 + 各层圆点
+                hoverIdx >= 0 ? h('g', null,
+                  h('line', {
+                    x1: xAt(hoverIdx), x2: xAt(hoverIdx), y1: PAD.t, y2: PAD.t + plotH,
+                    stroke: 'var(--dsw-alias-label-tertiary)', 'stroke-width': 1,
+                    'stroke-dasharray': '3 3',
+                  }),
+                  stacks.map(s => h('circle', {
+                    key: s.bot.id, cx: xAt(hoverIdx), cy: yAt(s.upper[hoverIdx]),
+                    r: 3.5, fill: s.bot.color, stroke: '#fff', 'stroke-width': 1.2,
+                  }))) : null,
+                // x-axis day labels (thinned)
+                rows.map((row, i) => (i % labelStep === 0 || i === n - 1)
+                  ? h('text', {
+                    key: `x${i}`, x: xAt(i), y: H - 8, 'text-anchor': 'middle',
+                    className: 'bm-usage-axis',
+                  }, String(row.day).slice(5))
+                  : null),
+                // invisible per-day hit strips for hover
+                rows.map((row, i) => {
+                  const step = plotW / Math.max(1, n - 1)
+                  const hx = n <= 1 ? PAD.l : xAt(i) - step / 2
+                  const hw = n <= 1 ? plotW : step
+                  return h('rect', {
+                    key: `hit${i}`, x: hx, y: PAD.t, width: hw, height: plotH,
+                    fill: 'transparent', style: { cursor: 'crosshair' },
+                    onMouseEnter: () => setHover(i),
+                    onMouseMove: () => setHover(i),
+                  })
+                }),
+              ),
+              // HTML tooltip anchored above the hovered day
+              hoverRow ? h('div', {
+                className: 'bm-usage-tooltip',
+                style: { left: `${Math.max(12, Math.min(88, tooltipPct))}%` },
+              },
+                h('div', { className: 'bm-usage-tip-head' },
+                  h('strong', null, hoverRow.day),
+                  h('span', null, `${fmtFull(hoverTotal)} tokens`)),
+                series.slice().sort((a, b) => (Number(hoverRow[b.id]) || 0) - (Number(hoverRow[a.id]) || 0)).map(b =>
+                  h('div', { key: b.id, className: 'bm-usage-tip-row' },
+                    h('i', { style: { background: b.color } }),
+                    h('span', { className: 'bm-usage-tip-name' }, b.name),
+                    h('span', { className: 'bm-usage-tip-model' }, b.model),
+                    h('strong', null, fmtFull(hoverRow[b.id]))))) : null,
+            ),
+            h('div', { className: 'bm-usage-legend' }, series.map(b =>
+              h('span', { key: b.id, className: 'bm-usage-legend-item' },
+                h('i', { style: { background: b.color } }), b.name,
+                h('em', null, b.model))))
+          )
+        }
+
         function MemoryHubPanel(props) {
           const t = useT()
           const memory = props.memory || {
@@ -19,11 +202,9 @@
           const [userId, setUserId] = useState(memory.userId || 'default')
           const [prefetchEnabled, setPrefetchEnabled] = useState(memory.prefetchEnabled !== false)
           const [syncEnabled, setSyncEnabled] = useState(memory.syncEnabled !== false)
-          const [syncGroupRooms, setSyncGroupRooms] = useState(memory.syncGroupRooms !== false)
           const [autoReflectionEnabled, setAutoReflectionEnabled] = useState(memory.autoReflectionEnabled !== false)
-          const [reflectionOnTurnEnd, setReflectionOnTurnEnd] = useState(memory.reflectionOnTurnEnd !== false)
-          const [reflectionThreshold, setReflectionThreshold] = useState(Number(memory.reflectionContextTokenThreshold ?? 120000))
-          const [reflectionGroupRooms, setReflectionGroupRooms] = useState(memory.reflectionGroupRooms === true)
+          const [showAdvanced, setShowAdvanced] = useState(false)
+          const [showSearch, setShowSearch] = useState(false)
           const [expandedId, setExpandedId] = useState('')
           const [cfgDrafts, setCfgDrafts] = useState({})
           const [installSource, setInstallSource] = useState('')
@@ -39,12 +220,8 @@
             setUserId(memory.userId || 'default')
             setPrefetchEnabled(memory.prefetchEnabled !== false)
             setSyncEnabled(memory.syncEnabled !== false)
-            setSyncGroupRooms(memory.syncGroupRooms !== false)
             setAutoReflectionEnabled(memory.autoReflectionEnabled !== false)
-            setReflectionOnTurnEnd(memory.reflectionOnTurnEnd !== false)
-            setReflectionThreshold(Number(memory.reflectionContextTokenThreshold ?? 120000))
-            setReflectionGroupRooms(memory.reflectionGroupRooms === true)
-          }, [memory.teamId, memory.userId, memory.prefetchEnabled, memory.syncEnabled, memory.syncGroupRooms, memory.autoReflectionEnabled, memory.reflectionOnTurnEnd, memory.reflectionContextTokenThreshold, memory.reflectionGroupRooms])
+          }, [memory.teamId, memory.userId, memory.prefetchEnabled, memory.syncEnabled, memory.autoReflectionEnabled])
 
           const runAction = async (fn, successMsg = '') => {
             setBusy(true)
@@ -63,15 +240,20 @@
           }
 
           const health = memory.health
+          // 状态只分三档：正常 / 兜底中 / 离线，避免英文堆栈直接吓到新手。
           const healthState = !health ? 'warn'
             : health.ok && health.mode === 'fallback-local' ? 'warn'
               : health.ok ? 'ok' : 'err'
           const modeLabel = !health ? t('memory.modeOffline')
             : health.mode === 'gateway' ? t('memory.modeGateway')
-              : health.mode === 'fallback-local' ? t('memory.modeFallback')
+              : health.mode === 'fallback-local' ? t('memory.modeFallbackShort')
                 : health.mode === 'local-sqlite' ? t('memory.modeLocal')
                   : health.mode === 'builtin' ? t('memory.modeBuiltin')
                     : (health.ok ? health.mode : t('memory.modeOffline'))
+          // 兜底状态下用一句中文解释，detail 原文收纳进「高级 · 连接诊断」。
+          const statusHint = healthState === 'ok' ? t('memory.statusOkHint')
+            : healthState === 'warn' ? t('memory.statusFallbackHint')
+              : t('memory.statusOffHint')
 
           const openConfig = (provider) => {
             if (expandedId === provider.id) { setExpandedId(''); return }
@@ -101,6 +283,18 @@
             }), t('memory.saved'))
           }
 
+          // 保存时把已收起的复盘参数按原值回传，避免折叠=丢失配置。
+          const saveSettings = () => runAction(() => props.onCommand('memory.configure', {
+            teamId: teamId.trim(),
+            userId: userId.trim(),
+            prefetchEnabled,
+            syncEnabled,
+            autoReflectionEnabled,
+            reflectionOnTurnEnd: memory.reflectionOnTurnEnd !== false,
+            reflectionContextTokenThreshold: Number(memory.reflectionContextTokenThreshold ?? 120000),
+            reflectionGroupRooms: memory.reflectionGroupRooms === true,
+          }), t('memory.saved'))
+
           const doSearch = async (event) => {
             event.preventDefault()
             if (!searchQuery.trim()) return
@@ -117,185 +311,667 @@
               h('div', null,
                 h('div', { className: 'bm-eyebrow' }, t('pane.memory')),
                 h('h2', { className: 'bm-title' }, t('memory.title')),
-                h('p', { className: 'bm-sub' }, t('memory.subtitle'))),
-              h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
-                h('span', { className: 'bm-mem-badge', 'data-state': healthState }, modeLabel),
-                h('button', {
-                  type: 'button', className: 'bm-btn small', disabled: busy,
-                  onClick: () => runAction(() => props.onCommand('memory.test', { providerId: memory.provider }), ''),
-                }, busy ? t('memory.testing') : t('memory.test')))),
-            health && health.detail ? h('div', { className: 'bm-muted' }, health.detail) : null,
-            error ? h('div', { className: 'bm-error' }, error) : null,
-            notice ? h('div', { className: 'bm-ok' }, notice) : null,
+                h('p', { className: 'bm-sub' }, t('memory.subtitleShort'))),
+              h('span', { className: 'bm-mem-badge', 'data-state': healthState }, modeLabel)),
+            h('p', { className: 'bm-mem-status-hint', 'data-state': healthState }, statusHint),
+            error ? h('div', { className: 'bm-error', role: 'alert', 'aria-live': 'assertive' }, error) : null,
+            notice ? h('div', { className: 'bm-ok', role: 'status', 'aria-live': 'polite' }, notice) : null,
 
-            h('section', { className: 'bm-form' },
+            h('section', { className: 'bm-form bm-mem-main' },
               h('h2', null, t('memory.globalSettings')),
-              h('div', { className: 'bm-row' },
-                h('label', { className: 'bm-label' }, t('memory.teamId'),
-                  h('input', { className: 'bm-input', value: teamId, onChange: e => setTeamId(e.target.value) })),
-                h('label', { className: 'bm-label' }, t('memory.userId'),
-                  h('input', { className: 'bm-input', value: userId, onChange: e => setUserId(e.target.value) }))),
               h('div', { className: 'bm-mem-checks' },
                 h('label', null,
                   h('input', { type: 'checkbox', checked: prefetchEnabled, onChange: e => setPrefetchEnabled(e.target.checked) }),
-                  t('memory.prefetch')),
+                  t('memory.prefetchShort')),
                 h('label', null,
                   h('input', { type: 'checkbox', checked: syncEnabled, onChange: e => setSyncEnabled(e.target.checked) }),
-                  t('memory.sync')),
-                h('label', null,
-                  h('input', { type: 'checkbox', checked: syncGroupRooms, onChange: e => setSyncGroupRooms(e.target.checked) }),
-                  t('memory.syncRooms'))),
-              h('div', { className: 'bm-mem-checks' },
+                  t('memory.syncShort')),
                 h('label', null,
                   h('input', { type: 'checkbox', checked: autoReflectionEnabled, onChange: e => setAutoReflectionEnabled(e.target.checked) }),
-                  t('memory.autoReflection')),
-                h('label', null,
-                  h('input', { type: 'checkbox', checked: reflectionOnTurnEnd, disabled: !autoReflectionEnabled, onChange: e => setReflectionOnTurnEnd(e.target.checked) }),
-                  t('memory.reflectionOnTurnEnd')),
-                h('label', null,
-                  h('input', { type: 'checkbox', checked: reflectionGroupRooms, disabled: !autoReflectionEnabled, onChange: e => setReflectionGroupRooms(e.target.checked) }),
-                  t('memory.reflectionRooms'))),
-              h('label', { className: 'bm-label' }, t('memory.reflectionThreshold'),
-                h('input', {
-                  className: 'bm-input', type: 'number', min: 0, step: 10000,
-                  value: reflectionThreshold, disabled: !autoReflectionEnabled,
-                  onChange: e => setReflectionThreshold(Math.max(0, Number(e.target.value) || 0)),
-                })),
-              h('p', { className: 'bm-form-hint' }, t('memory.reflectionHint')),
-              memory.reflection && (memory.reflection.running > 0 || memory.reflection.queued > 0 || memory.reflection.retrying > 0)
-                ? h('p', { className: 'bm-muted' }, `Reflection: ${memory.reflection.running || 0} running · ${memory.reflection.queued || 0} queued · ${memory.reflection.retrying || 0} retrying`)
-                : null,
+                  t('memory.autoReflectionShort'))),
               h('div', { className: 'bm-form-actions' },
                 h('button', {
                   type: 'button', className: 'bm-btn primary small', disabled: busy,
-                  onClick: () => runAction(() => props.onCommand('memory.configure', {
-                    teamId: teamId.trim(),
-                    userId: userId.trim(),
-                    prefetchEnabled,
-                    syncEnabled,
-                    syncGroupRooms,
-                    autoReflectionEnabled,
-                    reflectionOnTurnEnd,
-                    reflectionContextTokenThreshold: reflectionThreshold,
-                    reflectionGroupRooms,
-                  }), t('memory.saved')),
-                }, t('memory.saveSettings')))),
+                  onClick: saveSettings,
+                }, t('memory.saveSettings'))),
 
-            h('section', { className: 'bm-block' },
-              h('h3', null, t('memory.providers')),
-              h('div', { className: 'bm-mem-grid' }, (memory.providers || []).map(provider => {
-                const isExpanded = expandedId === provider.id
-                const draft = cfgDrafts[provider.id] || provider.config || {}
-                return h('div', { key: provider.id, className: 'bm-mem-card', 'data-active': provider.active === true },
-                  h('div', { className: 'bm-mem-card-top' },
-                    h('strong', { className: 'bm-name' }, provider.displayName),
-                    h('span', { className: 'bm-mem-badge' }, provider.bundled ? t('memory.bundled') : t('memory.downloaded')),
-                    h('span', { className: 'bm-mem-badge' }, `v${provider.version}`),
-                    provider.active
-                      ? h('span', { className: 'bm-mem-badge', 'data-state': 'ok' }, t('memory.inUse'))
-                      : null,
-                    h('div', { style: { marginLeft: 'auto', display: 'flex', gap: '6px' } },
-                      (provider.configSchema || []).length > 0
-                        ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => openConfig(provider) },
-                          isExpanded ? t('memory.hideConfig') : t('memory.config'))
-                        : null,
-                      !provider.active
-                        ? h('button', {
-                          type: 'button', className: 'bm-btn small primary', disabled: busy,
-                          onClick: () => runAction(() => props.onCommand('memory.select', { providerId: provider.id }), ''),
-                        }, t('memory.use'))
-                        : null,
-                      !provider.bundled
-                        ? h('button', {
-                          type: 'button', className: 'bm-btn small danger', disabled: busy,
-                          onClick: () => runAction(() => props.onCommand('memory.uninstall', { providerId: provider.id }), ''),
-                        }, t('memory.uninstall'))
-                        : null)),
-                  provider.description ? h('p', { className: 'bm-muted', style: { margin: 0 } }, provider.description) : null,
-                  isExpanded
-                    ? h('div', { className: 'bm-mem-cfg' },
-                      (provider.configSchema || []).map(field => {
-                        const val = draft[field.key] ?? field.default ?? ''
-                        if (field.type === 'boolean') {
-                          return h('label', { key: field.key, style: { display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12px' } },
-                            h('input', {
-                              type: 'checkbox', checked: Boolean(val),
-                              onChange: e => updateDraftField(provider.id, field.key, e.target.checked),
-                            }),
-                            field.label || field.key)
-                        }
-                        return h('label', { key: field.key, className: 'bm-label' },
-                          field.label || field.key,
-                          h('input', {
-                            className: 'bm-input',
-                            type: field.secret ? 'password' : (field.type === 'integer' || field.type === 'number' ? 'number' : 'text'),
-                            value: String(val),
-                            placeholder: field.description || '',
-                            onChange: e => updateDraftField(provider.id, field.key, e.target.value),
-                          }))
-                      }),
-                      h('div', { className: 'bm-form-actions' },
-                        h('button', {
-                          type: 'button', className: 'bm-btn small primary', disabled: busy,
-                          onClick: () => saveProviderConfig(provider),
-                        }, t('memory.saveConfig'))))
-                    : null)
-              }))),
+              // 高级设置默认折叠：诊断信息 / 插件管理 / 安装 / 记忆测试都收纳于此。
+              h('button', {
+                type: 'button', className: 'bm-mem-disclosure',
+                'aria-expanded': showAdvanced ? 'true' : 'false',
+                onClick: () => setShowAdvanced(v => !v),
+              },
+                h('span', { className: 'bm-mem-caret' }, showAdvanced ? '⌄' : '›'),
+                h('span', null, t('memory.advanced')),
+                h('span', { className: 'bm-routine-meta' }, t('memory.advancedHint'))),
+              showAdvanced ? h('div', { className: 'bm-mem-advanced' },
+                h('div', { className: 'bm-mem-advanced-block' },
+                  h('h3', null, t('memory.identity')),
+                  h('div', { className: 'bm-row' },
+                    h('label', { className: 'bm-label' }, t('memory.teamId'),
+                      h('input', { className: 'bm-input', value: teamId, onChange: e => setTeamId(e.target.value) })),
+                    h('label', { className: 'bm-label' }, t('memory.userId'),
+                      h('input', { className: 'bm-input', value: userId, onChange: e => setUserId(e.target.value) })))),
+                h('div', { className: 'bm-mem-advanced-block' },
+                  h('h3', null, t('memory.diagnostics')),
+                  health && health.detail ? h('p', { className: 'bm-muted' }, health.detail) : null,
+                  h('button', {
+                    type: 'button', className: 'bm-btn small', disabled: busy,
+                    onClick: () => runAction(() => props.onCommand('memory.test', { providerId: memory.provider }), ''),
+                  }, busy ? t('memory.testing') : t('memory.test'))),
 
-            h('section', { className: 'bm-form' },
-              h('h2', null, t('memory.installTitle')),
-              h('p', { className: 'bm-form-hint' }, t('memory.installHint')),
-              h('div', { className: 'bm-compose-row' },
-                h('input', {
-                  className: 'bm-input', value: installSource, placeholder: t('memory.installPlaceholder'),
-                  onChange: e => setInstallSource(e.target.value),
-                }),
-                h('button', {
-                  type: 'button', className: 'bm-btn primary', disabled: busy || installSource.trim() === '',
-                  onClick: async () => {
-                    const ok = await runAction(() => props.onCommand('memory.install', {
-                      source: installSource.trim(),
-                      activate: true,
-                      overwrite: true,
-                    }), t('memory.saved'))
-                    if (ok) setInstallSource('')
-                  },
-                }, t('memory.installBtn'))),
-              (memory.catalog || []).length > 0
-                ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px' } },
-                  h('div', { className: 'bm-muted' }, t('memory.catalogTitle')),
-                  (memory.catalog || []).map(item => h('div', { key: item.id, className: 'bm-mem-card' },
-                    h('div', { className: 'bm-mem-card-top' },
-                      h('strong', { className: 'bm-name' }, item.displayName),
-                      h('span', { className: 'bm-mem-badge' }, `v${item.version}`),
-                      h('button', {
-                        type: 'button', className: 'bm-btn small', style: { marginLeft: 'auto' },
-                        disabled: busy || item.installed,
-                        onClick: () => runAction(() => props.onCommand('memory.install', {
-                          source: item.installSource,
-                          activate: true,
-                          overwrite: true,
-                        }), t('memory.saved')),
-                      }, item.installed ? t('memory.installed') : t('memory.catalogInstall'))),
-                    h('p', { className: 'bm-muted', style: { margin: 0 } }, item.description))))
-                : null),
+                h('div', { className: 'bm-mem-advanced-block' },
+                  h('h3', null, t('memory.providers')),
+                  h('div', { className: 'bm-mem-grid' }, (memory.providers || []).map(provider => {
+                    const isExpanded = expandedId === provider.id
+                    const draft = cfgDrafts[provider.id] || provider.config || {}
+                    return h('div', { key: provider.id, className: 'bm-mem-card', 'data-active': provider.active === true },
+                      h('div', { className: 'bm-mem-card-top' },
+                        h('strong', { className: 'bm-name' }, provider.displayName),
+                        provider.active
+                          ? h('span', { className: 'bm-mem-badge', 'data-state': 'ok' }, t('memory.inUse'))
+                          : null,
+                        h('div', { style: { marginLeft: 'auto', display: 'flex', gap: '6px' } },
+                          (provider.configSchema || []).length > 0
+                            ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => openConfig(provider) },
+                              isExpanded ? t('memory.hideConfig') : t('memory.config'))
+                            : null,
+                          !provider.active
+                            ? h('button', {
+                              type: 'button', className: 'bm-btn small primary', disabled: busy,
+                              onClick: () => runAction(() => props.onCommand('memory.select', { providerId: provider.id }), ''),
+                            }, t('memory.use'))
+                            : null,
+                          !provider.bundled
+                            ? h('button', {
+                              type: 'button', className: 'bm-btn small danger', disabled: busy,
+                              onClick: () => runAction(() => props.onCommand('memory.uninstall', { providerId: provider.id }), ''),
+                            }, t('memory.uninstall'))
+                            : null)),
+                      isExpanded
+                        ? h('div', { className: 'bm-mem-cfg' },
+                          (provider.configSchema || []).map(field => {
+                            const val = draft[field.key] ?? field.default ?? ''
+                            if (field.type === 'boolean') {
+                              return h('label', { key: field.key, style: { display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12px' } },
+                                h('input', {
+                                  type: 'checkbox', checked: Boolean(val),
+                                  onChange: e => updateDraftField(provider.id, field.key, e.target.checked),
+                                }),
+                                field.label || field.key)
+                            }
+                            return h('label', { key: field.key, className: 'bm-label' },
+                              field.label || field.key,
+                              h('input', {
+                                className: 'bm-input',
+                                type: field.secret ? 'password' : (field.type === 'integer' || field.type === 'number' ? 'number' : 'text'),
+                                value: String(val),
+                                placeholder: field.description || '',
+                                onChange: e => updateDraftField(provider.id, field.key, e.target.value),
+                              }))
+                          }),
+                          h('div', { className: 'bm-form-actions' },
+                            h('button', {
+                              type: 'button', className: 'bm-btn small primary', disabled: busy,
+                              onClick: () => saveProviderConfig(provider),
+                            }, t('memory.saveConfig'))))
+                        : null)
+                    }))),
 
-            props.bots.length > 0
-              ? h('form', { className: 'bm-form', onSubmit: doSearch },
-                h('h2', null, t('memory.searchTitle')),
-                h('div', { className: 'bm-row' },
-                  h('select', {
-                    className: 'bm-input', value: searchBotId || props.bots[0].id,
-                    onChange: e => setSearchBotId(e.target.value),
-                  }, props.bots.map(bot => h('option', { key: bot.id, value: bot.id }, bot.name))),
+                h('div', { className: 'bm-mem-advanced-block' },
+                  h('h3', null, t('memory.installTitle')),
+                  h('p', { className: 'bm-form-hint' }, t('memory.installHintShort')),
                   h('div', { className: 'bm-compose-row' },
                     h('input', {
-                      className: 'bm-input', value: searchQuery, placeholder: t('memory.searchPlaceholder'),
-                      onChange: e => setSearchQuery(e.target.value),
+                      className: 'bm-input', value: installSource, placeholder: t('memory.installPlaceholder'),
+                      onChange: e => setInstallSource(e.target.value),
                     }),
-                    h('button', { type: 'submit', className: 'bm-btn primary', disabled: busy || searchQuery.trim() === '' }, t('memory.searchBtn')))),
-                searchOut !== '' ? h('div', { className: 'bm-mem-results' }, searchOut) : null)
-              : null)
+                    h('button', {
+                      type: 'button', className: 'bm-btn primary', disabled: busy || installSource.trim() === '',
+                      onClick: async () => {
+                        const ok = await runAction(() => props.onCommand('memory.install', {
+                          source: installSource.trim(),
+                          activate: true,
+                          overwrite: true,
+                        }), t('memory.saved'))
+                        if (ok) setInstallSource('')
+                      },
+                    }, t('memory.installBtn'))),
+                  (memory.catalog || []).length > 0
+                    ? h('div', { className: 'bm-mem-catalog' },
+                      h('div', { className: 'bm-muted' }, t('memory.catalogTitle')),
+                      (memory.catalog || []).map(item => h('div', { key: item.id, className: 'bm-mem-card' },
+                        h('div', { className: 'bm-mem-card-top' },
+                          h('strong', { className: 'bm-name' }, item.displayName),
+                          h('button', {
+                            type: 'button', className: 'bm-btn small', style: { marginLeft: 'auto' },
+                            disabled: busy || item.installed,
+                            onClick: () => runAction(() => props.onCommand('memory.install', {
+                              source: item.installSource,
+                              activate: true,
+                              overwrite: true,
+                            }), t('memory.saved')),
+                          }, item.installed ? t('memory.installed') : t('memory.catalogInstall'))),
+                        h('p', { className: 'bm-muted', style: { margin: 0 } }, item.description))))
+                    : null),
+              ) : null),
+
+            // 记忆搜索测试：独立折叠，默认收起，不占用主视图。
+            props.bots.length > 0 ? h('button', {
+              type: 'button', className: 'bm-mem-disclosure',
+              onClick: () => setShowSearch(v => !v),
+              'aria-expanded': showSearch ? 'true' : 'false',
+            },
+              h('span', { className: 'bm-mem-caret' }, showSearch ? '⌄' : '›'),
+              h('span', null, t('memory.searchTitle')))
+              : null,
+            props.bots.length > 0 && showSearch ? h('form', { className: 'bm-form', onSubmit: doSearch },
+              h('div', { className: 'bm-row' },
+                h('select', {
+                  className: 'bm-input', value: searchBotId || props.bots[0].id,
+                  onChange: e => setSearchBotId(e.target.value),
+                }, props.bots.map(bot => h('option', { key: bot.id, value: bot.id }, bot.name))),
+                h('div', { className: 'bm-compose-row' },
+                  h('input', {
+                    className: 'bm-input', value: searchQuery, placeholder: t('memory.searchPlaceholder'),
+                    onChange: e => setSearchQuery(e.target.value),
+                  }),
+                  h('button', { type: 'submit', className: 'bm-btn primary', disabled: busy || searchQuery.trim() === '' }, t('memory.searchBtn')))),
+              searchOut !== '' ? h('div', { className: 'bm-mem-results' }, searchOut) : null)
+              : null
+          )
+        }
+
+        /* Parse MEMORY.md headings and bullets into a radial memory map.
+           Deterministic layout: no d3 dependency, stable positions per content. */
+        function parseMemoryMap(text, rootLabel) {
+          const nodes = []
+          const links = []
+          const lines = String(text || '').split(/\r?\n/)
+          const root = { id: 'root', label: rootLabel || 'MEMORY.md', kind: 'root', preview: rootLabel || 'MEMORY.md', line: -1 }
+          nodes.push(root)
+          const stack = [{ level: 0, id: 'root' }]
+          let sectionCount = 0
+          let noteCount = 0
+          lines.forEach((raw, index) => {
+            const line = raw.replace(/\s+$/, '')
+            const heading = /^(#{1,6})\s+(.+)$/.exec(line)
+            if (heading) {
+              const level = heading[1].length
+              const label = heading[2].trim().slice(0, 60)
+              const id = `h${index}`
+              nodes.push({ id, label, kind: 'section', preview: label, line: index })
+              while (stack.length && stack[stack.length - 1].level >= level) stack.pop()
+              const parent = stack.length ? stack[stack.length - 1].id : 'root'
+              links.push({ source: parent, target: id })
+              stack.push({ level, id })
+              sectionCount += 1
+              return
+            }
+            const bullet = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/.exec(line)
+            if (bullet) {
+              const body = bullet[1]
+                .replace(/`([^`]+)`/g, '$1')
+                .replace(/\*\*([^*]+)\*\*/g, '$1')
+                .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+                .trim()
+              if (body === '') return
+              const id = `n${index}`
+              const label = body.slice(0, 28)
+              nodes.push({ id, label, kind: 'note', preview: body.slice(0, 160), line: index })
+              const parent = stack.length ? stack[stack.length - 1].id : 'root'
+              links.push({ source: parent, target: id })
+              noteCount += 1
+            }
+          })
+          return { nodes, links, sectionCount, noteCount }
+        }
+
+        function MemoryGraph(props) {
+          const t = useT()
+          const text = props.text || ''
+          const parsed = useMemo(() => parseMemoryMap(text, props.label), [text, props.label])
+          const [selected, setSelected] = useState('root')
+          const [width, setWidth] = useState(760)
+          const ref = useRef(null)
+          useEffect(() => {
+            const el = ref.current
+            if (!el || typeof ResizeObserver === 'undefined') return undefined
+            const ro = new ResizeObserver(entries => {
+              const w = entries && entries[0] && entries[0].contentRect && entries[0].contentRect.width
+              if (w) setWidth(Math.max(320, Math.floor(w)))
+            })
+            ro.observe(el)
+            return () => ro.disconnect()
+          }, [])
+
+          const height = 460
+          const cx = width / 2
+          const cy = height / 2
+          const layout = useMemo(() => {
+            const pos = new Map()
+            pos.set('root', { x: cx, y: cy })
+            const children = new Map()
+            for (const link of parsed.links) {
+              if (!children.has(link.source)) children.set(link.source, [])
+              children.get(link.source).push(link.target)
+            }
+            const place = (id, angleStart, angleEnd, depth) => {
+              const kids = children.get(id) || []
+              if (kids.length === 0) return
+              const radius = depth === 1 ? Math.min(width, height) * 0.34 : Math.min(width, height) * 0.42
+              kids.forEach((kid, i) => {
+                const angle = angleStart + (angleEnd - angleStart) * ((i + 0.5) / kids.length)
+                const jitter = ((kid.length % 5) - 2) * 4
+                pos.set(kid, {
+                  x: cx + Math.cos(angle) * (radius + jitter),
+                  y: cy + Math.sin(angle) * (radius + jitter),
+                })
+                place(kid, angle - Math.PI / kids.length, angle + Math.PI / kids.length, depth + 1)
+              })
+            }
+            place('root', -Math.PI / 2, Math.PI * 1.5, 1)
+            // Nodes without a computed position (deep chains) get a ring fallback.
+            parsed.nodes.forEach((node, i) => {
+              if (!pos.has(node.id)) {
+                const angle = (i / parsed.nodes.length) * Math.PI * 2
+                pos.set(node.id, { x: cx + Math.cos(angle) * Math.min(width, height) * 0.3, y: cy + Math.sin(angle) * Math.min(width, height) * 0.3 })
+              }
+            })
+            return pos
+          }, [parsed, cx, cy, width, height])
+
+          const selectedNode = parsed.nodes.find(n => n.id === selected) || parsed.nodes[0]
+          const colorOf = (kind) => kind === 'root' ? '#4d6bfe' : kind === 'section' ? '#7c3aed' : '#2f9e6e'
+
+          return h('div', { className: 'bm-mgraph', ref },
+            h('div', { className: 'bm-mgraph-head' },
+              h('div', null,
+                h('h2', null, t('memory.graph')),
+                h('p', { className: 'bm-form-hint' }, t('memory.graphHint'))),
+              h('span', { className: 'bm-vault-count' }, t('memory.nodeCount', { n: parsed.noteCount }))),
+            parsed.noteCount === 0
+              ? h('p', { className: 'bm-muted' }, t('memory.graphEmpty'))
+              : h('div', { className: 'bm-mgraph-stage' },
+                h('svg', { viewBox: `0 0 ${width} ${height}`, width: '100%', height, role: 'img' },
+                  h('defs', null,
+                    h('radialGradient', { id: 'bm-mgraph-glow', cx: '50%', cy: '50%', r: '50%' },
+                      h('stop', { offset: '0%', 'stop-color': '#7c3aed', 'stop-opacity': 0.08 }),
+                      h('stop', { offset: '100%', 'stop-color': '#7c3aed', 'stop-opacity': 0 }))),
+                  h('circle', { cx, cy, r: Math.min(width, height) * 0.44, fill: 'url(#bm-mgraph-glow)' }),
+                  parsed.links.map((link, i) => {
+                    const a = layout.get(link.source)
+                    const b = layout.get(link.target)
+                    if (!a || !b) return null
+                    const active = selected === link.source || selected === link.target
+                    return h('line', {
+                      key: `l${i}`, x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+                      stroke: active ? '#4d6bfe' : '#c7c9f7',
+                      'stroke-width': active ? 2.2 : 1,
+                      'stroke-opacity': active ? 0.9 : 0.55,
+                    })
+                  }),
+                  parsed.nodes.map(node => {
+                    const p = layout.get(node.id)
+                    if (!p) return null
+                    const isRoot = node.kind === 'root'
+                    const isSelected = selected === node.id
+                    const r = isRoot ? 16 : node.kind === 'section' ? 11 : 8
+                    return h('g', {
+                      key: node.id,
+                      className: 'bm-mgraph-node',
+                      onClick: () => setSelected(node.id),
+                    },
+                      h('circle', {
+                        cx: p.x, cy: p.y, r: r + (isSelected ? 6 : 3),
+                        fill: colorOf(node.kind), 'fill-opacity': isSelected ? 0.16 : 0.08,
+                      }),
+                      h('circle', {
+                        cx: p.x, cy: p.y, r,
+                        fill: colorOf(node.kind),
+                        stroke: isSelected ? '#fff' : 'transparent',
+                        'stroke-width': isSelected ? 2 : 0,
+                      }),
+                      node.kind !== 'note'
+                        ? h('text', {
+                          x: p.x, y: p.y - r - 6, 'text-anchor': 'middle',
+                          className: 'bm-mgraph-label',
+                        }, node.label)
+                        : null)
+                  })),
+                selectedNode
+                  ? h('div', { className: 'bm-mgraph-detail' },
+                    h('span', { className: 'bm-vault-kind' }, selectedNode.kind === 'section' ? t('memory.section') : selectedNode.kind === 'root' ? 'MEMORY.md' : t('memory.nodeCount', { n: 1 })),
+                    h('span', null, selectedNode.preview))
+                  : null)
+          )
+        }
+
+        function VaultPanel(props) {
+          const t = useT()
+          const [entries, setEntries] = useState([])
+          const [scope, setScope] = useState('')
+          const [loading, setLoading] = useState(false)
+          const [saving, setSaving] = useState(false)
+          const [error, setError] = useState('')
+          const [notice, setNotice] = useState('')
+          const [auditFor, setAuditFor] = useState('')
+          const [auditRows, setAuditRows] = useState([])
+          const [editFor, setEditFor] = useState('')
+          const [editUsername, setEditUsername] = useState('')
+          const [confirmFor, setConfirmFor] = useState('')
+          const [openOrigins, setOpenOrigins] = useState({})
+          const [addOpen, setAddOpen] = useState(false)
+          const [form, setForm] = useState({ origin: '', originKind: 'web', title: '', username: '', password: '' })
+          const originKey = (value) => String(value || '').trim().toLowerCase().replace(/\/+$/, '')
+
+          const api = async (path, options) => {
+            const response = await fetch(`/botmode/api/vault/${path}`, {
+              credentials: 'include', cache: 'no-store', ...(options || {}),
+            })
+            let payload = null
+            try { payload = await response.json() } catch (_e) { payload = null }
+            if (!response.ok || !payload || payload.ok !== true) {
+              throw new Error((payload && payload.error) || `Vault answered ${response.status}`)
+            }
+            return payload
+          }
+          const postJson = (path, body) => api(path, {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+          })
+          const flash = (msg) => {
+            setNotice(msg)
+            window.setTimeout(() => setNotice(''), 2500)
+          }
+          const stamp = (value) => {
+            if (!value) return '—'
+            const date = new Date(value)
+            return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString()
+          }
+
+          const load = useCallback(async () => {
+            setLoading(true)
+            setError('')
+            try {
+              const list = await api('list')
+              setEntries(Array.isArray(list.entries) ? list.entries : [])
+              setScope(list.scope || '')
+            } catch (failure) {
+              setError(failure && failure.message ? failure.message : String(failure))
+            } finally {
+              setLoading(false)
+            }
+          }, [])
+
+          useEffect(() => { void load() }, [load])
+
+          const toggleAudit = async (entryId) => {
+            if (auditFor === entryId) { setAuditFor(''); setAuditRows([]); return }
+            setAuditFor(entryId)
+            setAuditRows([])
+            setError('')
+            try {
+              const res = await api(`audit?entryId=${encodeURIComponent(entryId)}`)
+              setAuditRows(Array.isArray(res.records) ? res.records : [])
+            } catch (failure) {
+              setError(failure && failure.message ? failure.message : String(failure))
+            }
+          }
+
+          const saveAccount = async (entry) => {
+            if (editUsername.trim() === '') return
+            setSaving(true)
+            setError('')
+            try {
+              await postJson('update', { entryId: entry.entryId, username: editUsername.trim(), actor: 'app' })
+              setEditFor('')
+              flash(t('vault.updated'))
+              await load()
+            } catch (failure) {
+              setError(failure && failure.message ? failure.message : String(failure))
+            } finally {
+              setSaving(false)
+            }
+          }
+
+          const removeEntry = async (entry) => {
+            setSaving(true)
+            setError('')
+            try {
+              await postJson('revoke', { entryId: entry.entryId })
+              setConfirmFor('')
+              if (auditFor === entry.entryId) { setAuditFor(''); setAuditRows([]) }
+              flash(t('vault.removed'))
+              await load()
+            } catch (failure) {
+              setError(failure && failure.message ? failure.message : String(failure))
+            } finally {
+              setSaving(false)
+            }
+          }
+
+          const saveNew = async (event) => {
+            if (event && typeof event.preventDefault === 'function') event.preventDefault()
+            if (form.origin.trim() === '') { setError(t('vault.needOrigin')); return }
+            if (form.username.trim() === '') { setError(t('vault.needUsername')); return }
+            if (form.password === '') { setError(t('vault.needPassword')); return }
+            setSaving(true)
+            setError('')
+            try {
+              if (!window.crypto || !window.crypto.subtle) throw new Error(t('chat.card.vaultEncryptFail'))
+              const card = await postJson('card', {
+                origin: form.origin.trim(),
+                originKind: form.originKind,
+                title: form.title.trim() || form.origin.trim(),
+                usernamePrefill: form.username.trim(),
+              })
+              if (!card.publicKey) throw new Error(t('chat.card.vaultEncryptFail'))
+              const aesKey = await window.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt'])
+              const rawKey = await window.crypto.subtle.exportKey('raw', aesKey)
+              const iv = window.crypto.getRandomValues(new Uint8Array(12))
+              const payloadBytes = new TextEncoder().encode(JSON.stringify({
+                username: form.username.trim(), password: form.password,
+              }))
+              const aad = new TextEncoder().encode(card.cardId)
+              const cipher = new Uint8Array(await window.crypto.subtle.encrypt(
+                { name: 'AES-GCM', iv, additionalData: aad }, aesKey, payloadBytes,
+              ))
+              const tagBytes = cipher.slice(cipher.length - 16)
+              const ctBytes = cipher.slice(0, cipher.length - 16)
+              const publicKey = await vaultImportPublicKey(card.publicKey)
+              const wrappedKey = await window.crypto.subtle.encrypt({ name: 'RSA-OAEP' }, publicKey, rawKey)
+              await postJson('entry', {
+                cardId: card.cardId,
+                wrappedKey: vaultBytesToB64(new Uint8Array(wrappedKey)),
+                iv: vaultBytesToB64(iv),
+                ct: vaultBytesToB64(ctBytes),
+                tag: vaultBytesToB64(tagBytes),
+                mode: 'new',
+              })
+              setForm({ origin: '', originKind: 'web', title: '', username: '', password: '' })
+              flash(t('vault.saved'))
+              await load()
+            } catch (failure) {
+              setError(failure && failure.message ? failure.message : String(failure))
+            } finally {
+              setSaving(false)
+            }
+          }
+
+          // Group entries by site/origin so one website can hold several accounts.
+          const grouped = []
+          const groupIndex = new Map()
+          for (const entry of entries) {
+            const key = originKey(entry.origin) || entry.entryId
+            let group = groupIndex.get(key)
+            if (!group) {
+              group = { key, origin: entry.origin || key, kind: entry.originKind || 'web', title: entry.title || '', entries: [] }
+              groupIndex.set(key, group)
+              grouped.push(group)
+            }
+            group.entries.push(entry)
+          }
+          const toggleOrigin = (key) => setOpenOrigins(prev => ({ ...prev, [key]: !prev[key] }))
+
+          return h('div', { className: 'bm-set-panel' },
+            h('section', { className: 'bm-form' },
+              h('header', { className: 'bm-mem-head' },
+                h('div', null,
+                  h('div', { className: 'bm-eyebrow' }, t('settings.groupAdvanced')),
+                  h('h2', { className: 'bm-title' }, `${t('settings.vault')} (${grouped.length} ${t('vault.entries')})`),
+                  h('p', { className: 'bm-sub' }, t('vault.subtitle'))),
+                h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
+                  h('button', {
+                    type: 'button', className: 'bm-btn small primary', disabled: saving || loading,
+                    onClick: () => setAddOpen(v => !v),
+                  }, addOpen ? t('vault.cancel') : `+ ${t('vault.addEntry')}`),
+                  h('button', {
+                    type: 'button', className: 'bm-btn small', disabled: loading || saving,
+                    onClick: () => void load(),
+                  }, loading ? '…' : t('vault.refresh')))),
+              scope ? h('p', { className: 'bm-muted' }, `scope: ${scope}`) : null,
+              error ? h('div', { className: 'bm-error' }, error) : null,
+              notice ? h('div', { className: 'bm-ok' }, notice) : null,
+              addOpen
+                ? h('div', { className: 'bm-vault-add', style: { marginTop: '12px' } },
+                  h('h2', null, t('vault.addTitle')),
+                  h('p', { className: 'bm-form-hint' }, t('vault.addHint')),
+                  h('form', { onSubmit: saveNew },
+                    h('div', { className: 'bm-row' },
+                      h('label', { className: 'bm-label' }, t('vault.origin'),
+                        h('input', {
+                          className: 'bm-input', value: form.origin,
+                          placeholder: t('vault.originPlaceholder'),
+                          onChange: e => setForm({ ...form, origin: e.target.value }),
+                        })),
+                      h('label', { className: 'bm-label' }, t('vault.kind'),
+                        h('select', {
+                          className: 'bm-input', value: form.originKind,
+                          onChange: e => setForm({ ...form, originKind: e.target.value }),
+                        },
+                          h('option', { value: 'web' }, t('vault.kindWeb')),
+                          h('option', { value: 'app' }, t('vault.kindApp')),
+                          h('option', { value: 'desktop' }, t('vault.kindDesktop')))),
+                      h('label', { className: 'bm-label' }, t('vault.title'),
+                        h('input', {
+                          className: 'bm-input', value: form.title,
+                          placeholder: t('vault.titlePlaceholder'),
+                          onChange: e => setForm({ ...form, title: e.target.value }),
+                        }))),
+                    h('div', { className: 'bm-row' },
+                      h('label', { className: 'bm-label' }, t('vault.account'),
+                        h('input', {
+                          className: 'bm-input', value: form.username, autoComplete: 'username',
+                          onChange: e => setForm({ ...form, username: e.target.value }),
+                        })),
+                      h('label', { className: 'bm-label' }, t('vault.password'),
+                        h('input', {
+                          className: 'bm-input', type: 'password', value: form.password,
+                          autoComplete: 'new-password',
+                          onChange: e => setForm({ ...form, password: e.target.value }),
+                        }))),
+                    h('div', { className: 'bm-form-actions' },
+                      h('button', {
+                        type: 'submit', className: 'bm-btn primary', disabled: saving || loading,
+                      }, saving ? t('vault.saving') : t('vault.save')))))
+                : null,
+              grouped.length === 0
+                ? h('p', { className: 'bm-muted' }, t('vault.empty'))
+                : grouped.map(group => {
+                  const isOpen = openOrigins[group.key] === true
+                  return h('div', { key: group.key, className: 'bm-vault-group' },
+                    h('div', {
+                      className: 'bm-vault-group-head',
+                      role: 'button', tabIndex: 0,
+                      onClick: () => toggleOrigin(group.key),
+                      onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') toggleOrigin(group.key) },
+                    },
+                      h('span', { className: 'bm-vault-caret' }, isOpen ? '⌄' : '›'),
+                      h('span', { className: 'bm-vault-site' }, group.origin),
+                      group.title && group.title !== group.origin
+                        ? h('span', { className: 'bm-routine-meta' }, group.title)
+                        : null,
+                      h('span', { className: 'bm-vault-kind' }, group.kind),
+                      h('span', { className: 'bm-vault-count' }, t('vault.accountCount', { n: group.entries.length })),
+                      h('button', {
+                        type: 'button', className: 'bm-btn small', disabled: saving || loading,
+                        onClick: (e) => { e.stopPropagation(); setForm(f => ({ ...f, origin: group.origin, originKind: group.kind })); setAddOpen(true) },
+                      }, `+ ${t('vault.addEntry')}`)),
+                    isOpen
+                      ? h('div', { className: 'bm-vault-accounts' }, group.entries.map(entry =>
+                        h('div', { key: entry.entryId, className: 'bm-vault-account' },
+                          h('div', { className: 'bm-vault-account-row' },
+                            h('div', null,
+                              h('strong', null, entry.username || '—'),
+                              h('div', { className: 'bm-routine-meta' }, `${entry.entryId}${entry.originAvailable ? '' : ' · ⚠'}`)),
+                            h('div', { className: 'bm-routine-meta' },
+                              `${t('vault.created')}: ${stamp(entry.createdAt)} · ${t('vault.lastUsed')}: ${stamp(entry.lastUsedAt)} · ${t('vault.uses')}: ${entry.useCount || 0}`),
+                            h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' } },
+                              auditFor === entry.entryId
+                                ? h('button', {
+                                  type: 'button', className: 'bm-btn small', disabled: saving,
+                                  onClick: () => void toggleAudit(entry.entryId),
+                                }, t('vault.hideAudit'))
+                                : h('button', {
+                                  type: 'button', className: 'bm-btn small', disabled: saving,
+                                  onClick: () => void toggleAudit(entry.entryId),
+                                }, t('vault.audit')),
+                              h('button', {
+                                type: 'button', className: 'bm-btn small', disabled: saving,
+                                onClick: () => { setEditFor(entry.entryId); setEditUsername(entry.username || ''); setConfirmFor('') },
+                              }, t('vault.editAccount')),
+                              confirmFor === entry.entryId
+                                ? h('button', {
+                                  type: 'button', className: 'bm-btn small', disabled: saving,
+                                  onClick: () => void removeEntry(entry),
+                                }, t('vault.confirmDelete'))
+                                : h('button', {
+                                  type: 'button', className: 'bm-btn small', disabled: saving,
+                                  onClick: () => setConfirmFor(entry.entryId),
+                                }, t('vault.delete')),
+                              confirmFor === entry.entryId
+                                ? h('button', {
+                                  type: 'button', className: 'bm-btn small', disabled: saving,
+                                  onClick: () => setConfirmFor(''),
+                                }, t('vault.cancel'))
+                                : null)),
+                          editFor === entry.entryId
+                            ? h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginTop: '8px' } },
+                              h('input', {
+                                className: 'bm-input', value: editUsername,
+                                onChange: e => setEditUsername(e.target.value),
+                              }),
+                              h('button', {
+                                type: 'button', className: 'bm-btn small primary', disabled: saving,
+                                onClick: () => void saveAccount(entry),
+                              }, t('settings.save')),
+                              h('button', {
+                                type: 'button', className: 'bm-btn small', disabled: saving,
+                                onClick: () => setEditFor(''),
+                              }, t('vault.cancel')))
+                            : null,
+                          auditFor === entry.entryId
+                            ? h('div', { className: 'bm-vault-audit', style: { marginTop: '8px' } },
+                              h('div', { className: 'bm-routine-meta' }, t('vault.audit')),
+                              auditRows.length === 0
+                                ? h('p', { className: 'bm-muted' }, t('vault.auditEmpty'))
+                                : h('div', { className: 'bm-table-wrap' },
+                                  h('table', { className: 'bm-table' },
+                                    h('thead', null,
+                                      h('tr', null,
+                                        h('th', null, t('vault.time')),
+                                        h('th', null, t('vault.event')),
+                                        h('th', null, t('vault.actor')),
+                                        h('th', null, t('vault.bot')))),
+                                    h('tbody', null, auditRows.map((row, index) => h('tr', { key: `${row.ts || ''}-${index}` },
+                                      h('td', null, stamp(row.ts)),
+                                      h('td', null, row.action || '—'),
+                                      h('td', null, row.actor || '—'),
+                                      h('td', null, row.botId || '—')))))))
+                            : null)))
+                      : null)
+                  })
+          ))
         }
 
         function SettingsIcon(props) {
@@ -342,6 +1018,12 @@
           }
           if (kind === 'logs') {
             return h('svg', common, h('path', { d: 'M6 3h9l4 4v14H6z' }), h('path', { d: 'M9 11h6M9 15h6' }))
+          }
+          if (kind === 'vault') {
+            return h('svg', common,
+              h('rect', { x: 4, y: 3, width: 16, height: 18, rx: 2 }),
+              h('circle', { cx: 12, cy: 12, r: 3.4 }),
+              h('path', { d: 'M12 8.6V6.5M12 15.5v2.1M8.6 12H6.5M15.4 12h2.1' }))
           }
           if (kind === 'system') {
             return h('svg', common,
@@ -777,8 +1459,11 @@
           const [botToolsAllow, setBotToolsAllow] = useState(bot && bot.tools ? (bot.tools.allow || []).join(', ') : '')
           const [botToolsDeny, setBotToolsDeny] = useState(bot && bot.tools ? (bot.tools.deny || []).join(', ') : '')
           const [botModel, setBotModel] = useState(bot && bot.model ? { ...bot.model } : { ...EMPTY_MODEL })
+          const [modelQuery, setModelQuery] = useState('')
+          const [modelProviderFilter, setModelProviderFilter] = useState('')
           const [soulMd, setSoulMd] = useState('')
           const [memoryMd, setMemoryMd] = useState('')
+          const [rawMemory, setRawMemory] = useState(false)
           const [logs, setLogs] = useState([])
 
           // Modular Global Settings state
@@ -805,6 +1490,11 @@
             targetId: (bots[0] && bots[0].id) || '',
             promptTemplate: '[Webhook {{name}} · {{event}}]\n{{payload}}',
           })
+
+          useEffect(() => {
+            // 设置始终聚焦当前 Bot：外部（标签/折叠栏）切换 Bot 时同步内部选中项。
+            if (props.initialBotId && props.initialBotId !== botId) setBotId(props.initialBotId)
+          }, [props.initialBotId])
 
           useEffect(() => {
             if (!bot) return
@@ -922,16 +1612,26 @@
                 h(MemoryHubPanel, { memory: props.memory, bots, onCommand: props.onCommand }),
                 bot
                   ? h('section', { className: 'bm-form' },
-                    h('h2', null, `${bot.name} · ${t('settings.memoryMdTitle')}`),
-                    h('textarea', {
-                      className: 'bm-area', rows: 8, value: memoryMd,
-                      onChange: e => setMemoryMd(e.target.value),
-                    }),
-                    h('div', { className: 'bm-form-actions' },
+                    h('header', { className: 'bm-mem-head' },
+                      h('div', null,
+                        h('div', { className: 'bm-eyebrow' }, t('settings.groupAgent')),
+                        h('h2', null, `${bot.name} · ${t('settings.memoryMdTitle')}`)),
                       h('button', {
-                        type: 'button', className: 'bm-btn primary', disabled: busy,
-                        onClick: () => runSave(() => props.onCommand('bot.files.save', { botId: bot.id, memoryMd })),
-                      }, t('settings.save'))))
+                        type: 'button', className: 'bm-btn small',
+                        onClick: () => setRawMemory(v => !v),
+                      }, rawMemory ? t('memory.viewGraph') : t('memory.editRaw'))),
+                    rawMemory
+                      ? h('div', null,
+                        h('textarea', {
+                          className: 'bm-area', rows: 16, value: memoryMd,
+                          onChange: e => setMemoryMd(e.target.value),
+                        }),
+                        h('div', { className: 'bm-form-actions' },
+                          h('button', {
+                            type: 'button', className: 'bm-btn primary', disabled: busy,
+                            onClick: () => runSave(() => props.onCommand('bot.files.save', { botId: bot.id, memoryMd })),
+                          }, t('settings.save'))))
+                      : h(MemoryGraph, { text: memoryMd, label: bot.name }))
                   : null)
             }
 
@@ -1037,18 +1737,51 @@
             }
 
             if (moduleKey === 'usage') {
+              // 优先使用 Host 提供的按天历史（byBotDaily）；若 Host 尚未重载，
+              // 则用 bots[].tokenUsage 里的当天快照在本地兜底，刷新即可见。
+              // 图表数据优先用 Host 的按天历史，Bot 元信息（名称/颜色/模型）以
+              // 完整 bots prop 为准——旧 Host 的 usage.bots 不带 model。
+              const modelOf = (b) => ({ id: b.id, name: b.name || b.id, color: b.color || '', model: b.model || null })
+              const chartBots = bots.length
+                ? bots.map(modelOf)
+                : (usage.bots || []).map(modelOf)
+              const chartRows = (() => {
+                const fromHost = usage.byBotDaily
+                if (Array.isArray(fromHost) && fromHost.length) {
+                  if (Array.isArray(usage.bots) && usage.bots.length) return fromHost
+                }
+                const merged = new Map()
+                for (const b of bots) {
+                  const u = b.tokenUsage
+                  const entries = (Array.isArray(u?.history) && u.history.length)
+                    ? u.history
+                    : (u && u.day ? [{ day: u.day, tokens: Number(u.tokens) || 0 }] : [])
+                  for (const row of entries) {
+                    if (!row || typeof row.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.day)) continue
+                    let entry = merged.get(row.day)
+                    if (!entry) { entry = { day: row.day }; merged.set(row.day, entry) }
+                    entry[b.id] = (entry[b.id] || 0) + (Number(row.tokens) || 0)
+                  }
+                }
+                return [...merged.values()].sort((a, b) => a.day.localeCompare(b.day)).slice(-30)
+              })()
+              const todayKey = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
+              const todayTotal = (typeof usage.todayTokens === 'number')
+                ? usage.todayTokens
+                : bots.reduce((s, b) => s + (b.tokenUsage && b.tokenUsage.day === todayKey ? (Number(b.tokenUsage.tokens) || 0) : 0), 0)
               return h('div', { className: 'bm-set-panel' },
                 h(MetricsCard, {
                   data: {
                     title: t('settings.usage'),
                     items: [
-                      { label: 'Total Tokens', value: `${Math.round((usage.totalTokens || 0) / 100) / 10}k`, tone: 'ok' },
+                      { label: t('usage.todayTokens'), value: `${Math.round(todayTotal / 100) / 10}k`, tone: 'ok' },
                       { label: t('pane.bots'), value: String(usage.botCount ?? bots.length) },
                       { label: t('pane.groups'), value: String(usage.roomCount ?? rooms.length) },
                       { label: t('settings.routines'), value: String(usage.routineCount ?? routines.length) },
                     ],
                   },
                 }),
+                h(TokenUsageChart, { rows: chartRows, bots: chartBots, catalog: props.models && props.models.catalog }),
                 (usage.byRoom || []).length > 0
                   ? h('section', { className: 'bm-form' },
                     h('h2', null, t('pane.groups')),
@@ -1074,6 +1807,10 @@
                 initialSystem: props.systemInfo,
                 onCommand: props.onCommand,
               })
+            }
+
+            if (moduleKey === 'vault') {
+              return h(VaultPanel, {})
             }
 
             if (moduleKey === 'mcp') {
@@ -1360,10 +2097,29 @@
 
             if (moduleKey === 'model') {
               const useCustom = Boolean(botModel.provider && botModel.model)
-              return h('div', { className: 'bm-set-panel' },
-                h('section', { className: 'bm-form' },
-                  h('h2', null, `${bot.name} · ${t('settings.model')}`),
-                  h('div', { className: 'bm-seg' },
+              // 扁平化所有 provider 的模型，供搜索与卡片网格使用。
+              const allModels = []
+              for (const g of providers) {
+                for (const m of (g.models || [])) allModels.push({ ...m, providerId: g.id, providerName: g.name || g.id })
+              }
+              const q = modelQuery.trim().toLowerCase()
+              const filtered = allModels.filter(m => {
+                if (modelProviderFilter && m.providerId !== modelProviderFilter) return false
+                if (!q) return true
+                return [m.name, m.id, m.description, m.providerName, m.providerId]
+                  .some(v => String(v || '').toLowerCase().includes(q))
+              })
+              const isSelected = (m) => botModel.provider === m.providerId && botModel.model === m.id
+              const pickModel = (m) => {
+                setBotModel({ provider: m.providerId, model: m.id, reasoningEffort: '' })
+              }
+              return h('div', { className: 'bm-model-page' },
+                // 顶部模式切换 + 搜索
+                h('section', { className: 'bm-model-top' },
+                  h('div', { className: 'bm-model-headline' },
+                    h('h2', null, `${bot.name} · ${t('settings.model')}`),
+                    h('p', { className: 'bm-form-hint' }, t('model.createDefaultNote'))),
+                  h('div', { className: 'bm-seg bm-model-mode' },
                     h('button', {
                       type: 'button', 'data-active': !useCustom,
                       onClick: () => setBotModel({ ...EMPTY_MODEL }),
@@ -1371,57 +2127,86 @@
                     h('button', {
                       type: 'button', 'data-active': useCustom,
                       onClick: () => {
-                        const firstG = providers[0]
-                        const firstM = firstG && firstG.models && firstG.models[0]
-                        setBotModel({
-                          provider: (firstG && firstG.id) || (catalog && catalog.default && catalog.default.provider) || '',
-                          model: (firstM && firstM.id) || (catalog && catalog.default && catalog.default.model) || '',
-                          reasoningEffort: '',
-                        })
+                        const first = filtered[0] || allModels[0]
+                        if (first) pickModel(first)
+                        else setBotModel({ provider: '', model: '', reasoningEffort: '' })
                       },
                     }, t('form.modelCustom'))),
-                  useCustom
-                    ? h('div', { className: 'bm-row' },
-                      h('label', { className: 'bm-label' }, t('form.modelProvider'),
-                        providers.length > 0
-                          ? h('select', {
-                            className: 'bm-input', value: botModel.provider,
-                            onChange: (e) => {
-                              const g = providers.find(item => item.id === e.target.value)
-                              const m = g && g.models && g.models[0]
-                              setBotModel({ provider: e.target.value, model: (m && m.id) || '', reasoningEffort: '' })
-                            },
-                          }, providers.map(g => h('option', { key: g.id, value: g.id }, g.name || g.id)))
-                          : h('input', {
-                            className: 'bm-input', value: botModel.provider,
-                            onChange: e => setBotModel({ ...botModel, provider: e.target.value }),
-                          })),
-                      h('label', { className: 'bm-label' }, t('form.modelPick'),
-                        selectedProvider && selectedProvider.models && selectedProvider.models.length > 0
-                          ? h('select', {
-                            className: 'bm-input', value: botModel.model,
-                            onChange: e => setBotModel({ ...botModel, model: e.target.value, reasoningEffort: '' }),
-                          }, selectedProvider.models.map(m => h('option', { key: m.id, value: m.id }, m.name || m.id)))
-                          : h('input', {
-                            className: 'bm-input', value: botModel.model,
-                            onChange: e => setBotModel({ ...botModel, model: e.target.value }),
-                          })))
-                    : h('p', { className: 'bm-form-hint' }, t('form.modelDefaultHint')),
-                  useCustom && selectedModelEntry && selectedModelEntry.reasoning && selectedModelEntry.reasoning.efforts
-                    ? h('label', { className: 'bm-label' }, t('form.reasoning'),
-                      h('select', {
-                        className: 'bm-input', value: botModel.reasoningEffort || '',
-                        onChange: e => setBotModel({ ...botModel, reasoningEffort: e.target.value }),
-                      },
-                        h('option', { value: '' }, t('form.reasoningDefault')),
-                        selectedModelEntry.reasoning.efforts.map(ef => h('option', { key: ef.id, value: ef.id }, ef.name || ef.id))))
+                  !useCustom
+                    ? h('p', { className: 'bm-form-hint' }, t('form.modelDefaultHint'))
                     : null,
-                  h('div', { className: 'bm-form-actions' },
-                    h('button', { type: 'button', className: 'bm-btn', onClick: () => props.onReloadModels(true) }, t('form.modelRefresh')),
+                  h('div', { className: 'bm-model-toolbar' },
+                    h('div', { className: 'bm-model-search' },
+                      h('span', { className: 'bm-model-search-icon' }, '⌕'),
+                      h('input', {
+                        className: 'bm-input', value: modelQuery,
+                        placeholder: t('model.searchPlaceholder'),
+                        onChange: e => setModelQuery(e.target.value),
+                      }),
+                      modelQuery ? h('button', {
+                        type: 'button', className: 'bm-model-search-clear',
+                        onClick: () => setModelQuery(''), 'aria-label': t('model.searchClear'),
+                      }, '×') : null),
+                    h('select', {
+                      className: 'bm-input bm-model-provider-select', value: modelProviderFilter,
+                      onChange: e => setModelProviderFilter(e.target.value),
+                    },
+                      h('option', { value: '' }, t('model.allProviders')),
+                      providers.map(g => h('option', { key: g.id, value: g.id }, g.name || g.id)))),
+                  h('div', { className: 'bm-model-meta' },
+                    h('span', null, t('model.resultCount', { n: filtered.length, total: allModels.length })),
                     h('button', {
-                      type: 'button', className: 'bm-btn primary', disabled: busy,
-                      onClick: () => runSave(() => saveBotPatch({ model: botModel })),
-                    }, t('settings.save')))))
+                      type: 'button', className: 'bm-btn small',
+                      onClick: () => props.onReloadModels(true),
+                    }, t('form.modelRefresh')))),
+
+                // 模型卡片网格（填充整个页面）
+                h('section', { className: 'bm-model-grid' },
+                  filtered.length === 0
+                    ? h('p', { className: 'bm-muted bm-model-empty' }, t('model.searchEmpty'))
+                    : filtered.map(m => {
+                      const active = isSelected(m)
+                      return h('button', {
+                        key: `${m.providerId}:${m.id}`,
+                        type: 'button',
+                        className: 'bm-model-card', 'data-active': active ? 'true' : 'false',
+                        onClick: () => pickModel(m),
+                      },
+                        h('div', { className: 'bm-model-card-top' },
+                          h('span', { className: 'bm-model-card-name' }, m.name || m.id),
+                          (m.badge && (typeof m.badge === 'string' ? m.badge : m.badge.text))
+                            ? h('span', { className: 'bm-model-card-badge' }, (typeof m.badge === 'string' ? m.badge : m.badge.text))
+                            : null,
+                          active ? h('span', { className: 'bm-model-card-check' }, '✓') : null),
+                        h('div', { className: 'bm-model-card-id' }, `${m.providerId} / ${m.id}`),
+                        m.description ? h('p', { className: 'bm-model-card-desc' }, m.description) : null,
+                        h('div', { className: 'bm-model-card-tags' },
+                          m.vision ? h('span', { className: 'bm-model-tag' }, t('model.vision')) : null,
+                          m.reasoning && m.reasoning.efforts && m.reasoning.efforts.length > 0
+                            ? h('span', { className: 'bm-model-tag' }, t('model.reasoning'))
+                            : null),
+                        active && m.reasoning && m.reasoning.efforts && m.reasoning.efforts.length > 0
+                          ? h('div', { className: 'bm-model-effort', onClick: e => e.stopPropagation() },
+                            h('label', { className: 'bm-label' }, t('form.reasoning'),
+                              h('select', {
+                                className: 'bm-input', value: botModel.reasoningEffort || '',
+                                onChange: e => setBotModel({ ...botModel, reasoningEffort: e.target.value }),
+                              },
+                                h('option', { value: '' }, t('form.reasoningDefault')),
+                                m.reasoning.efforts.map(ef => h('option', { key: ef.id, value: ef.id }, ef.name || ef.id)))))
+                          : null)
+                    })),
+                // 底部保存栏
+                h('div', { className: 'bm-model-savebar' },
+                  h('span', { className: 'bm-model-selection' },
+                    useCustom
+                      ? `${t('form.modelCustom')}: ${botModel.provider} / ${botModel.model}`
+                      : t('form.modelDefault')),
+                  h('button', {
+                    type: 'button', className: 'bm-btn primary', disabled: busy,
+                    onClick: () => runSave(() => saveBotPatch({ model: botModel })),
+                  }, t('settings.save')))
+              )
             }
 
             if (moduleKey === 'tools') {
@@ -1659,12 +2444,8 @@
                   ? h(BotAvatarBadge, { bot, avatar: botAvatar, size: 'lg', animated: true })
                   : null,
                 bot ? h('strong', { style: { fontSize: '15px' } }, bot.name) : null,
-                bots.length > 1
-                  ? h('div', { className: 'bm-set-botpills' }, bots.map(item => h('button', {
-                    key: item.id, type: 'button', className: 'bm-pick', 'data-on': bot && bot.id === item.id,
-                    onClick: () => setBotId(item.id),
-                  }, item.name)))
-                  : null),
+                h('span', { className: 'bm-set-scope' }, t('settings.currentBot')),
+                h('p', { className: 'bm-set-scope-hint' }, t('settings.hint'))),
               h('div', { className: 'bm-set-card' },
                 navRow('model', 'model', t('settings.model'), activeModelLabel),
                 navRow('skills', 'skills', t('settings.skills'), String(
@@ -1685,7 +2466,7 @@
                 navRow('soul', 'soul', t('settings.soul'), ''),
                 navRow('memory', 'memory', t('settings.memory'), memLabel),
                 navRow('format', 'format', t('settings.format'), rf.enabled !== false ? 'ON' : 'OFF'),
-                navRow('usage', 'usage', t('settings.usage'), `${Math.round((usage.totalTokens || 0) / 100) / 10}k`)),
+                navRow('usage', 'usage', t('settings.usage'), `${Math.round((usage.todayTokens || 0) / 100) / 10}k`)),
               h('div', { className: 'bm-set-card' },
                 h('button', {
                   type: 'button', className: 'bm-set-row',
@@ -1694,6 +2475,7 @@
                   h('span', { className: 'bm-set-icon' }, h(SettingsIcon, { kind: 'gear' })),
                   h('span', { className: 'bm-set-row-label' }, t('settings.groupAdvanced')),
                   h('span', { className: 'bm-set-chev' }, advOpen ? '⌄' : '›')),
+                advOpen ? navRow('vault', 'vault', t('settings.vault'), '') : null,
                 advOpen ? navRow('approval', 'approval', t('settings.approval'), bot ? `${bot.permissionRole || 'worker'} · ${bot.approvalPolicy}` : '') : null,
                 advOpen ? navRow('channels', 'routines', t('settings.channels'), String(webhooksList.length)) : null,
                 advOpen ? navRow('system', 'system', t('settings.system'), props.screenGateway && props.screenGateway.available ? 'ON' : '') : null,

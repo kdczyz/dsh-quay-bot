@@ -492,8 +492,11 @@
                 throw new Error((payload && payload.error) || `History answered ${response.status}`)
               }
               if (payload.sessionId === '') {
+                // First-mount race: the Bot is visible in state, but the Host
+                // store has not attached its Session id yet. Do NOT mark ready
+                // here — that would stop the periodic retry in `tick` and leave
+                // the pane stuck on the empty placeholder until a manual refresh.
                 liveRef.current.last = Date.now()
-                setFeedReady(true)
                 return
               }
               applyFeed(payload.entries, payload.cursor)
@@ -502,6 +505,8 @@
               if (!silent) setFeedError((failure && failure.message) || String(failure))
             }
           }, [props.bot.id, applyFeed, refreshTranscript])
+          const tRef = useRef(t)
+          tRef.current = t
           const connectLive = useCallback(() => {
             const current = liveRef.current.source
             if (current) {
@@ -568,13 +573,13 @@
             source.addEventListener('feed-error', (message) => {
               touch()
               const payload = readFrame(message)
-              setFeedError((payload && payload.error) || t('chat.liveRetry'))
+              setFeedError((payload && payload.error) || tRef.current('chat.liveRetry'))
             })
             source.addEventListener('error', () => {
               if (liveRef.current.source !== source) return
-              setFeedError(t('chat.liveRetry'))
+              setFeedError(tRef.current('chat.liveRetry'))
             })
-          }, [props.bot.id, applyFeed, appendFeed, t])
+          }, [props.bot.id, applyFeed, appendFeed])
           useEffect(() => {
             setFeed([])
             setSnapshotTurns([])
@@ -767,6 +772,15 @@
                     h('span', { className: 'bm-run-icon' }, h('span', { className: 'bm-spin' })),
                     h('span', { className: 'bm-run-text' }, t('chat.runningFor', { time: elapsedText })),
                     h('span', { className: 'bm-run-dots', 'aria-hidden': true }, '···'))
+                  : null,
+                props.interactions
+                  ? h(InteractionCards, {
+                    approvals: props.interactions.approvals,
+                    questions: props.interactions.questions,
+                    screenHelps: props.interactions.screenHelps,
+                    onCommand: props.interactions.onCommand,
+                    onTakeover: props.interactions.onTakeover,
+                  })
                   : null,
                 feedError !== '' && !running
                   ? h('div', { className: 'bm-feed-note' }, feedError)

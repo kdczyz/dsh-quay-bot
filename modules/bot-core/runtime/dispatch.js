@@ -112,7 +112,14 @@ export class Dispatcher {
       const stored = state.bots.find(item => item.id === botId)
       if (!stored) return
       const prev = stored.tokenUsage && stored.tokenUsage.day === today ? (Number(stored.tokenUsage.tokens) || 0) : 0
-      stored.tokenUsage = { day: today, tokens: prev + add }
+      const total = prev + add
+      const history = Array.isArray(stored.tokenUsage?.history) ? stored.tokenUsage.history.slice() : []
+      const idx = history.findIndex(row => row && row.day === today)
+      if (idx >= 0) history[idx] = { day: today, tokens: Math.max(0, Number(history[idx].tokens) || 0) + add }
+      else history.push({ day: today, tokens: total })
+      // 保留最近 30 天，避免 state.json 无限膨胀。
+      const trimmed = history.sort((a, b) => String(a.day).localeCompare(String(b.day))).slice(-30)
+      stored.tokenUsage = { day: today, tokens: total, history: trimmed }
     }).catch(() => undefined)
   }
 

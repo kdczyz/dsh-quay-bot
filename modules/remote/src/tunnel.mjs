@@ -84,7 +84,7 @@ export function detectRateLimitError(text) {
 }
 
 /** 从本次 cloudflared 日志尾部提炼可读的故障原因，避免只报笼统的“等待 URL 超时”。 */
-export function summarizeTunnelLogError(text, { protocol = 'auto', timeoutMs = 45_000, logPath = '' } = {}) {
+export function summarizeTunnelLogError(text, { protocol = 'http2', timeoutMs = 45_000, logPath = '' } = {}) {
   const raw = String(text ?? '')
   const rateLimited = detectRateLimitError(raw)
   const fakeIp = detectFakeIpInterception(raw)
@@ -391,7 +391,7 @@ export class Tunnel {
     this.readyWaiters = []
     this.attached = false
     this.owner = null
-    this.configuredProtocol = config.public.protocol || 'auto'
+    this.configuredProtocol = config.public.protocol || 'http2'
     this.activeProtocol = this.configuredProtocol === 'auto' ? null : this.configuredProtocol
     this.pendingRestartDelayMs = null
     this.statePath = join(config.stateDir, 'tunnel.json')

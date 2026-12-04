@@ -380,7 +380,10 @@
             }
           }
 
-          return h('aside', { className: 'bm-right-rail' },
+          return h('aside', {
+            className: 'bm-right-rail',
+            style: props.width ? { width: `${Math.round(props.width)}px`, flex: 'none' } : undefined,
+          },
             h('div', { className: 'bm-rail-tabs' },
               h('button', { type: 'button', className: 'bm-rail-tab', 'data-active': railTab === 'tasks', onClick: () => setRailTab('tasks') }, t('detail.routines')),
               h('button', { type: 'button', className: 'bm-rail-tab', 'data-active': railTab === 'files', onClick: () => setRailTab('files') }, t('screen.files'))),

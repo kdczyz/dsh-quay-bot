@@ -19,6 +19,75 @@
           return mb >= 10 ? `${Math.round(mb)} MB` : `${mb.toFixed(1)} MB`
         }
 
+        // 「没有任何标签页」时的中央占位：用内置 Bot 形象引擎随机一个形象，
+        // 眼睛跟随鼠标，点击可「逗一下」，点按钮可换一个随机形象。
+        function EmptyBotCompanion(props) {
+          const t = useT()
+          const { engine } = useAvatarEngine()
+          const bots = Array.isArray(props.bots) ? props.bots : []
+          const COMPANION_PX = 168
+          const [avatar, setAvatar] = useState(() => pickRandomClientAvatar(null))
+          const [pop, setPop] = useState(false)
+          const mountRef = useRef(null)
+          const instRef = useRef(null)
+
+          // 引擎就绪后随机换成内置 19 款形象之一（含随机配色）。
+          useEffect(() => {
+            if (!engine) return
+            setAvatar(pickRandomClientAvatar(engine))
+          }, [engine])
+
+          // 挂载内置形象实例：followPointer=true（视线跟随）+ interactive=true（可逗）。
+          useEffect(() => {
+            const el = mountRef.current
+            if (!engine || !el || !avatar) return undefined
+            el.replaceChildren()
+            let inst = null
+            try {
+              inst = engine.mountBotAvatar(el, avatar, {
+                size: COMPANION_PX,
+                state: 'idle',
+                mood: 'auto',
+                interactive: true,
+                sleepWhenIdle: false,
+              })
+              try { inst.setFollowPointer(true) } catch (_e) { /* ignore */ }
+              instRef.current = inst
+            } catch (_e) { instRef.current = null }
+            return () => {
+              try { if (inst) inst.destroy() } catch (_e) { /* ignore */ }
+              instRef.current = null
+              el.replaceChildren()
+            }
+          }, [engine, avatar && avatar.avatarId, avatar && avatar.color, avatar && avatar.eyeColor, avatar && avatar.customJson])
+
+          const poke = () => {
+            try { if (instRef.current && instRef.current.poke) instRef.current.poke() } catch (_e) { /* ignore */ }
+            setPop(true)
+            window.setTimeout(() => setPop(false), 460)
+          }
+
+          return h('div', { className: 'bm-empty-companion' },
+            h('div', { className: 'bm-empty-title' }, t('empty.selectBot')),
+            h('div', {
+              className: 'bm-companion-stage',
+              'data-pop': pop ? 'true' : undefined,
+              role: 'button',
+              tabIndex: 0,
+              'aria-label': t('empty.morphPoke'),
+              onClick: poke,
+              onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); poke() } },
+              style: { width: `${COMPANION_PX}px`, height: `${COMPANION_PX + 8}px` },
+            }, h('span', {
+              ref: mountRef,
+              className: 'bm-avatar-live bm-companion-avatar',
+              style: { width: `${COMPANION_PX}px`, height: `${COMPANION_PX}px` },
+            })),
+            bots.length === 0
+              ? h('button', { className: 'bm-btn primary', onClick: () => props.onCreate && props.onCreate() }, t('page.empty.cta'))
+              : null)
+        }
+
         function ScreenHelpCard(props) {
           const t = useT()
           const item = props.entry

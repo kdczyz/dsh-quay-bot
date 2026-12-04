@@ -726,6 +726,21 @@
           const mentionMembers = props.mentionMembers || null
           const nodes = []
           const source = String(props.text || '')
+
+          // Password-vault markers render as an inline card instead of raw text.
+          // Split on VAULT_CARD_MARKER_RE so the rest keeps its normal markdown flow.
+          if (source.indexOf('[vault-card:') !== -1) {
+            const segments = source.split(VAULT_CARD_MARKER_RE)
+            for (let si = 0; si < segments.length; si += 1) {
+              if (si % 2 === 1) {
+                nodes.push(h(VaultCard, { key: `vault-${si}-${segments[si]}`, cardId: segments[si] }))
+              } else if (segments[si].trim() !== '') {
+                nodes.push(h('div', { key: `vault-text-${si}`, className: 'bm-vault-adjacent' },
+                  h(MarkdownText, { text: segments[si], formatOptions: fmt, mentionMembers })))
+              }
+            }
+            return h('div', { className: 'bm-md' }, nodes)
+          }
           let index = 0
 
           const renderFencedOrPlain = (segment) => {
@@ -933,6 +948,216 @@
         function reasoningSummary(text) {
           const line = String(text || '').split(/\r?\n/).map(part => part.trim()).find(part => part !== '') || ''
           return line.replaceAll('**', '').replace(/^[-*>#\s]+/, '').slice(0, 200)
+        }
+
+        /* ---- Password-vault card ------------------------------------------------
+           A Bot emits `[vault-card:vc_xxx]` verbatim in its reply. The App swaps
+           that marker for this form, fetches the one-shot card (origin + RSA
+           public key) straight from the gateway, and encrypts the account +
+           password entirely in the browser. The plaintext never reaches the
+           chat, the model, or any log. */
+        const VAULT_CARD_MARKER_RE = /\[vault-card:(vc_[a-z0-9]+)\]/g
+        const vaultBytesToB64 = (bytes) => {
+          let binary = ''
+          const chunk = 0x8000
+          for (let i = 0; i < bytes.length; i += chunk) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk))
+          }
+          return window.btoa(binary)
+        }
+        const vaultB64ToBytes = (b64) => {
+          const binary = window.atob(String(b64 || '').replace(/\s/g, ''))
+          const out = new Uint8Array(binary.length)
+          for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i)
+          return out
+        }
+        const vaultImportPublicKey = (pem) => {
+          const body = String(pem || '')
+            .replace(/-----BEGIN PUBLIC KEY-----/g, '')
+            .replace(/-----END PUBLIC KEY-----/g, '')
+            .replace(/\s/g, '')
+          return window.crypto.subtle.importKey(
+            'spki',
+            vaultB64ToBytes(body),
+            { name: 'RSA-OAEP', hash: 'SHA-256' },
+            false,
+            ['encrypt'],
+          )
+        }
+
+        function VaultCard(props) {
+          const t = useT()
+          const cardId = props.cardId
+          const [card, setCard] = useState(null)
+          const [state, setState] = useState('loading') // loading | ready | expired | error | saved
+          const [error, setError] = useState('')
+          const [username, setUsername] = useState('')
+          const [password, setPassword] = useState('')
+          const [mode, setMode] = useState('update')
+          const [busy, setBusy] = useState(false)
+          useEffect(() => {
+            let cancelled = false
+            setState('loading')
+            fetch(`/botmode/api/vault/card?cardId=${encodeURIComponent(cardId)}`, {
+              credentials: 'include', cache: 'no-store',
+            })
+              .then(async (response) => {
+                let payload = null
+                try { payload = await response.json() } catch (_e) { payload = null }
+                if (cancelled) return
+                if (!response.ok || !payload || payload.ok !== true) {
+                  setState(response.status === 404 ? 'expired' : 'error')
+                  return
+                }
+                setCard(payload)
+                setUsername(String(payload.usernamePrefill || ''))
+                setMode(payload.targetEntryId ? 'update' : 'new')
+                setState('ready')
+              })
+              .catch(() => { if (!cancelled) setState('error') })
+            return () => { cancelled = true }
+          }, [cardId])
+          const submit = async (event) => {
+            if (event && typeof event.preventDefault === 'function') event.preventDefault()
+            if (busy || !card || !card.publicKey) return
+            if (String(password).length === 0) { setError(t('chat.card.vaultPassword')); return }
+            setBusy(true)
+            setError('')
+            try {
+              if (!window.crypto || !window.crypto.subtle) throw new Error(t('chat.card.vaultEncryptFail'))
+              const aesKey = await window.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt'])
+              const rawKey = await window.crypto.subtle.exportKey('raw', aesKey)
+              const iv = window.crypto.getRandomValues(new Uint8Array(12))
+              const payloadBytes = new TextEncoder().encode(JSON.stringify({
+                username: String(username || '').slice(0, 200),
+                password: String(password),
+              }))
+              // The vault sets AAD = cardId; WebCrypto must use the same AAD or
+              // GCM authentication fails on the server side.
+              const aad = new TextEncoder().encode(cardId)
+              const ciphertext = new Uint8Array(await window.crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, payloadBytes))
+              // WebCrypto appends the 16-byte GCM auth tag to the ciphertext;
+              // the vault expects ct and tag as separate fields.
+              const tagBytes = ciphertext.slice(ciphertext.length - 16)
+              const ctBytes = ciphertext.slice(0, ciphertext.length - 16)
+              const publicKey = await vaultImportPublicKey(card.publicKey)
+              const wrappedKey = await window.crypto.subtle.encrypt(
+                { name: 'RSA-OAEP' }, publicKey, rawKey,
+              )
+              const response = await fetch('/botmode/api/vault/entry', {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  cardId,
+                  wrappedKey: vaultBytesToB64(new Uint8Array(wrappedKey)),
+                  iv: vaultBytesToB64(iv),
+                  ct: vaultBytesToB64(ctBytes),
+                  tag: vaultBytesToB64(tagBytes),
+                  ...(mode === 'new' ? { mode: 'new' } : {}),
+                }),
+              })
+              let saved = null
+              try { saved = await response.json() } catch (_e) { saved = null }
+              if (!response.ok || !saved || saved.ok !== true) throw new Error((saved && saved.error) || `Vault answered ${response.status}`)
+              setPassword('')
+              setState('saved')
+            } catch (failure) {
+              setError((failure && failure.message) || t('chat.card.vaultError'))
+              setBusy(false)
+            }
+          }
+          const title = (card && card.title) || t('chat.card.vaultTitle')
+          const origin = (card && card.origin) || ''
+          return h('div', { className: 'bm-vault-card', 'data-state': state },
+            h('div', { className: 'bm-vault-head' },
+              h('span', { className: 'bm-vault-icon' }, '🔐'),
+              h('span', { className: 'bm-vault-title' }, title),
+              h('span', { className: 'bm-vault-badge' }, 'vault')),
+            state === 'loading'
+              ? h('div', { className: 'bm-vault-body bm-muted' }, '…')
+              : state === 'expired'
+                ? h('div', { className: 'bm-vault-body bm-vault-note' }, t('chat.card.vaultExpired'))
+                : state === 'error'
+                  ? h('div', { className: 'bm-vault-body bm-vault-note' }, t('chat.card.vaultError'))
+                  : state === 'saved'
+                    ? h('div', { className: 'bm-vault-body bm-vault-saved' }, '✓ ', t('chat.card.vaultSaved'))
+                    : h('form', { className: 'bm-vault-body', onSubmit: submit },
+                      h('div', { className: 'bm-vault-desc' }, t('chat.card.vaultDesc')),
+                      origin !== ''
+                        ? h('div', { className: 'bm-vault-origin' },
+                          h('span', { className: 'bm-vault-label' }, t('chat.card.vaultOrigin')),
+                          h('code', null, origin))
+                        : null,
+                      h('label', { className: 'bm-vault-field' },
+                        h('span', { className: 'bm-vault-label' }, t('chat.card.vaultUsername')),
+                        h('input', {
+                          className: 'bm-input', value: username, autoComplete: 'username',
+                          placeholder: t('chat.card.vaultUsernamePlaceholder'),
+                          onChange: e => setUsername(e.target.value),
+                        })),
+                      h('label', { className: 'bm-vault-field' },
+                        h('span', { className: 'bm-vault-label' }, t('chat.card.vaultPassword')),
+                        h('input', {
+                          className: 'bm-input', type: 'password', value: password, autoComplete: 'current-password',
+                          placeholder: t('chat.card.vaultPasswordPlaceholder'),
+                          onChange: e => setPassword(e.target.value),
+                        })),
+                      h('div', { className: 'bm-vault-hint' }, t('chat.card.vaultOriginHint')),
+                      error !== '' ? h('div', { className: 'bm-error' }, error) : null,
+                      h('div', { className: 'bm-vault-actions' },
+                        h('button', { type: 'submit', className: 'bm-btn small primary', disabled: busy }, t('chat.card.vaultSave')))))
+        }
+
+        /** A tool-approval card rendered inline in the conversation. */
+        function ApprovalCard(props) {
+          const t = useT()
+          const approval = props.entry
+          const decide = (decision) => {
+            props.onCommand('approval.decide', { approvalId: approval.id, decision }).catch(() => {})
+          }
+          return h('div', { className: 'bm-approval bm-inline-approval' },
+            h('div', { className: 'bm-approval-text' },
+              h('span', { className: 'bm-approval-name' }, approval.botName || 'Bot'),
+              h('span', { className: 'bm-approval-tool' }, approval.toolName),
+              approval.reason ? h('span', { className: 'bm-approval-reason' }, approval.reason) : null),
+            h('div', { className: 'bm-approval-actions' },
+              h('button', { type: 'button', className: 'bm-btn small primary', onClick: () => decide('once') }, t('approval.once')),
+              !approval.roomId
+                ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => decide('session') }, t('approval.session'))
+                : null,
+              !approval.roomId
+                ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => decide('always') }, t('approval.always'))
+                : null,
+              h('button', { type: 'button', className: 'bm-btn small danger', onClick: () => decide('deny') }, t('approval.deny'))))
+        }
+
+        /**
+         * Pending human-interaction cards (tool approval / ask_user_question /
+         * screen takeover) rendered IN the conversation instead of a top banner.
+         * The caller pre-filters entries to the current Bot or Group Room.
+         */
+        function InteractionCards(props) {
+          const t = useT()
+          const approvals = props.approvals || []
+          const questions = props.questions || []
+          const helps = props.screenHelps || []
+          const total = approvals.length + questions.length + helps.length
+          if (total === 0) return null
+          return h('div', { className: 'bm-interaction-cards' },
+            approvals.map(approval => h('div', { key: `apr-${approval.id}`, className: 'bm-interaction-item' },
+              h('div', { className: 'bm-interaction-kind' }, t('chat.card.approval')),
+              h(ApprovalCard, { entry: approval, onCommand: props.onCommand }))),
+            questions.map(question => h('div', { key: `q-${question.id}`, className: 'bm-interaction-item' },
+              h('div', { className: 'bm-interaction-kind' }, t('chat.card.question')),
+              h(QuestionCard, { entry: question }))),
+            helps.map(help => h('div', { key: `help-${help.id}`, className: 'bm-interaction-item' },
+              h('div', { className: 'bm-interaction-kind' }, t('chat.card.screenHelp')),
+              h(ScreenHelpCard, {
+                entry: help,
+                onCommand: props.onCommand,
+                onTakeover: props.onTakeover,
+              }))))
         }
 
         function ToolCallRow(props) {

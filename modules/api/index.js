@@ -75,6 +75,12 @@ import {
 import { normalizeNotificationsSettings } from '../settings/channels.js'
 import { RemoteGateway } from '../remote/host.js'
 import { readBotTranscript } from '../bot-core/runtime/transcript.js'
+import {
+  archiveChatContent,
+  deleteChatArchive,
+  deleteChatContent,
+  listChatArchives,
+} from '../bot-core/runtime/chat-sessions.js'
 import { vault } from '../bot-core/security/vault-client.js'
 import { attachLive, projectEntries, readSessionEvents } from '../bot-core/runtime/live.js'
 
@@ -1161,22 +1167,39 @@ export class BotApi {
       if (route === 'transcript' && req.method === 'GET') {
         const botId = stringOr(url.searchParams.get('botId') || url.searchParams.get('bot_id')).trim()
         const roomId = stringOr(url.searchParams.get('roomId') || url.searchParams.get('room_id')).trim()
+        const chatId = stringOr(url.searchParams.get('chatId') || url.searchParams.get('chat_id')).trim()
         const rawLimit = url.searchParams.get('limit')
         const limit = rawLimit !== null && rawLimit.trim() !== '' ? clampInt(rawLimit, 1, 500, 120) : 120
         const rawAfter = url.searchParams.get('after')
         const after = rawAfter !== null && /^-?\d+$/.test(rawAfter.trim()) ? Number(rawAfter.trim()) : -1
         await this.store.load()
-        const { sessionId, cursor, turns } = await this.readTranscript({ botId, roomId, limit, after })
-        sendJson(res, 200, { ok: true, sessionId, cursor, turns })
+        const { sessionId, cursor, turns } = await this.readTranscript({ botId, roomId, chatId, limit, after })
+        sendJson(res, 200, { ok: true, sessionId, chatId, cursor, turns })
+        return
+      }
+      if (route === 'chats' && req.method === 'GET') {
+        const botId = stringOr(url.searchParams.get('botId') || url.searchParams.get('bot_id')).trim()
+        await this.store.load()
+        if (botId === '' || !this.store.bot(botId)) {
+          sendJson(res, 404, { ok: false, error: 'unknown bot' })
+          return
+        }
+        sendJson(res, 200, {
+          ok: true,
+          botId,
+          chats: this.store.publicChats(botId),
+          archives: await listChatArchives({ archiveRoot: this.store.archivesRoot, botId }),
+        })
         return
       }
       if (route === 'events' && req.method === 'GET') {
         const botId = stringOr(url.searchParams.get('botId') || url.searchParams.get('bot_id')).trim()
         const roomId = stringOr(url.searchParams.get('roomId') || url.searchParams.get('room_id')).trim()
+        const chatId = stringOr(url.searchParams.get('chatId') || url.searchParams.get('chat_id')).trim()
         const rawLimit = url.searchParams.get('limit')
         const limit = rawLimit !== null && rawLimit.trim() !== '' ? clampInt(rawLimit, 1, 5000, 1400) : 1400
         await this.store.load()
-        const sessionId = this.sessionIdFor({ botId, roomId })
+        const sessionId = this.sessionIdFor({ botId, roomId, chatId })
         if (sessionId === '') {
           sendJson(res, 200, { ok: true, sessionId: '', cursor: -1, entries: [] })
           return
@@ -1190,6 +1213,7 @@ export class BotApi {
       if (route === 'live' && req.method === 'GET') {
         const botId = stringOr(url.searchParams.get('botId') || url.searchParams.get('bot_id')).trim()
         const roomId = stringOr(url.searchParams.get('roomId') || url.searchParams.get('room_id')).trim()
+        const chatId = stringOr(url.searchParams.get('chatId') || url.searchParams.get('chat_id')).trim()
         await this.store.load()
         res.writeHead(200, {
           'content-type': 'text/event-stream; charset=utf-8',
@@ -1248,7 +1272,7 @@ export class BotApi {
           return { cursor, entries }
         }
         const start = async () => {
-          const sessionId = this.sessionIdFor({ botId, roomId })
+          const sessionId = this.sessionIdFor({ botId, roomId, chatId })
           if (sessionId === '') {
             // No Session yet: hold the stream open and watch for the first turn
             // instead of answering a non-streaming error the page must guess at.
@@ -1256,7 +1280,7 @@ export class BotApi {
             write('snapshot-end', { sessionId: '', cursor: -1, count: 0 })
             poll = setInterval(() => {
               if (closed) { clearInterval(poll); poll = null; return }
-              const next = this.sessionIdFor({ botId, roomId })
+              const next = this.sessionIdFor({ botId, roomId, chatId })
               if (next === '') return
               clearInterval(poll)
               poll = null
@@ -1351,17 +1375,20 @@ export class BotApi {
    * Fold the Bot's Session log into readable turns for the Bot page.
    * Rooms read the member Session of that Bot, a primary chat reads the Bot's own.
    */
-  /** The Session a chat reads: the room's member Session, or the Bot's own. */
-  sessionIdFor({ botId, roomId }) {
+  /** The Session a chat reads: a chat slot, the room's member Session, or the Bot's own. */
+  sessionIdFor({ botId, roomId, chatId = '' }) {
     if (roomId !== '') {
       const room = this.store.room(roomId)
       return room?.memberSessions?.[botId] ?? ''
     }
+    if (chatId !== '' && chatId !== 'primary') {
+      return this.store.chatSessionId(botId, chatId)
+    }
     return this.store.bot(botId)?.sessionId ?? ''
   }
 
-  async readTranscript({ botId, roomId, limit, after }) {
-    const sessionId = this.sessionIdFor({ botId, roomId })
+  async readTranscript({ botId, roomId, chatId = '', limit, after }) {
+    const sessionId = this.sessionIdFor({ botId, roomId, chatId })
     if (sessionId === '') return { sessionId: '', cursor: -1, turns: [] }
     const { cursor, turns } = await readBotTranscript(this.ctx, sessionId, { limit, after })
     return { sessionId, cursor, turns }
@@ -1666,6 +1693,11 @@ export class BotApi {
       case 'bot.avatar.randomize': return this.randomizeBotAvatar(payload)
       case 'bot.dispatch': return this.dispatchBot(payload)
       case 'bot.stop': return this.stopBot(payload)
+      case 'chat.create': return this.createChat(payload)
+      case 'chat.rename': return this.renameChat(payload)
+      case 'chat.archive': return this.archiveChat(payload)
+      case 'chat.delete': return this.deleteChat(payload)
+      case 'chat.archive.delete': return this.removeChatArchive(payload)
       case 'section.save': return this.saveSection(payload)
       case 'section.delete': return this.deleteSection(payload)
       case 'room.save': return this.rooms.save(stringOr(payload.roomId), {
@@ -1715,6 +1747,7 @@ export class BotApi {
       case 'remote.installCloudflared': return this.remote.installCloudflared(stringOr(payload?.source) || 'mirror')
       case 'remote.rotate': return this.remote.rotate()
       case 'remote.rotateApp': return this.remote.rotateApp()
+      case 'remote.setPassword': return this.remote.setConnectPassword(payload?.password)
       case 'remote.down': return this.remote.down()
       case 'remote.inspect': return this.remote.inspectLink(payload?.link ?? payload?.text ?? '')
       case 'screen.help.decide': {
@@ -3258,6 +3291,7 @@ export class BotApi {
   async dispatchBot(payload) {
     const botId = stringOr(payload.botId)
     const text = stringOr(payload.text).trim()
+    const chatId = stringOr(payload.chatId).trim()
     const images = Array.isArray(payload.images)
       ? payload.images.filter(image => image && typeof image === 'object'
         && typeof image.attachmentId === 'string' && image.attachmentId !== ''
@@ -3277,9 +3311,109 @@ export class BotApi {
       }
       ready.push(completed)
     }
-    const result = this.dispatcher.dispatch(botId, text, { source: 'api', images: ready })
+    const result = this.dispatcher.dispatch(botId, text, {
+      source: 'api', images: ready, ...(chatId ? { chatId } : {}),
+    })
     if (!result.ok) throw new Error(result.error ?? 'dispatch failed')
     return result
+  }
+
+  /** Create a child chat slot for a Bot. Its Session is created lazily on first message. */
+  async createChat(payload) {
+    const botId = stringOr(payload.botId).trim()
+    const title = stringOr(payload.title).trim().slice(0, 120)
+    const bot = this.store.bot(botId)
+    if (!bot) throw new Error('unknown bot')
+    const chatId = newId('chat')
+    const at = new Date().toISOString()
+    await this.store.mutate((state) => {
+      const stored = state.bots.find(item => item.id === botId)
+      if (!stored) return
+      stored.chats = Array.isArray(stored.chats) ? stored.chats : []
+      stored.chats.push({
+        id: chatId, kind: 'child', title, sessionId: '',
+        createdAt: at, updatedAt: at, archived: false,
+      })
+    })
+    return { ok: true, chatId, chat: { id: chatId, kind: 'child', title, sessionId: '', createdAt: at } }
+  }
+
+  async #resolveChat(botId, chatId) {
+    const bot = this.store.bot(botId)
+    if (!bot) throw new Error('unknown bot')
+    if (chatId === 'primary') {
+      return { chat: { id: 'primary', kind: 'primary', title: bot.name, sessionId: bot.sessionId }, bot }
+    }
+    const slot = this.store.chat(botId, chatId)
+    if (!slot || slot.kind !== 'child') throw new Error('unknown chat')
+    return { chat: slot, bot }
+  }
+
+  async renameChat(payload) {
+    const botId = stringOr(payload.botId).trim()
+    const chatId = stringOr(payload.chatId).trim()
+    const title = stringOr(payload.title).trim().slice(0, 120)
+    if (chatId === 'primary') throw new Error('The primary chat cannot be renamed here.')
+    const { chat } = await this.#resolveChat(botId, chatId)
+    await this.store.mutate((state) => {
+      const stored = state.bots.find(item => item.id === botId)
+      const slot = stored?.chats?.find(c => c && c.id === chatId)
+      if (slot) { slot.title = title; slot.updatedAt = new Date().toISOString() }
+    })
+    return { ok: true, chat: { ...chat, title } }
+  }
+
+  /**
+   * Archive (or delete) a chat's transcript and rotate its slot to a fresh
+   * Session id. Bot memory, SOUL.md and MEMORY.md are never touched.
+   */
+  async #clearChat(payload, mode) {
+    const botId = stringOr(payload.botId).trim()
+    const chatId = stringOr(payload.chatId).trim() || 'primary'
+    const { chat } = await this.#resolveChat(botId, chatId)
+    const sessionId = chat.sessionId
+    const archiveRoot = this.store.archivesRoot
+    const act = mode === 'archive' ? archiveChatContent : deleteChatContent
+    const result = await act({
+      archiveRoot, botId, chatId, sessionId,
+      title: chat.title || '',
+    })
+    // Cancel any live turn writing into the old Session before rotating.
+    if (sessionId) {
+      try { this.dispatcher.cancelSession?.(sessionId) } catch (_error) { /* best effort */ }
+    }
+    await this.store.mutate((state) => {
+      const stored = state.bots.find(item => item.id === botId)
+      if (!stored) return
+      const at = new Date().toISOString()
+      if (chatId === 'primary') {
+        stored.sessionId = '' // next dispatch lazily creates a fresh Session
+        const primary = stored.chats?.find(c => c && c.kind === 'primary')
+        if (primary) { primary.sessionId = ''; primary.updatedAt = at }
+      } else {
+        const slot = stored.chats?.find(c => c && c.id === chatId)
+        if (slot) { slot.sessionId = ''; slot.updatedAt = at }
+      }
+    })
+    return {
+      ok: true, botId, chatId, mode,
+      clearedSessionId: sessionId,
+      archivedCount: result.count,
+      archivePath: result.archivePath,
+      ...(result.removedDirs ? { removedDirs: result.removedDirs } : {}),
+    }
+  }
+
+  async archiveChat(payload) { return this.#clearChat(payload, 'archive') }
+
+  async deleteChat(payload) { return this.#clearChat(payload, 'delete') }
+
+  async removeChatArchive(payload) {
+    const botId = stringOr(payload.botId).trim()
+    const chatId = stringOr(payload.chatId).trim() || 'primary'
+    const stamp = stringOr(payload.stamp).trim()
+    await deleteChatArchive({ archiveRoot: this.store.archivesRoot, botId, chatId, stamp })
+    return { ok: true }
   }
 
   async stopBot(payload) {

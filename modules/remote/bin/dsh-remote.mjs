@@ -19,6 +19,7 @@ import { promisify } from 'node:util'
 import { loadConfig, assertConfig } from '../src/config.mjs'
 import { createLogger, ensureDir, httpRequest, readJson, sleep, writeJsonAtomic } from '../src/util.mjs'
 import { KeyRing, keyRingPath } from '../src/keys.mjs'
+import { ConnectPassword } from '../src/password.mjs'
 import { startSupervisor } from '../src/supervisor.mjs'
 import { parseLaunchEndpoint } from '../src/upstream.mjs'
 import { readFile } from 'node:fs/promises'
@@ -293,6 +294,49 @@ async function cmdLink() {
   }
 }
 
+async function cmdPassword() {
+  ensureDir(runtimeDir)
+  const cp = new ConnectPassword({
+    stateDir: runtimeDir,
+    configPassword: config.proxy?.connectPassword ?? null,
+  })
+  const action = args[1] ?? 'show'
+  if (action === 'set') {
+    const value = option('value') ?? args[2]
+    if (typeof value !== 'string' || value.length === 0) {
+      console.error('用法: dsh-remote password set --value <连接密码>')
+      process.exitCode = 1
+      return
+    }
+    if (!cp.set(value)) {
+      console.error('写入连接密码失败')
+      process.exitCode = 1
+      return
+    }
+    const runtime = readRuntime()
+    const base = runtime?.publicUrl ?? config.proxy.publicUrl
+    const secret = cp.plaintext()
+    const link = base && secret ? `${String(base).replace(/\/+$/, '')}/__dsh/connect?password=${encodeURIComponent(secret)}` : null
+    if (runtime) {
+      writeJsonAtomic(runtimePath, { ...runtime, connectEnabled: true, connectLink: link })
+    }
+    console.log(`连接密码已设置（0600 保存）。长驻 relay 1.5s 内自动生效。`)
+    if (link) console.log(`扫码深链（含隧道地址+密码）: ${link}`)
+    return
+  }
+  if (action === 'clear') {
+    cp.set('')
+    const runtime = readRuntime()
+    if (runtime) writeJsonAtomic(runtimePath, { ...runtime, connectEnabled: false, connectLink: null })
+    console.log('连接密码已清除，connect 通道关闭。')
+    return
+  }
+  const info = cp.describe()
+  console.log(`连接密码: ${info.enabled ? '已设置' : '未设置'}${info.source ? ` (来源: ${info.source})` : ''}`)
+  const runtime = readRuntime()
+  if (runtime?.connectLink) console.log(`扫码深链: ${runtime.connectLink}`)
+}
+
 async function cmdRotate() {
   const keyring = new KeyRing({
     statePath: keyRingPath(runtimeDir),
@@ -424,6 +468,8 @@ async function main() {
       return cmdLink()
     case 'rotate':
       return cmdRotate()
+    case 'password':
+      return cmdPassword()
     case 'doctor':
       return cmdDoctor()
     default:
@@ -435,6 +481,7 @@ async function main() {
   dsh-remote status [--json]
   dsh-remote link [--rotate] [--legacy|--app]
   dsh-remote rotate [--psk|--identity|--app]
+  dsh-remote password [show|set --value <密码>|clear]   # 自托管连接密码（手机扫码用）
   dsh-remote tunnel [status|--stop --all]
   dsh-remote doctor
 

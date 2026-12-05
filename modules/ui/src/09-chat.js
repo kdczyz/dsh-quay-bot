@@ -338,6 +338,8 @@
 
         function ChatPane(props) {
           const t = useT()
+          const chatId = String(props.chatId || 'primary')
+          const chatQuery = chatId === 'primary' ? '' : `&chatId=${encodeURIComponent(chatId)}`
           const [tab, setTab] = useState('chat')
           const [text, setText] = useState('')
           const [error, setError] = useState('')
@@ -465,7 +467,7 @@
             setFeed(current => (current.length > 4000 ? current.slice(-3000).concat(entry) : current.concat(entry)))
           }, [])
           const refreshTranscript = useCallback(async () => {
-            const response = await fetch(`/botmode/api/transcript?botId=${encodeURIComponent(props.bot.id)}&limit=200`, {
+            const response = await fetch(`/botmode/api/transcript?botId=${encodeURIComponent(props.bot.id)}&limit=200${chatQuery}`, {
               credentials: 'include',
               cache: 'no-store',
             })
@@ -476,10 +478,10 @@
             setSnapshotTurns(payload.turns)
             setFeedReady(true)
             return true
-          }, [props.bot.id])
+          }, [props.bot.id, chatQuery])
           const refreshFeed = useCallback(async (silent) => {
             try {
-              const response = await fetch(`/botmode/api/events?botId=${encodeURIComponent(props.bot.id)}&limit=1400`, {
+              const response = await fetch(`/botmode/api/events?botId=${encodeURIComponent(props.bot.id)}&limit=1400${chatQuery}`, {
                 credentials: 'include',
                 cache: 'no-store',
               })
@@ -504,7 +506,7 @@
               liveRef.current.last = Date.now()
               if (!silent) setFeedError((failure && failure.message) || String(failure))
             }
-          }, [props.bot.id, applyFeed, refreshTranscript])
+          }, [props.bot.id, chatQuery, applyFeed, refreshTranscript])
           const tRef = useRef(t)
           tRef.current = t
           const connectLive = useCallback(() => {
@@ -517,7 +519,7 @@
             if (typeof window.EventSource !== 'function') return
             let source
             try {
-              source = new window.EventSource(`/botmode/api/live?botId=${encodeURIComponent(props.bot.id)}`)
+              source = new window.EventSource(`/botmode/api/live?botId=${encodeURIComponent(props.bot.id)}${chatQuery}`)
             } catch (_error) {
               return
             }
@@ -579,7 +581,7 @@
               if (liveRef.current.source !== source) return
               setFeedError(tRef.current('chat.liveRetry'))
             })
-          }, [props.bot.id, applyFeed, appendFeed])
+          }, [props.bot.id, chatQuery, applyFeed, appendFeed])
           useEffect(() => {
             setFeed([])
             setSnapshotTurns([])
@@ -693,6 +695,7 @@
               await hostCommand('bot.dispatch', {
                 botId: props.bot.id,
                 text: value,
+                chatId,
                 ...attachments.length > 0 ? { images: attachments } : {},
               })
               releaseImages(images)

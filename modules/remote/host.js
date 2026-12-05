@@ -19,6 +19,7 @@ import { promisify } from 'node:util'
 import { qrDataUrl, qrSvg } from './qr.js'
 import { loadConfig } from './src/config.mjs'
 import { KeyRing, keyRingPath } from './src/keys.mjs'
+import { ConnectPassword } from './src/password.mjs'
 import { startSupervisor } from './src/supervisor.mjs'
 import { ensureCloudflaredBinary, findInstalledCloudflared, probeCloudflaredReady } from './src/tunnel.mjs'
 import { createLogger as createRemoteLogger } from './src/util.mjs'
@@ -665,6 +666,7 @@ export class RemoteGateway {
     const activeLink = running && tunnelReady ? (runtime?.link || null) : null
     const activeAppLink = running && tunnelReady ? (runtime?.appLink ?? null) : null
     const activePublicUrl = running && tunnelReady ? (runtime?.publicUrl ?? null) : null
+    const activeConnectLink = running && tunnelReady ? (runtime?.connectLink ?? null) : null
     const port = runtime?.listen?.port ?? null
     const localHealthy = running && port ? await probe(`http://127.0.0.1:${port}/__dsh/health`) : false
     const health = localHealthy && tunnelReady
@@ -684,6 +686,8 @@ export class RemoteGateway {
       link: activeLink || null,
       appLink: activeAppLink,
       appBridge: Boolean(activeAppLink),
+      connectLink: activeConnectLink,
+      connectEnabled: Boolean(activeConnectLink && runtime?.connectEnabled),
       cloudflared,
       token: parsed?.key || parsed?.token || null,
       keyKind: parsed?.key ? 'psk' : parsed?.token ? 'legacy-token' : null,
@@ -719,6 +723,14 @@ export class RemoteGateway {
         payload.appQrDataUrl = qrDataUrl(payload.appLink)
       } catch (error) {
         payload.appQrError = String(error?.message ?? error)
+      }
+    }
+    if (qr && payload.connectLink) {
+      try {
+        payload.connectQrDataUrl = qrDataUrl(payload.connectLink)
+        payload.connectSvg = qrSvg(payload.connectLink)
+      } catch (error) {
+        payload.connectQrError = String(error?.message ?? error)
       }
     }
     return payload
@@ -858,6 +870,52 @@ export class RemoteGateway {
       const detail = String(error?.message || error).slice(0, 500)
       this.lastAction = { args: ['rotate', '--app'], ok: false, at: new Date().toISOString(), ms: Date.now() - startedAt, error: detail, mode: 'in-process' }
       throw new Error(`dsh-remote rotate --app 失败：${detail}`)
+    }
+  }
+
+  /** 设置自托管连接密码（远程模块设置入口）。长驻 relay 通过 mtime 监听 1.5s 内生效。 */
+  async setConnectPassword(password) {
+    const startedAt = Date.now()
+    const config = this.#loadRemoteConfig()
+    await mkdir(config.stateDir, { recursive: true })
+    const cp = new ConnectPassword({
+      stateDir: config.stateDir,
+      configPassword: config.proxy?.connectPassword ?? null,
+    })
+    try {
+      if (typeof password !== 'string' || password.length === 0) {
+        cp.set('')
+        const runtime = await readJson(this.runtimePath)
+        if (runtime) {
+          await atomicWriteFile(
+            this.runtimePath,
+            `${JSON.stringify({ ...runtime, connectEnabled: false, connectLink: null }, null, 2)}\n`,
+            { mode: 0o600 },
+          )
+        }
+        this.lastAction = { args: ['password', 'clear'], ok: true, at: new Date().toISOString(), ms: Date.now() - startedAt, mode: 'in-process' }
+        return { ...(await this.status()), connectEnabled: false }
+      }
+      if (!cp.set(password)) throw new Error('写入连接密码失败')
+      const runtime = await readJson(this.runtimePath)
+      const base = runtime?.publicUrl ?? config.proxy?.publicUrl ?? null
+      const secret = cp.plaintext()
+      const link = base && secret
+        ? `${String(base).replace(/\/+$/u, '')}/__dsh/connect?password=${encodeURIComponent(secret)}`
+        : null
+      if (runtime) {
+        await atomicWriteFile(
+          this.runtimePath,
+          `${JSON.stringify({ ...runtime, connectEnabled: true, connectLink: link }, null, 2)}\n`,
+          { mode: 0o600 },
+        )
+      }
+      this.lastAction = { args: ['password', 'set'], ok: true, at: new Date().toISOString(), ms: Date.now() - startedAt, mode: 'in-process' }
+      return { ...(await this.status()), connectEnabled: true, connectLink: link }
+    } catch (error) {
+      const detail = String(error?.message || error).slice(0, 500)
+      this.lastAction = { args: ['password', 'set'], ok: false, at: new Date().toISOString(), ms: Date.now() - startedAt, error: detail, mode: 'in-process' }
+      throw new Error(`设置连接密码失败：${detail}`)
     }
   }
 

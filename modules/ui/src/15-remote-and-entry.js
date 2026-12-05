@@ -16,6 +16,8 @@
           const [error, setError] = useState('')
           const [toast, setToast] = useState('')
           const [downloadSource, setDownloadSource] = useState('mirror')
+          const [passwordInput, setPasswordInput] = useState('')
+          const [revealLink, setRevealLink] = useState(false)
           const toastTimer = useRef(null)
 
           const flash = (message) => {
@@ -27,7 +29,7 @@
 
           const syncRemoteError = (next) => {
             if (!next) return
-            if (next.appLink) {
+            if (next.appLink || next.connectLink) {
               setError('')
               return
             }
@@ -113,6 +115,39 @@
             }
           }
 
+          const setPassword = async () => {
+            const value = passwordInput.trim()
+            if (!value) { flash(t('remote.passwordPlaceholder')); return }
+            setError('')
+            setBusy(t('remote.passwordSetBtn'))
+            try {
+              const next = await hostCommand('remote.setPassword', { password: value })
+              setData(next)
+              setPasswordInput('')
+              setRevealLink(false)
+              flash(t('remote.passwordSaved'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const clearPassword = async () => {
+            setError('')
+            setBusy(t('remote.passwordClearBtn'))
+            try {
+              const next = await hostCommand('remote.setPassword', { password: '' })
+              setData(next)
+              setRevealLink(false)
+              flash(t('remote.passwordCleared'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
           const restart = async () => {
             setError('')
             setBusy(t('remote.restarting'))
@@ -141,11 +176,11 @@
             }
           }
 
+          const activeLink = (data && data.connectLink) || (data && data.appLink) || ''
           const copy = async () => {
-            const value = data && data.appLink
-            if (!value) return
+            if (!activeLink) return
             try {
-              await navigator.clipboard.writeText(value)
+              await navigator.clipboard.writeText(activeLink)
               flash(t('remote.copied'))
             } catch {
               flash(t('remote.copyFailed'))
@@ -224,16 +259,57 @@
                 onClick: downloadAndStart,
               }, t('remote.downloadAndStart'))))
 
-          const appPane = data && data.appLink
+          const hasConnect = Boolean(data && data.connectEnabled && data.connectLink)
+          const qrDataUrl = hasConnect ? data.connectQrDataUrl : (data && data.appQrDataUrl)
+          const qrError = hasConnect ? data.connectQrError : (data && data.appQrError)
+          const connectEnabled = Boolean(data && data.connectEnabled)
+          const linkLabel = hasConnect ? t('remote.selfHosted') : t('remote.appLabel')
+
+          // 连接卡片：二维码与链接默认打码，点「显示链接」才明文展示
+          const connectPane = (data && (hasConnect || data.appLink))
             ? h('div', { className: 'bm-remote-pane' },
-              h('div', { className: 'bm-remote-qr-wrap' },
-                data.appQrDataUrl
-                  ? h('img', { className: 'bm-remote-qr', src: data.appQrDataUrl, alt: 'QR' })
-                  : h('div', { className: 'bm-remote-empty' }, data.appQrError || t('remote.failed'))),
-              h('div', { className: 'bm-remote-hint' }, t('remote.appLabel')),
-              h('div', { className: 'bm-remote-link' }, data.appLink),
-              h('div', { className: 'bm-remote-hint' }, t('remote.appHint')))
-            : (needsCloudflared ? setupPane : h('div', { className: 'bm-remote-empty' }, emptyMessage))
+              hasConnect ? h('div', { className: 'bm-remote-hint' }, t('remote.selfHostedHint')) : null,
+              revealLink && qrDataUrl
+                ? h('div', { className: 'bm-remote-qr-wrap' },
+                  h('img', { className: 'bm-remote-qr', src: qrDataUrl, alt: 'QR' }))
+                : null,
+              revealLink && !qrDataUrl && qrError
+                ? h('div', { className: 'bm-remote-error' }, qrError)
+                : null,
+              h('div', { className: 'bm-remote-hint' }, linkLabel),
+              h('button', {
+                type: 'button', className: 'bm-remote-btn',
+                onClick: () => setRevealLink((v) => !v),
+              }, revealLink ? t('remote.hideLink') : t('remote.revealLink')),
+              hasConnect ? null : h('div', { className: 'bm-remote-hint' }, t('remote.appHint')))
+            : null
+
+          // 密码设置 / 修改模块：始终可见，随时可设置或更改
+          const passwordPane = h('div', { className: 'bm-remote-password-box' },
+            h('div', { className: 'bm-remote-hint' },
+              connectEnabled ? t('remote.passwordSet') : t('remote.passwordUnset')),
+            h('input', {
+              type: 'password',
+              className: 'bm-remote-input bm-remote-password-input',
+              value: passwordInput,
+              placeholder: t('remote.passwordPlaceholder'),
+              onInput: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
+              onChange: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
+              disabled: Boolean(busy),
+            }),
+            h('div', { className: 'bm-remote-password-actions' },
+              h('button', {
+                type: 'button', className: 'bm-remote-btn', 'data-primary': 'true',
+                onClick: setPassword, disabled: Boolean(busy) || !passwordInput.trim(),
+              }, t('remote.passwordSetBtn')),
+              connectEnabled
+                ? h('button', {
+                  type: 'button', className: 'bm-remote-btn', 'data-danger': 'true',
+                  onClick: clearPassword, disabled: Boolean(busy),
+                }, t('remote.passwordClearBtn'))
+                : null))
+
+          const appPane = connectPane || (needsCloudflared ? setupPane : h('div', { className: 'bm-remote-empty' }, emptyMessage))
 
           const dialog = h('div', {
             className: 'bm-modal-backdrop bm-remote-backdrop',
@@ -248,20 +324,21 @@
               h('div', { className: 'bm-remote-body' },
                 chips.length > 0 ? h('div', { className: 'bm-remote-meta' }, ...chips) : null,
                 appPane,
+                passwordPane,
                 busy ? h('div', { className: 'bm-remote-busy' }, busy) : null,
                 error ? h('div', { className: 'bm-remote-error' }, error) : null),
               h('div', { className: 'bm-remote-foot' },
                 h('button', {
                   type: 'button', className: 'bm-remote-btn', 'data-primary': 'true',
-                  onClick: copy, disabled: !(data && data.appLink),
-                }, t('remote.copyApp')),
+                  onClick: copy, disabled: !activeLink,
+                }, t(hasConnect ? 'remote.copy' : 'remote.copyApp')),
                 h('button', {
                   type: 'button',
                   className: 'bm-remote-btn',
-                  onClick: () => load(Boolean(data && data.running && (!data.healthy || !data.appLink))),
+                  onClick: () => load(Boolean(data && data.running && (!data.healthy || !activeLink))),
                   disabled: Boolean(busy),
                 }, t('remote.refresh')),
-                h('button', { type: 'button', className: 'bm-remote-btn', onClick: rotateApp, disabled: Boolean(busy) || !(data && data.appLink) }, t('remote.rotateApp')),
+                hasConnect ? null : h('button', { type: 'button', className: 'bm-remote-btn', onClick: rotateApp, disabled: Boolean(busy) || !(data && data.appLink) }, t('remote.rotateApp')),
                 data && data.running && !needsCloudflared
                   ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-primary': (!data.appLink ? 'true' : undefined), onClick: restart, disabled: Boolean(busy) }, t('remote.restart'))
                   : null,

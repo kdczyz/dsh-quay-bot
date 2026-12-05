@@ -29,6 +29,7 @@ import {
 } from './crypto.mjs'
 import { b64u, unb64u } from './util.mjs'
 import { acceptUpgrade, connectWebSocket } from './ws.mjs'
+import { ConnectPassword } from './password.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const SHIM_PATH = join(__dirname, 'shim.js')
@@ -81,12 +82,18 @@ const PLAIN_COOKIE_ALIASES = ['dsh-auth-relay', 'dshr_plain']
 
 const nullLogger = { info() {}, warn() {}, error() {} }
 
-export function createEdge({ config, keys, sessions, upstream, logger = nullLogger, shimSource = null }) {
+export function createEdge({ config, keys, sessions, upstream, logger = nullLogger, shimSource = null, connectPassword = null }) {
   const stats = { startedAt: Date.now(), requests: 0, e2e: 0, ws: 0, bytesIn: 0, bytesOut: 0, errors: 0, rejected: 0 }
   const shim = shimSource ?? readFileSync(SHIM_PATH, 'utf8')
   const shimBuild = createHash('sha256').update(shim).digest('hex').slice(0, 12)
   const plainSessions = new Map()
   const sessions_ttl = config.e2e.sessionTtlHours * 3_600_000
+  // 自托管连接密码：未显式传入时按 config 构造（向后兼容老调用方/测试）
+  const password = connectPassword ?? new ConnectPassword({
+    stateDir: config.stateDir,
+    configPassword: config.proxy?.connectPassword ?? null,
+    logger,
+  })
   const gatewayTarget = {
     host: String(config.gateway?.host || '127.0.0.1'),
     port: Number(config.gateway?.port ?? 6200),
@@ -122,6 +129,8 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     const url = new URL(normalizePath(req.url), 'http://relay.invalid')
     if (url.pathname === `${E2E_PREFIX}/health`) return sendJson(res, 200, healthPayload())
     if (url.pathname === `${E2E_PREFIX}/shim.js`) return sendShim(req, res)
+    // 自托管连接入口：手机只提交连接密码，relay 用实时 upstream token 换会话（token 永不落到手机）
+    if (url.pathname === `${E2E_PREFIX}/connect`) return handleConnect(req, res, url)
 
     if (config.e2e.enabled) {
       if (url.pathname === `${E2E_PREFIX}/handshake`) return handleHandshake(req, res)
@@ -1054,6 +1063,59 @@ code{background:#22222a;padding:2px 6px;border-radius:6px;color:#cfcfe6}
     res.writeHead(303, { location: './', 'cache-control': 'no-store' })
     res.end()
     if (viaApp) logger.info('app bridge session', { sid: sid.slice(0, 8), remote: clientAddr(req) })
+  }
+
+  /**
+   * 自托管连接入口（方案 A）。
+   * 手机扫码深链 → 自动填隧道地址 + 连接密码 → 请求 /__dsh/connect?password=...
+   * relay 校验密码后，强制 Upstream 用「当前实时 launch token」换取会话 cookie，
+   * 再下发 relay 会话 cookie。launch token 全程只在服务端内存里，网关重启后自动换新，手机无感。
+   */
+  async function handleConnect(req, res, url) {
+    if (!password.enabled()) {
+      stats.rejected += 1
+      return sendJson(res, 503, { error: 'connect_password_not_set', hint: '在远程模块设置连接密码后再连接' })
+    }
+    let submitted = url.searchParams.get('password')
+    if (req.method === 'POST') {
+      const body = await readJsonBody(req, 16 * 1024)
+      submitted = body?.password ?? submitted
+    }
+    if (!password.verify(submitted)) {
+      stats.rejected += 1
+      logger.warn('connect password rejected', { remote: clientAddr(req) })
+      return sendJson(res, 401, { error: 'bad_connect_password' })
+    }
+    // 关键：强制用当前实时 launch token 重新 bootstrap，兼容网关重启后 token 已变的情况
+    try {
+      await upstream.ensure({ force: true })
+    } catch (error) {
+      logger.warn('connect upstream bootstrap failed', { error: String(error?.message ?? error) })
+      return sendJson(res, 502, { error: 'upstream_unavailable', detail: String(error?.message ?? error) })
+    }
+    if (!upstream.ready) {
+      return sendJson(res, 502, { error: 'upstream_unavailable' })
+    }
+    const sid = b64u(newSessionId())
+    plainSessions.set(sid, {
+      sid,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + sessions_ttl,
+      channel: 'connect',
+      token: null,
+      sockets: new Set(),
+    })
+    res.setHeader('set-cookie', [
+      `${PLAIN_COOKIE}=${sid}; ${cookieAttributes(req, Math.floor(sessions_ttl / 1000))}`,
+      `${SESSION_COOKIE}=; ${cookieAttributes(req, 0)}`,
+    ])
+    logger.info('self-hosted connect session', { sid: sid.slice(0, 8), remote: clientAddr(req), upstreamPort: upstream.info.port })
+    // JSON 模式给调试/客户端 SDK；浏览器扫码走 redirect 落到 SPA
+    if (url.searchParams.get('format') === 'json') {
+      return sendJson(res, 200, { ok: true, publicUrl: config.proxy?.publicUrl ?? null })
+    }
+    res.writeHead(303, { location: './', 'cache-control': 'no-store' })
+    res.end()
   }
 
   return {

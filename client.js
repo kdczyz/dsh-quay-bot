@@ -178,6 +178,16 @@ window.__ModuleLoader__.load({
         'detail.instructions': 'Standing instructions',
         'detail.sessions': 'Sessions in this workspace',
         'detail.noSessions': 'No session yet',
+        'chat.new': 'New chat',
+        'chat.archive': 'Archive',
+        'chat.delete': 'Delete chat',
+        'chat.archived': 'Archived',
+        'chat.deleted': 'Deleted',
+        'chat.archives': 'Archived chats',
+        'chat.archiveConfirm': 'Archive this chat? Its history is saved; progress keeps its memory.',
+        'chat.deleteConfirm': 'Delete this chat history permanently? Memory is kept.',
+        'chat.keepMemory': 'Archiving or clearing a chat keeps this Bot’s memory and skills intact.',
+        'chat.removeArchive': 'Remove archive record',
         'card.open': 'Open chat',
         'card.edit': 'Edit',
         'card.delete': 'Delete',
@@ -725,6 +735,18 @@ window.__ModuleLoader__.load({
         'remote.copyApp': 'Copy app link',
         'remote.rotateApp': 'Rotate app token',
         'remote.rotatedApp': 'App token rotated; devices must rescan',
+        'remote.selfHosted': 'Self-hosted password (recommended)',
+        'remote.selfHostedHint': 'Scan this QR with public-bot: the tunnel address and password are filled in automatically. The gateway launch token stays on the server and keeps working after a gateway restart.',
+        'remote.passwordUnset': 'No connection password set. Set one below, then scan the QR.',
+        'remote.passwordSet': 'Connection password is set',
+        'remote.passwordPlaceholder': 'Enter a connection password',
+        'remote.passwordSetBtn': 'Set password',
+        'remote.passwordClearBtn': 'Clear password',
+        'remote.passwordSaved': 'Password saved; QR updated',
+        'remote.passwordCleared': 'Password cleared',
+        'remote.passwordNeedInput': 'Password hidden. Set or copy a QR to connect.',
+        'remote.revealLink': 'Show QR code',
+        'remote.hideLink': 'Hide QR code',
         'remote.linkLabel': 'Full access link (contains the key)',
         'remote.inputPlaceholder': 'Paste a full access link, e.g. https://xxx.trycloudflare.com/#k=…',
         'remote.inputHint': 'Scan the QR with the phone app, or paste the whole link here to validate and open it.',
@@ -915,6 +937,16 @@ window.__ModuleLoader__.load({
         'detail.instructions': '常驻指令',
         'detail.sessions': '这个工作区的会话',
         'detail.noSessions': '还没有会话',
+        'chat.new': '新建会话',
+        'chat.archive': '归档',
+        'chat.delete': '删除对话',
+        'chat.archived': '已归档',
+        'chat.deleted': '已删除',
+        'chat.archives': '归档记录',
+        'chat.archiveConfirm': '归档这个会话？历史会被保存，进度记忆保留。',
+        'chat.deleteConfirm': '永久删除这个会话的聊天记录？记忆会保留。',
+        'chat.keepMemory': '归档或清空会话不会删除这个 Bot 的记忆和技能。',
+        'chat.removeArchive': '删除归档记录',
         'card.open': '打开对话',
         'card.edit': '编辑',
         'card.delete': '删除',
@@ -1462,6 +1494,18 @@ window.__ModuleLoader__.load({
         'remote.copyApp': '复制 App 链接',
         'remote.rotateApp': '轮换 App 令牌',
         'remote.rotatedApp': 'App 令牌已轮换，旧链接失效，需要重新扫码',
+        'remote.selfHosted': '自托管连接密码（推荐）',
+        'remote.selfHostedHint': '用 public-bot 扫下方二维码：隧道地址和密码会自动填好。网关启动 token 只留在服务端，网关重启后照样能连。',
+        'remote.passwordUnset': '尚未设置连接密码。请在下方设置后再扫码。',
+        'remote.passwordSet': '连接密码已设置',
+        'remote.passwordPlaceholder': '输入连接密码',
+        'remote.passwordSetBtn': '设置密码',
+        'remote.passwordClearBtn': '清除密码',
+        'remote.passwordSaved': '密码已保存，二维码已更新',
+        'remote.passwordCleared': '密码已清除',
+        'remote.passwordNeedInput': '链接已隐藏。请设置密码或复制二维码连接。',
+        'remote.revealLink': '显示二维码',
+        'remote.hideLink': '隐藏二维码',
         'remote.linkLabel': '完整访问链接（含访问密钥）',
         'remote.inputPlaceholder': '粘贴完整访问链接，例如 https://xxx.trycloudflare.com/#k=…',
         'remote.inputHint': '用手机 App 扫左侧二维码，或在这里粘贴整条链接校验后直接打开。',
@@ -1665,6 +1709,10 @@ window.__ModuleLoader__.load({
 .bm-remote-input { width: 100%; min-height: 74px; resize: vertical; box-sizing: border-box; font: inherit; font-size: 12.5px;
   padding: 9px 10px; border-radius: 10px; border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31);
   background: var(--dsw-alias-bg-layer-1, #1d1d24); color: var(--dsw-alias-label-primary, #e8e8ec); }
+.bm-remote-password-box { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; border-radius: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31); background: var(--dsw-alias-bg-layer-1, #1d1d24); }
+.bm-remote-password-input { min-height: auto; height: 34px; }
+.bm-remote-password-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .bm-remote-result { font-size: 12px; color: var(--dsw-alias-label-secondary, #9b9ba4); }
 .bm-remote-error { font-size: 12px; color: #dc2626; line-height: 17px; white-space: pre-wrap; }
 .bm-remote-busy { font-size: 12px; color: var(--dsw-alias-brand-primary, #4d6bfe); }
@@ -1856,6 +1904,25 @@ window.__ModuleLoader__.load({
       .bm-srow-dot[data-running='true'] { background: var(--dsw-alias-brand-primary); opacity: 1; }
       .bm-srow-title { font-size: 12px; line-height: 16px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .bm-srow-time { font-size: 10px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
+      .bm-srow-wrap { position: relative; }
+      .bm-srow-wrap[data-active='true'] .bm-srow { background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-srow-tag { font-size: 9px; line-height: 14px; padding: 0 4px; border-radius: 999px;
+        color: var(--dsw-alias-label-tertiary); background: var(--dsw-alias-bg-layer-1); flex: none; }
+      .bm-srow-ops { display: none; position: absolute; right: 4px; top: 0; height: 28px; align-items: center; gap: 2px;
+        padding-left: 12px; background: linear-gradient(90deg, transparent, var(--dsw-alias-bg-layer-0) 30%); }
+      .bm-srow-wrap:hover .bm-srow-ops, .bm-srow-wrap[data-active='true'] .bm-srow-ops { display: flex; }
+      .bm-srow-op { appearance: none; border: 0; background: transparent; font: inherit; font-size: 10px; line-height: 16px;
+        padding: 0 5px; height: 18px; border-radius: var(--dsw-radius-sm); cursor: pointer;
+        color: var(--dsw-alias-label-tertiary); }
+      .bm-srow-op:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+      .bm-srow-op.danger:hover { color: var(--dsw-alias-danger, #e5484d); }
+      .bm-srow-confirm { display: flex; align-items: center; gap: 4px; padding: 2px 4px; font-size: 10px;
+        color: var(--dsw-alias-label-secondary); flex-wrap: wrap; }
+      .bm-block-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .bm-chat-hint { font-size: 11px; margin: 2px 0 6px; }
+      .bm-archives { margin-top: 10px; }
+      .bm-archives h4 { margin: 0 0 4px; font-size: 11px; color: var(--dsw-alias-label-tertiary); font-weight: 500; }
+      .bm-archive-row { cursor: default; opacity: 0.8; }
       .bm-pane-foot { border-top: 0.5px solid var(--dsw-alias-border-l2); padding-top: 8px; display: flex; }
       .bm-pane-empty { padding: 12px 8px; }
       /* Bot sidebar collapse: a 56px rail keeps every Bot one click away. */
@@ -4439,19 +4506,47 @@ const DS_THEME_CSS = `
 
         function SessionRow(props) {
           const t = useT()
+          const [confirming, setConfirming] = useState('')
           const summary = props.summary
           const time = summary && typeof summary.updatedAt === 'number'
             ? new Date(summary.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
             : ''
-          return h('button', {
-            type: 'button',
-            className: 'bm-srow',
-            'data-primary': props.primary === true,
-            onClick: props.onOpen,
+          const act = (kind) => {
+            const action = kind
+            setConfirming('')
+            Promise.resolve(props.onManage(props.chat, action)).catch(() => undefined)
+          }
+          return h('div', {
+            className: 'bm-srow-wrap',
+            'data-active': props.active === true ? 'true' : undefined,
           },
-            h('span', { className: 'bm-srow-dot', 'data-running': Boolean(summary && summary.running) }),
-            h('span', { className: 'bm-srow-title' }, props.title),
-            time ? h('span', { className: 'bm-srow-time' }, time) : null)
+            h('button', {
+              type: 'button',
+              className: 'bm-srow',
+              'data-primary': props.primary === true,
+              onClick: props.onOpen,
+            },
+              h('span', { className: 'bm-srow-dot', 'data-running': Boolean(summary && summary.running) }),
+              h('span', { className: 'bm-srow-title' }, props.title),
+              props.archived ? h('span', { className: 'bm-srow-tag' }, t('chat.archived')) : null,
+              time ? h('span', { className: 'bm-srow-time' }, time) : null),
+            confirming === ''
+              ? h('span', { className: 'bm-srow-ops' },
+                h('button', {
+                  type: 'button', className: 'bm-srow-op', title: t('chat.archive'),
+                  onClick: (e) => { e.stopPropagation(); setConfirming('archive') },
+                }, t('chat.archive')),
+                h('button', {
+                  type: 'button', className: 'bm-srow-op danger', title: t('chat.delete'),
+                  onClick: (e) => { e.stopPropagation(); setConfirming('delete') },
+                }, t('chat.delete')))
+              : h('span', { className: 'bm-srow-confirm' },
+                h('span', null, confirming === 'archive' ? t('chat.archiveConfirm') : t('chat.deleteConfirm')),
+                h('button', { type: 'button', className: 'bm-btn small', onClick: () => setConfirming('') }, t('card.cancel')),
+                h('button', {
+                  type: 'button', className: 'bm-btn small danger',
+                  onClick: () => act(confirming),
+                }, t('card.delete'))))
         }
 
         function RoutineSection(props) {
@@ -4566,16 +4661,42 @@ const DS_THEME_CSS = `
                   'data-state': vision === true ? 'yes' : vision === false ? 'no' : 'unknown',
                 }, vision === true ? t('form.visionYes') : vision === false ? t('form.visionNo') : t('form.visionUnknown')))),
             h('section', { className: 'bm-block' },
-              h('h3', null, t('detail.sessions')),
+              h('div', { className: 'bm-block-head' },
+                h('h3', null, t('detail.sessions')),
+                h('button', {
+                  type: 'button', className: 'bm-btn small', title: t('chat.new'),
+                  disabled: props.chatBusy === true,
+                  onClick: () => props.onNewChat && props.onNewChat(),
+                }, `+ ${t('chat.new')}`)),
+              h('p', { className: 'bm-muted bm-chat-hint' }, t('chat.keepMemory')),
               props.sessions.length === 0
                 ? h('p', { className: 'bm-muted' }, t('detail.noSessions'))
                 : h('div', { className: 'bm-slist' }, props.sessions.map(row => h(SessionRow, {
                   key: row.id,
+                  chat: row,
                   title: row.title,
                   summary: row.summary,
                   primary: row.primary,
+                  active: row.active,
+                  archived: row.archived,
                   onOpen: () => props.onOpenSession(row.id),
-                })))),
+                  onManage: props.onManageChat,
+                }))),
+              props.archives && props.archives.length > 0
+                ? h('div', { className: 'bm-archives' },
+                  h('h4', null, t('chat.archives')),
+                  h('div', { className: 'bm-slist' }, props.archives.map(row => h('div', {
+                    key: `${row.chatId}:${row.archivedAt || row.deletedAt}`,
+                    className: 'bm-srow bm-archive-row',
+                  },
+                    h('span', { className: 'bm-srow-dot' }),
+                    h('span', { className: 'bm-srow-title' },
+                      `${row.kind === 'delete' ? t('chat.deleted') : t('chat.archived')} · ${row.title || row.sessionId || ''}`),
+                    h('button', {
+                      type: 'button', className: 'bm-srow-op', title: t('chat.removeArchive'),
+                      onClick: () => props.onRemoveArchive && props.onRemoveArchive(row),
+                    }, '×')))))
+                : null),
             h(RoutineSection, {
               bot,
               routines: props.routines,
@@ -6177,6 +6298,8 @@ const DS_THEME_CSS = `
 
         function ChatPane(props) {
           const t = useT()
+          const chatId = String(props.chatId || 'primary')
+          const chatQuery = chatId === 'primary' ? '' : `&chatId=${encodeURIComponent(chatId)}`
           const [tab, setTab] = useState('chat')
           const [text, setText] = useState('')
           const [error, setError] = useState('')
@@ -6304,7 +6427,7 @@ const DS_THEME_CSS = `
             setFeed(current => (current.length > 4000 ? current.slice(-3000).concat(entry) : current.concat(entry)))
           }, [])
           const refreshTranscript = useCallback(async () => {
-            const response = await fetch(`/botmode/api/transcript?botId=${encodeURIComponent(props.bot.id)}&limit=200`, {
+            const response = await fetch(`/botmode/api/transcript?botId=${encodeURIComponent(props.bot.id)}&limit=200${chatQuery}`, {
               credentials: 'include',
               cache: 'no-store',
             })
@@ -6315,10 +6438,10 @@ const DS_THEME_CSS = `
             setSnapshotTurns(payload.turns)
             setFeedReady(true)
             return true
-          }, [props.bot.id])
+          }, [props.bot.id, chatQuery])
           const refreshFeed = useCallback(async (silent) => {
             try {
-              const response = await fetch(`/botmode/api/events?botId=${encodeURIComponent(props.bot.id)}&limit=1400`, {
+              const response = await fetch(`/botmode/api/events?botId=${encodeURIComponent(props.bot.id)}&limit=1400${chatQuery}`, {
                 credentials: 'include',
                 cache: 'no-store',
               })
@@ -6343,7 +6466,7 @@ const DS_THEME_CSS = `
               liveRef.current.last = Date.now()
               if (!silent) setFeedError((failure && failure.message) || String(failure))
             }
-          }, [props.bot.id, applyFeed, refreshTranscript])
+          }, [props.bot.id, chatQuery, applyFeed, refreshTranscript])
           const tRef = useRef(t)
           tRef.current = t
           const connectLive = useCallback(() => {
@@ -6356,7 +6479,7 @@ const DS_THEME_CSS = `
             if (typeof window.EventSource !== 'function') return
             let source
             try {
-              source = new window.EventSource(`/botmode/api/live?botId=${encodeURIComponent(props.bot.id)}`)
+              source = new window.EventSource(`/botmode/api/live?botId=${encodeURIComponent(props.bot.id)}${chatQuery}`)
             } catch (_error) {
               return
             }
@@ -6418,7 +6541,7 @@ const DS_THEME_CSS = `
               if (liveRef.current.source !== source) return
               setFeedError(tRef.current('chat.liveRetry'))
             })
-          }, [props.bot.id, applyFeed, appendFeed])
+          }, [props.bot.id, chatQuery, applyFeed, appendFeed])
           useEffect(() => {
             setFeed([])
             setSnapshotTurns([])
@@ -6532,6 +6655,7 @@ const DS_THEME_CSS = `
               await hostCommand('bot.dispatch', {
                 botId: props.bot.id,
                 text: value,
+                chatId,
                 ...attachments.length > 0 ? { images: attachments } : {},
               })
               releaseImages(images)
@@ -12344,6 +12468,17 @@ const DS_THEME_CSS = `
           const [tabPickerOpen, setTabPickerOpen] = useState(false)
           const tabSeqRef = useRef(0)
           const didInitTabRef = useRef(false)
+          // Chat slots per Bot: primary + child chats, plus archive records.
+          const [chatsByBot, setChatsByBot] = useState({})
+          const [archivesByBot, setArchivesByBot] = useState({})
+          const [chatBusy, setChatBusy] = useState(false)
+          const loadChats = useCallback(async (botId) => {
+            try {
+              const payload = await hostRequest(`chats?botId=${encodeURIComponent(botId)}`)
+              setChatsByBot(prev => ({ ...prev, [botId]: payload.chats || [] }))
+              setArchivesByBot(prev => ({ ...prev, [botId]: payload.archives || [] }))
+            } catch (_error) { /* host older than chat slots */ }
+          }, [])
           const [query, setQuery] = useState('')
           const [railOpen, setRailOpen] = useState(true)
           const [paneCollapsed, setPaneCollapsed] = useState(() => {
@@ -12566,28 +12701,39 @@ const DS_THEME_CSS = `
 
           const sessionRowsOf = (bot) => {
             const roomSessions = hiddenRoomSessionIds()
-            const rows = (list.ids || [])
-              .filter(id => !roomSessions.has(id) && (id === bot.sessionId || (bot.dir && list.byId[id] && list.byId[id].cwd === bot.dir && list.byId[id].blank !== true)))
-              .map(id => ({
-                id,
-                title: list.byId[id] ? (list.byId[id].displayTitle || id) : id,
-                summary: list.byId[id],
-                primary: id === bot.sessionId,
+            const knownSessions = (list.ids || []).filter(id => !roomSessions.has(id))
+            // Prefer the persisted chat slots; fall back to the old session-list
+            // heuristic for Hosts that predate chat slots.
+            const slots = chatsByBot[bot.id]
+            const rows = Array.isArray(slots) && slots.length > 0
+              ? slots.map(slot => ({
+                id: slot.id,
+                title: slot.kind === 'primary' ? (bot.name || bot.sessionId || slot.id) : (slot.title || slot.id),
+                kind: slot.kind,
+                sessionId: slot.sessionId,
+                archived: slot.archived === true,
+                primary: slot.kind === 'primary',
+                active: slot.id === activeChatId,
+                summary: knownSessions.includes(slot.sessionId) && list.byId[slot.sessionId]
+                  ? list.byId[slot.sessionId]
+                  : {
+                    sessionId: slot.sessionId,
+                    displayTitle: slot.title || bot.name,
+                    cwd: bot.dir || '',
+                    updatedAt: bot.lastTurnAt ? Date.parse(bot.lastTurnAt) || 0 : 0,
+                    running: slot.id === 'primary' && bot.running === true,
+                  },
               }))
-            if (bot.sessionId && !rows.some(row => row.id === bot.sessionId)) {
-              rows.unshift({
-                id: bot.sessionId,
-                title: bot.name || bot.sessionId,
-                summary: {
-                  sessionId: bot.sessionId,
-                  displayTitle: bot.name || bot.sessionId,
-                  cwd: bot.dir || '',
-                  updatedAt: bot.lastTurnAt ? Date.parse(bot.lastTurnAt) || 0 : 0,
-                  running: bot.running === true,
-                },
-                primary: true,
-              })
-            }
+              : knownSessions
+                .filter(id => id === bot.sessionId || (bot.dir && list.byId[id] && list.byId[id].cwd === bot.dir && list.byId[id].blank !== true))
+                .map(id => ({
+                  id: id === bot.sessionId ? 'primary' : id,
+                  title: id === bot.sessionId ? (bot.name || id) : (list.byId[id].displayTitle || id),
+                  sessionId: id,
+                  primary: id === bot.sessionId,
+                  active: (id === bot.sessionId) === (activeChatId === 'primary'),
+                  summary: list.byId[id],
+                }))
             rows.sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0)
               || ((b.summary && b.summary.updatedAt) || 0) - ((a.summary && a.summary.updatedAt) || 0))
             return rows
@@ -12598,6 +12744,7 @@ const DS_THEME_CSS = `
           const visibleGroups = groups.filter(group => q === '' || `${group.name} ${(group.messages || []).slice(-1).map(m => m.text).join(' ')}`.toLowerCase().includes(q))
 
           const activeTab = tabs.find(tb => tb.id === activeTabId) || null
+          const activeChatId = activeTab && activeTab.kind === 'bot' ? (activeTab.chatId || 'primary') : 'primary'
           const selection = !activeTab ? null
             : activeTab.kind === 'bot' ? { kind: 'bot', id: activeTab.refId }
               : activeTab.kind === 'screen' ? { kind: 'bot', id: activeTab.refId }
@@ -12623,8 +12770,12 @@ const DS_THEME_CSS = `
           const activeGroup = selection && selection.kind === 'group'
             ? groups.find(group => group.id === selection.id)
             : undefined
-          const activeSessionId = activeBot ? activeBot.sessionId : null
           const activeRows = activeBot ? sessionRowsOf(activeBot) : []
+          const activeChatRow = activeRows.find(row => row.id === activeChatId)
+          // A child chat reads its own Session; the primary reads bot.sessionId.
+          const activeSessionId = activeBot
+            ? (activeChatId === 'primary' ? activeBot.sessionId : (activeChatRow && activeChatRow.sessionId) || null)
+            : null
           // Human-interaction cards live in the conversation now, filtered to
           // whichever Bot/Group Room the user is currently looking at.
           const inScope = (entry) => {
@@ -12644,9 +12795,12 @@ const DS_THEME_CSS = `
           // 设置标签按 botId + module 区分：设置针对当前 Bot，不同 Bot 的设置互不串台。
           const tabKeyOf = (page) => page.kind === 'settings'
             ? `settings:${page.botId || 'all'}:${page.module || 'soul'}`
-            : `${page.kind}:${page.refId}`
+            : page.kind === 'bot'
+              ? `bot:${page.refId}:${page.chatId || 'primary'}`
+              : `${page.kind}:${page.refId}`
           const openPage = (page) => {
             setForm(null)
+            if (page.kind === 'bot') void loadChats(page.refId)
             const key = tabKeyOf(page)
             const existing = tabs.find(tb => tabKeyOf(tb) === key)
             if (existing) {
@@ -12682,7 +12836,14 @@ const DS_THEME_CSS = `
           }
           const tabTitleOf = (tab) => {
             if (!tab) return ''
-            if (tab.kind === 'bot') { const b = bots.find(x => x.id === tab.refId); return b ? b.name : tab.refId }
+            if (tab.kind === 'bot') {
+              const b = bots.find(x => x.id === tab.refId)
+              const base = b ? b.name : tab.refId
+              if (!tab.chatId || tab.chatId === 'primary') return base
+              const chats = chatsByBot[tab.refId] || []
+              const child = chats.find(c => c.id === tab.chatId)
+              return `${base} · ${child && child.title ? child.title : tab.chatId}`
+            }
             if (tab.kind === 'group') { const g = groups.find(x => x.id === tab.refId); return g ? g.name : tab.refId }
             if (tab.kind === 'screen') return `${tab.botName || tab.refId} · ${t('screen.tabLabel')}`
             if (tab.kind === 'settings') {
@@ -12691,7 +12852,7 @@ const DS_THEME_CSS = `
             }
             return t('pane.settings')
           }
-          const openBotEntry = (bot) => openPage({ kind: 'bot', refId: bot.id })
+          const openBotEntry = (bot, chatId = 'primary') => openPage({ kind: 'bot', refId: bot.id, chatId })
           const openGroupEntry = (group) => openPage({ kind: 'group', refId: group.id })
           const openSettingsView = (moduleKey = 'soul', targetBotId = '') => openPage({ kind: 'settings', module: moduleKey, botId: targetBotId || (activeBot && activeBot.id) || '' })
           const createGroup = async (draft) => {
@@ -12895,6 +13056,38 @@ const DS_THEME_CSS = `
                   onClick: toHarness,
                 }, t('foot.back'))))
 
+          const newChat = async (bot) => {
+            if (chatBusy) return
+            setChatBusy(true)
+            try {
+              const res = await hostCommand('chat.create', { botId: bot.id, title: '' })
+              await loadChats(bot.id)
+              if (res && res.chatId) openBotEntry(bot, res.chatId)
+            } finally { setChatBusy(false) }
+          }
+          const manageChat = async (bot, row, action) => {
+            if (chatBusy) return
+            setChatBusy(true)
+            try {
+              await hostCommand(action === 'archive' ? 'chat.archive' : 'chat.delete', {
+                botId: bot.id, chatId: row.id,
+              })
+              await loadChats(bot.id)
+              // Clearing the active chat rotates its Session; re-open to rebind.
+              if (row.id === activeChatId) {
+                const tab = tabs.find(tb => tb.id === activeTabId)
+                if (tab) setTabs(prev => prev.map(tb => tb.id === tab.id ? { ...tb, sessionEpoch: Date.now() } : tb))
+              }
+            } finally { setChatBusy(false) }
+          }
+          const removeArchive = async (bot, record) => {
+            try {
+              await hostCommand('chat.archive.delete', {
+                botId: bot.id, chatId: record.chatId || 'primary', stamp: record.stamp || '',
+              })
+              await loadChats(bot.id)
+            } catch (_error) { /* best effort */ }
+          }
           const detailBody = activeBot
             ? h(BotDetail, {
               bot: activeBot,
@@ -12904,8 +13097,13 @@ const DS_THEME_CSS = `
               routines: routines.filter(routine => routine.botId === activeBot.id),
               onCommand: hostCommand,
               brief: bots.length >= 2 ? h(BriefBox, { bots, onCommand: hostCommand }) : null,
-              onOpen: openBot,
-              onOpenSession: (id) => setSelection({ kind: 'bot', id: activeBot.id }),
+              onOpen: (bot) => openBotEntry(bot),
+              onOpenSession: (id) => openBotEntry(activeBot, id),
+              onNewChat: () => newChat(activeBot),
+              onManageChat: (row, action) => manageChat(activeBot, row, action),
+              onRemoveArchive: (record) => removeArchive(activeBot, record),
+              chatBusy,
+              archives: archivesByBot[activeBot.id] || [],
               onEdit: (bot) => setForm({ mode: 'edit', bot }),
               onDelete: deleteBot,
               onMigrate: (bot) => migrateBot(bot),
@@ -13033,11 +13231,12 @@ const DS_THEME_CSS = `
                 interactions: scopedInteractions,
                 onEdit: () => setForm({ mode: 'groupEdit', group: activeGroup }),
               })
-              : activeBot && activeSessionId
+              : activeBot
                 ? h('div', { className: 'bm-workspace' },
                   h(ChatPane, {
-                    key: activeSessionId,
+                    key: `${activeSessionId}:${activeChatId}:${activeTab && activeTab.sessionEpoch || 0}`,
                     sessionId: activeSessionId,
+                    chatId: activeChatId,
                     bot: activeBot,
                     models,
                     onReloadModels: (force) => { void loadModels(force) },
@@ -13082,7 +13281,7 @@ const DS_THEME_CSS = `
                       onPick: (bot) => openBotEntry(bot),
                     }))
 
-          const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || activeGroup || (activeBot && activeSessionId) || !activeTab)
+          const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || activeGroup || Boolean(activeBot) || !activeTab)
           return h('div', { className: 'bm-page bm-page-split' },
             h('style', null, CSS + DS_THEME_CSS),
             pane,
@@ -13220,6 +13419,8 @@ const DS_THEME_CSS = `
           const [error, setError] = useState('')
           const [toast, setToast] = useState('')
           const [downloadSource, setDownloadSource] = useState('mirror')
+          const [passwordInput, setPasswordInput] = useState('')
+          const [revealLink, setRevealLink] = useState(false)
           const toastTimer = useRef(null)
 
           const flash = (message) => {
@@ -13231,7 +13432,7 @@ const DS_THEME_CSS = `
 
           const syncRemoteError = (next) => {
             if (!next) return
-            if (next.appLink) {
+            if (next.appLink || next.connectLink) {
               setError('')
               return
             }
@@ -13317,6 +13518,39 @@ const DS_THEME_CSS = `
             }
           }
 
+          const setPassword = async () => {
+            const value = passwordInput.trim()
+            if (!value) { flash(t('remote.passwordPlaceholder')); return }
+            setError('')
+            setBusy(t('remote.passwordSetBtn'))
+            try {
+              const next = await hostCommand('remote.setPassword', { password: value })
+              setData(next)
+              setPasswordInput('')
+              setRevealLink(false)
+              flash(t('remote.passwordSaved'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const clearPassword = async () => {
+            setError('')
+            setBusy(t('remote.passwordClearBtn'))
+            try {
+              const next = await hostCommand('remote.setPassword', { password: '' })
+              setData(next)
+              setRevealLink(false)
+              flash(t('remote.passwordCleared'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
           const restart = async () => {
             setError('')
             setBusy(t('remote.restarting'))
@@ -13345,11 +13579,11 @@ const DS_THEME_CSS = `
             }
           }
 
+          const activeLink = (data && data.connectLink) || (data && data.appLink) || ''
           const copy = async () => {
-            const value = data && data.appLink
-            if (!value) return
+            if (!activeLink) return
             try {
-              await navigator.clipboard.writeText(value)
+              await navigator.clipboard.writeText(activeLink)
               flash(t('remote.copied'))
             } catch {
               flash(t('remote.copyFailed'))
@@ -13428,16 +13662,57 @@ const DS_THEME_CSS = `
                 onClick: downloadAndStart,
               }, t('remote.downloadAndStart'))))
 
-          const appPane = data && data.appLink
+          const hasConnect = Boolean(data && data.connectEnabled && data.connectLink)
+          const qrDataUrl = hasConnect ? data.connectQrDataUrl : (data && data.appQrDataUrl)
+          const qrError = hasConnect ? data.connectQrError : (data && data.appQrError)
+          const connectEnabled = Boolean(data && data.connectEnabled)
+          const linkLabel = hasConnect ? t('remote.selfHosted') : t('remote.appLabel')
+
+          // 连接卡片：二维码与链接默认打码，点「显示链接」才明文展示
+          const connectPane = (data && (hasConnect || data.appLink))
             ? h('div', { className: 'bm-remote-pane' },
-              h('div', { className: 'bm-remote-qr-wrap' },
-                data.appQrDataUrl
-                  ? h('img', { className: 'bm-remote-qr', src: data.appQrDataUrl, alt: 'QR' })
-                  : h('div', { className: 'bm-remote-empty' }, data.appQrError || t('remote.failed'))),
-              h('div', { className: 'bm-remote-hint' }, t('remote.appLabel')),
-              h('div', { className: 'bm-remote-link' }, data.appLink),
-              h('div', { className: 'bm-remote-hint' }, t('remote.appHint')))
-            : (needsCloudflared ? setupPane : h('div', { className: 'bm-remote-empty' }, emptyMessage))
+              hasConnect ? h('div', { className: 'bm-remote-hint' }, t('remote.selfHostedHint')) : null,
+              revealLink && qrDataUrl
+                ? h('div', { className: 'bm-remote-qr-wrap' },
+                  h('img', { className: 'bm-remote-qr', src: qrDataUrl, alt: 'QR' }))
+                : null,
+              revealLink && !qrDataUrl && qrError
+                ? h('div', { className: 'bm-remote-error' }, qrError)
+                : null,
+              h('div', { className: 'bm-remote-hint' }, linkLabel),
+              h('button', {
+                type: 'button', className: 'bm-remote-btn',
+                onClick: () => setRevealLink((v) => !v),
+              }, revealLink ? t('remote.hideLink') : t('remote.revealLink')),
+              hasConnect ? null : h('div', { className: 'bm-remote-hint' }, t('remote.appHint')))
+            : null
+
+          // 密码设置 / 修改模块：始终可见，随时可设置或更改
+          const passwordPane = h('div', { className: 'bm-remote-password-box' },
+            h('div', { className: 'bm-remote-hint' },
+              connectEnabled ? t('remote.passwordSet') : t('remote.passwordUnset')),
+            h('input', {
+              type: 'password',
+              className: 'bm-remote-input bm-remote-password-input',
+              value: passwordInput,
+              placeholder: t('remote.passwordPlaceholder'),
+              onInput: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
+              onChange: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
+              disabled: Boolean(busy),
+            }),
+            h('div', { className: 'bm-remote-password-actions' },
+              h('button', {
+                type: 'button', className: 'bm-remote-btn', 'data-primary': 'true',
+                onClick: setPassword, disabled: Boolean(busy) || !passwordInput.trim(),
+              }, t('remote.passwordSetBtn')),
+              connectEnabled
+                ? h('button', {
+                  type: 'button', className: 'bm-remote-btn', 'data-danger': 'true',
+                  onClick: clearPassword, disabled: Boolean(busy),
+                }, t('remote.passwordClearBtn'))
+                : null))
+
+          const appPane = connectPane || (needsCloudflared ? setupPane : h('div', { className: 'bm-remote-empty' }, emptyMessage))
 
           const dialog = h('div', {
             className: 'bm-modal-backdrop bm-remote-backdrop',
@@ -13452,20 +13727,21 @@ const DS_THEME_CSS = `
               h('div', { className: 'bm-remote-body' },
                 chips.length > 0 ? h('div', { className: 'bm-remote-meta' }, ...chips) : null,
                 appPane,
+                passwordPane,
                 busy ? h('div', { className: 'bm-remote-busy' }, busy) : null,
                 error ? h('div', { className: 'bm-remote-error' }, error) : null),
               h('div', { className: 'bm-remote-foot' },
                 h('button', {
                   type: 'button', className: 'bm-remote-btn', 'data-primary': 'true',
-                  onClick: copy, disabled: !(data && data.appLink),
-                }, t('remote.copyApp')),
+                  onClick: copy, disabled: !activeLink,
+                }, t(hasConnect ? 'remote.copy' : 'remote.copyApp')),
                 h('button', {
                   type: 'button',
                   className: 'bm-remote-btn',
-                  onClick: () => load(Boolean(data && data.running && (!data.healthy || !data.appLink))),
+                  onClick: () => load(Boolean(data && data.running && (!data.healthy || !activeLink))),
                   disabled: Boolean(busy),
                 }, t('remote.refresh')),
-                h('button', { type: 'button', className: 'bm-remote-btn', onClick: rotateApp, disabled: Boolean(busy) || !(data && data.appLink) }, t('remote.rotateApp')),
+                hasConnect ? null : h('button', { type: 'button', className: 'bm-remote-btn', onClick: rotateApp, disabled: Boolean(busy) || !(data && data.appLink) }, t('remote.rotateApp')),
                 data && data.running && !needsCloudflared
                   ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-primary': (!data.appLink ? 'true' : undefined), onClick: restart, disabled: Boolean(busy) }, t('remote.restart'))
                   : null,

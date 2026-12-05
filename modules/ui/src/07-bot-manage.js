@@ -360,19 +360,47 @@
 
         function SessionRow(props) {
           const t = useT()
+          const [confirming, setConfirming] = useState('')
           const summary = props.summary
           const time = summary && typeof summary.updatedAt === 'number'
             ? new Date(summary.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
             : ''
-          return h('button', {
-            type: 'button',
-            className: 'bm-srow',
-            'data-primary': props.primary === true,
-            onClick: props.onOpen,
+          const act = (kind) => {
+            const action = kind
+            setConfirming('')
+            Promise.resolve(props.onManage(props.chat, action)).catch(() => undefined)
+          }
+          return h('div', {
+            className: 'bm-srow-wrap',
+            'data-active': props.active === true ? 'true' : undefined,
           },
-            h('span', { className: 'bm-srow-dot', 'data-running': Boolean(summary && summary.running) }),
-            h('span', { className: 'bm-srow-title' }, props.title),
-            time ? h('span', { className: 'bm-srow-time' }, time) : null)
+            h('button', {
+              type: 'button',
+              className: 'bm-srow',
+              'data-primary': props.primary === true,
+              onClick: props.onOpen,
+            },
+              h('span', { className: 'bm-srow-dot', 'data-running': Boolean(summary && summary.running) }),
+              h('span', { className: 'bm-srow-title' }, props.title),
+              props.archived ? h('span', { className: 'bm-srow-tag' }, t('chat.archived')) : null,
+              time ? h('span', { className: 'bm-srow-time' }, time) : null),
+            confirming === ''
+              ? h('span', { className: 'bm-srow-ops' },
+                h('button', {
+                  type: 'button', className: 'bm-srow-op', title: t('chat.archive'),
+                  onClick: (e) => { e.stopPropagation(); setConfirming('archive') },
+                }, t('chat.archive')),
+                h('button', {
+                  type: 'button', className: 'bm-srow-op danger', title: t('chat.delete'),
+                  onClick: (e) => { e.stopPropagation(); setConfirming('delete') },
+                }, t('chat.delete')))
+              : h('span', { className: 'bm-srow-confirm' },
+                h('span', null, confirming === 'archive' ? t('chat.archiveConfirm') : t('chat.deleteConfirm')),
+                h('button', { type: 'button', className: 'bm-btn small', onClick: () => setConfirming('') }, t('card.cancel')),
+                h('button', {
+                  type: 'button', className: 'bm-btn small danger',
+                  onClick: () => act(confirming),
+                }, t('card.delete'))))
         }
 
         function RoutineSection(props) {
@@ -487,16 +515,42 @@
                   'data-state': vision === true ? 'yes' : vision === false ? 'no' : 'unknown',
                 }, vision === true ? t('form.visionYes') : vision === false ? t('form.visionNo') : t('form.visionUnknown')))),
             h('section', { className: 'bm-block' },
-              h('h3', null, t('detail.sessions')),
+              h('div', { className: 'bm-block-head' },
+                h('h3', null, t('detail.sessions')),
+                h('button', {
+                  type: 'button', className: 'bm-btn small', title: t('chat.new'),
+                  disabled: props.chatBusy === true,
+                  onClick: () => props.onNewChat && props.onNewChat(),
+                }, `+ ${t('chat.new')}`)),
+              h('p', { className: 'bm-muted bm-chat-hint' }, t('chat.keepMemory')),
               props.sessions.length === 0
                 ? h('p', { className: 'bm-muted' }, t('detail.noSessions'))
                 : h('div', { className: 'bm-slist' }, props.sessions.map(row => h(SessionRow, {
                   key: row.id,
+                  chat: row,
                   title: row.title,
                   summary: row.summary,
                   primary: row.primary,
+                  active: row.active,
+                  archived: row.archived,
                   onOpen: () => props.onOpenSession(row.id),
-                })))),
+                  onManage: props.onManageChat,
+                }))),
+              props.archives && props.archives.length > 0
+                ? h('div', { className: 'bm-archives' },
+                  h('h4', null, t('chat.archives')),
+                  h('div', { className: 'bm-slist' }, props.archives.map(row => h('div', {
+                    key: `${row.chatId}:${row.archivedAt || row.deletedAt}`,
+                    className: 'bm-srow bm-archive-row',
+                  },
+                    h('span', { className: 'bm-srow-dot' }),
+                    h('span', { className: 'bm-srow-title' },
+                      `${row.kind === 'delete' ? t('chat.deleted') : t('chat.archived')} · ${row.title || row.sessionId || ''}`),
+                    h('button', {
+                      type: 'button', className: 'bm-srow-op', title: t('chat.removeArchive'),
+                      onClick: () => props.onRemoveArchive && props.onRemoveArchive(row),
+                    }, '×')))))
+                : null),
             h(RoutineSection, {
               bot,
               routines: props.routines,

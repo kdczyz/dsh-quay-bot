@@ -137,6 +137,9 @@ export class Dispatcher {
     if (options.roomId) return `room:${options.roomId}:${botId}`
     // Isolated Routine runs get their own FIFO so they never wait behind (or block) the Bot's chat.
     if (this.#isIsolatedRoutine(options)) return `routine:${options.routineId}:${botId}`
+    if (typeof options.chatId === 'string' && options.chatId !== '' && options.chatId !== 'primary') {
+      return `chat:${botId}:${options.chatId}`
+    }
     return `bot:${botId}`
   }
 
@@ -343,6 +346,40 @@ export class Dispatcher {
 
     if (this.#isIsolatedRoutine(options)) {
       return this.#resolveRoutineAgent(bot, options, controller)
+    }
+
+    // A child chat slot owns its own Session, isolated from the primary chat.
+    // Reuse it when present; otherwise create one and persist its id into the slot.
+    const chatId = typeof options.chatId === 'string' && options.chatId !== '' && options.chatId !== 'primary'
+      ? options.chatId
+      : ''
+    if (chatId !== '') {
+      const slot = this.store.chat(bot.id, chatId)
+      if (!slot || slot.kind !== 'child') throw new Error('unknown chat')
+      if (slot.sessionId !== '') {
+        const resolved = await controller.resolveAgent(slot.sessionId)
+        if (resolved && resolved.agent) {
+          await this.#announce(resolved.agent, bot, { kind: 'chat', roomId: '', chatId })
+          return resolved.agent
+        }
+      }
+      const dir = await this.store.ensureBotDir(bot)
+      const created = await controller.create({ cwd: dir, title: `Chat: ${slot.title || chatId}` })
+      if (!created || typeof created.sessionId !== 'string') throw new Error('Chat session creation failed')
+      await this.store.mutate((state) => {
+        const stored = state.bots.find(item => item.id === bot.id)
+        const storedChat = stored?.chats?.find(c => c && c.id === chatId)
+        if (storedChat) {
+          storedChat.sessionId = created.sessionId
+          storedChat.updatedAt = new Date().toISOString()
+        }
+      })
+      const resolved = await controller.resolveAgent(created.sessionId)
+      if (resolved && resolved.agent) {
+        await this.#announce(resolved.agent, bot, { kind: 'chat', roomId: '', chatId })
+        return resolved.agent
+      }
+      throw new Error(resolved && resolved.error ? resolved.error.message : 'Chat session could not be resumed')
     }
 
     if (typeof bot.sessionId === 'string' && bot.sessionId !== '') {

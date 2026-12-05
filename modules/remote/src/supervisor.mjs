@@ -12,6 +12,7 @@ import { KeyRing, keyRingPath } from './keys.mjs'
 import { SessionStore } from './sessions.mjs'
 import { Upstream } from './upstream.mjs'
 import { createEdge } from './proxy.mjs'
+import { ConnectPassword } from './password.mjs'
 import { Tunnel } from './tunnel.mjs'
 import { ensureDir, httpRequest, writeJsonAtomic } from './util.mjs'
 
@@ -42,7 +43,13 @@ export async function startSupervisor({ config, logger, registerSignals = true }
   const upstreamReady = await upstream.waitReady({ timeoutMs: 20_000 })
   if (!upstreamReady) logger.warn('upstream not ready yet; relay will keep retrying', { log: config.upstream.log })
 
-  const edge = createEdge({ config, keys, sessions, upstream, logger })
+  const connectPassword = new ConnectPassword({
+    stateDir: config.stateDir,
+    configPassword: config.proxy?.connectPassword ?? null,
+    logger,
+  })
+
+  const edge = createEdge({ config, keys, sessions, upstream, logger, connectPassword })
   const address = await edge.listen()
   logger.info('relay listening', { address: `${address.address}:${String(address.port)}` })
 
@@ -65,6 +72,12 @@ export async function startSupervisor({ config, logger, registerSignals = true }
     runtime.tunnel = tunnel.status()
     // App 直连通道只在使用者显式开启时暴露；token 长期复用，避免已连接设备失效
     runtime.appLink = config.proxy.appBridge && runtime.publicUrl ? keys.appLink(runtime.publicUrl) : null
+    // 自托管扫码深链：隧道地址 + 连接密码，手机一扫自动填好，网关重启后 token 变化无感
+    const secret = connectPassword.plaintext()
+    runtime.connectLink = runtime.publicUrl && secret
+      ? `${String(runtime.publicUrl).replace(/\/+$/u, '')}/__dsh/connect?password=${encodeURIComponent(secret)}`
+      : null
+    runtime.connectEnabled = connectPassword.enabled()
     writeJsonAtomic(runtimePath, runtime)
     if (link) {
       writeFileSync(linkPath, `${link}\n`, { mode: 0o600 })
@@ -97,6 +110,20 @@ export async function startSupervisor({ config, logger, registerSignals = true }
 
   const syncKeyringChanges = ({ checkScheduled = false } = {}) => {
     keys.reload()
+    // 连接密码由 CLI 写入 0600 文件，校验实时读取；这里刷新缓存的扫码深链
+    const secret = connectPassword.plaintext()
+    const nextConnectLink = runtime.publicUrl && secret
+      ? `${String(runtime.publicUrl).replace(/\/+$/u, '')}/__dsh/connect?password=${encodeURIComponent(secret)}`
+      : null
+    const connectChanged = nextConnectLink !== runtime.connectLink || connectPassword.enabled() !== runtime.connectEnabled
+    if (connectChanged) {
+      runtime.connectLink = nextConnectLink
+      runtime.connectEnabled = connectPassword.enabled()
+      // 密码变更即吊销旧的 connect 会话，防止已泄露旧密码的会话继续可用
+      const revoked = edge.revokePlainSessions?.('connect') ?? 0
+      persist()
+      logger.info('connect password changed', { enabled: runtime.connectEnabled, revokedSessions: revoked })
+    }
     if (config.proxy.appBridge && runtime.publicUrl) {
       const appLink = keys.appLink(runtime.publicUrl)
       if (appLink !== runtime.appLink) {

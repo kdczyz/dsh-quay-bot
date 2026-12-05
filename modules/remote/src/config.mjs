@@ -15,6 +15,8 @@ export const DEFAULTS = Object.freeze({
     mode: 'quick',                 // quick | named | funnel | none
     /** 隧道传输协议：http2（默认，走 TCP 7844，最稳）| auto（QUIC 遇 VPN/TUN 拦截自动降级 HTTP/2）| quic */
     protocol: 'http2',
+    /** Cloudflare 边缘 IP 版本：默认 4（很多机器 IPv6 到 7844 不通）；可选 6 / auto */
+    edgeIpVersion: '4',
     hostname: null,
     tunnelToken: null,
     /** 可选：隧道重启前执行的命令，stdout 即最新 tunnel token（用于 token 自动续期） */
@@ -57,6 +59,11 @@ export const DEFAULTS = Object.freeze({
     legacyToken: false,
     /** App 直连通道：`?token=` 明文握手（Cloudflare 可见），供 Android 客户端扫码连接 */
     appBridge: true,
+    /**
+     * 自托管连接密码：手机端只需这个密码 + 隧道地址，relay 内部用实时 launch token 换会话。
+     * 未设置时禁用 /__dsh/connect（请改用 appLink 或设置密码）。
+     */
+    connectPassword: null,
     hostRewrite: true,
     publicUrl: null,
   },
@@ -113,6 +120,7 @@ function envOverrides(env) {
   put(['listen', 'port'], env.DSH_REMOTE_LISTEN_PORT, Number)
   put(['public', 'mode'], env.DSH_REMOTE_TUNNEL_MODE)
   put(['public', 'protocol'], env.DSH_REMOTE_TUNNEL_PROTOCOL)
+  put(['public', 'edgeIpVersion'], env.DSH_REMOTE_EDGE_IP_VERSION)
   put(['public', 'hostname'], env.DSH_REMOTE_PUBLIC_HOSTNAME)
   put(['public', 'tunnelToken'], env.DSH_REMOTE_TUNNEL_TOKEN)
   put(['public', 'refreshCommand'], env.DSH_REMOTE_TUNNEL_REFRESH_COMMAND)
@@ -124,6 +132,7 @@ function envOverrides(env) {
   put(['e2e', 'enabled'], env.DSH_REMOTE_E2E, (v) => v !== '0' && v !== 'false')
   put(['proxy', 'legacyToken'], env.DSH_REMOTE_LEGACY_TOKEN, (v) => v === '1' || v === 'true')
   put(['proxy', 'appBridge'], env.DSH_REMOTE_APP_BRIDGE, (v) => v !== '0' && v !== 'false')
+  put(['proxy', 'connectPassword'], env.DSH_REMOTE_CONNECT_PASSWORD)
   put(['gateway', 'host'], env.DSH_REMOTE_GATEWAY_HOST)
   put(['gateway', 'port'], env.DSH_REMOTE_GATEWAY_PORT, Number)
   put(['gateway', 'adminToken'], env.DSH_REMOTE_GATEWAY_TOKEN || env.BOTSCREEN_ADMIN_TOKEN)

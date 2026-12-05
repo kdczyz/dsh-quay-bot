@@ -64,6 +64,17 @@
           const [tabPickerOpen, setTabPickerOpen] = useState(false)
           const tabSeqRef = useRef(0)
           const didInitTabRef = useRef(false)
+          // Chat slots per Bot: primary + child chats, plus archive records.
+          const [chatsByBot, setChatsByBot] = useState({})
+          const [archivesByBot, setArchivesByBot] = useState({})
+          const [chatBusy, setChatBusy] = useState(false)
+          const loadChats = useCallback(async (botId) => {
+            try {
+              const payload = await hostRequest(`chats?botId=${encodeURIComponent(botId)}`)
+              setChatsByBot(prev => ({ ...prev, [botId]: payload.chats || [] }))
+              setArchivesByBot(prev => ({ ...prev, [botId]: payload.archives || [] }))
+            } catch (_error) { /* host older than chat slots */ }
+          }, [])
           const [query, setQuery] = useState('')
           const [railOpen, setRailOpen] = useState(true)
           const [paneCollapsed, setPaneCollapsed] = useState(() => {
@@ -286,28 +297,39 @@
 
           const sessionRowsOf = (bot) => {
             const roomSessions = hiddenRoomSessionIds()
-            const rows = (list.ids || [])
-              .filter(id => !roomSessions.has(id) && (id === bot.sessionId || (bot.dir && list.byId[id] && list.byId[id].cwd === bot.dir && list.byId[id].blank !== true)))
-              .map(id => ({
-                id,
-                title: list.byId[id] ? (list.byId[id].displayTitle || id) : id,
-                summary: list.byId[id],
-                primary: id === bot.sessionId,
+            const knownSessions = (list.ids || []).filter(id => !roomSessions.has(id))
+            // Prefer the persisted chat slots; fall back to the old session-list
+            // heuristic for Hosts that predate chat slots.
+            const slots = chatsByBot[bot.id]
+            const rows = Array.isArray(slots) && slots.length > 0
+              ? slots.map(slot => ({
+                id: slot.id,
+                title: slot.kind === 'primary' ? (bot.name || bot.sessionId || slot.id) : (slot.title || slot.id),
+                kind: slot.kind,
+                sessionId: slot.sessionId,
+                archived: slot.archived === true,
+                primary: slot.kind === 'primary',
+                active: slot.id === activeChatId,
+                summary: knownSessions.includes(slot.sessionId) && list.byId[slot.sessionId]
+                  ? list.byId[slot.sessionId]
+                  : {
+                    sessionId: slot.sessionId,
+                    displayTitle: slot.title || bot.name,
+                    cwd: bot.dir || '',
+                    updatedAt: bot.lastTurnAt ? Date.parse(bot.lastTurnAt) || 0 : 0,
+                    running: slot.id === 'primary' && bot.running === true,
+                  },
               }))
-            if (bot.sessionId && !rows.some(row => row.id === bot.sessionId)) {
-              rows.unshift({
-                id: bot.sessionId,
-                title: bot.name || bot.sessionId,
-                summary: {
-                  sessionId: bot.sessionId,
-                  displayTitle: bot.name || bot.sessionId,
-                  cwd: bot.dir || '',
-                  updatedAt: bot.lastTurnAt ? Date.parse(bot.lastTurnAt) || 0 : 0,
-                  running: bot.running === true,
-                },
-                primary: true,
-              })
-            }
+              : knownSessions
+                .filter(id => id === bot.sessionId || (bot.dir && list.byId[id] && list.byId[id].cwd === bot.dir && list.byId[id].blank !== true))
+                .map(id => ({
+                  id: id === bot.sessionId ? 'primary' : id,
+                  title: id === bot.sessionId ? (bot.name || id) : (list.byId[id].displayTitle || id),
+                  sessionId: id,
+                  primary: id === bot.sessionId,
+                  active: (id === bot.sessionId) === (activeChatId === 'primary'),
+                  summary: list.byId[id],
+                }))
             rows.sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0)
               || ((b.summary && b.summary.updatedAt) || 0) - ((a.summary && a.summary.updatedAt) || 0))
             return rows
@@ -318,6 +340,7 @@
           const visibleGroups = groups.filter(group => q === '' || `${group.name} ${(group.messages || []).slice(-1).map(m => m.text).join(' ')}`.toLowerCase().includes(q))
 
           const activeTab = tabs.find(tb => tb.id === activeTabId) || null
+          const activeChatId = activeTab && activeTab.kind === 'bot' ? (activeTab.chatId || 'primary') : 'primary'
           const selection = !activeTab ? null
             : activeTab.kind === 'bot' ? { kind: 'bot', id: activeTab.refId }
               : activeTab.kind === 'screen' ? { kind: 'bot', id: activeTab.refId }
@@ -343,8 +366,12 @@
           const activeGroup = selection && selection.kind === 'group'
             ? groups.find(group => group.id === selection.id)
             : undefined
-          const activeSessionId = activeBot ? activeBot.sessionId : null
           const activeRows = activeBot ? sessionRowsOf(activeBot) : []
+          const activeChatRow = activeRows.find(row => row.id === activeChatId)
+          // A child chat reads its own Session; the primary reads bot.sessionId.
+          const activeSessionId = activeBot
+            ? (activeChatId === 'primary' ? activeBot.sessionId : (activeChatRow && activeChatRow.sessionId) || null)
+            : null
           // Human-interaction cards live in the conversation now, filtered to
           // whichever Bot/Group Room the user is currently looking at.
           const inScope = (entry) => {
@@ -364,9 +391,12 @@
           // 设置标签按 botId + module 区分：设置针对当前 Bot，不同 Bot 的设置互不串台。
           const tabKeyOf = (page) => page.kind === 'settings'
             ? `settings:${page.botId || 'all'}:${page.module || 'soul'}`
-            : `${page.kind}:${page.refId}`
+            : page.kind === 'bot'
+              ? `bot:${page.refId}:${page.chatId || 'primary'}`
+              : `${page.kind}:${page.refId}`
           const openPage = (page) => {
             setForm(null)
+            if (page.kind === 'bot') void loadChats(page.refId)
             const key = tabKeyOf(page)
             const existing = tabs.find(tb => tabKeyOf(tb) === key)
             if (existing) {
@@ -402,7 +432,14 @@
           }
           const tabTitleOf = (tab) => {
             if (!tab) return ''
-            if (tab.kind === 'bot') { const b = bots.find(x => x.id === tab.refId); return b ? b.name : tab.refId }
+            if (tab.kind === 'bot') {
+              const b = bots.find(x => x.id === tab.refId)
+              const base = b ? b.name : tab.refId
+              if (!tab.chatId || tab.chatId === 'primary') return base
+              const chats = chatsByBot[tab.refId] || []
+              const child = chats.find(c => c.id === tab.chatId)
+              return `${base} · ${child && child.title ? child.title : tab.chatId}`
+            }
             if (tab.kind === 'group') { const g = groups.find(x => x.id === tab.refId); return g ? g.name : tab.refId }
             if (tab.kind === 'screen') return `${tab.botName || tab.refId} · ${t('screen.tabLabel')}`
             if (tab.kind === 'settings') {
@@ -411,7 +448,7 @@
             }
             return t('pane.settings')
           }
-          const openBotEntry = (bot) => openPage({ kind: 'bot', refId: bot.id })
+          const openBotEntry = (bot, chatId = 'primary') => openPage({ kind: 'bot', refId: bot.id, chatId })
           const openGroupEntry = (group) => openPage({ kind: 'group', refId: group.id })
           const openSettingsView = (moduleKey = 'soul', targetBotId = '') => openPage({ kind: 'settings', module: moduleKey, botId: targetBotId || (activeBot && activeBot.id) || '' })
           const createGroup = async (draft) => {
@@ -615,6 +652,38 @@
                   onClick: toHarness,
                 }, t('foot.back'))))
 
+          const newChat = async (bot) => {
+            if (chatBusy) return
+            setChatBusy(true)
+            try {
+              const res = await hostCommand('chat.create', { botId: bot.id, title: '' })
+              await loadChats(bot.id)
+              if (res && res.chatId) openBotEntry(bot, res.chatId)
+            } finally { setChatBusy(false) }
+          }
+          const manageChat = async (bot, row, action) => {
+            if (chatBusy) return
+            setChatBusy(true)
+            try {
+              await hostCommand(action === 'archive' ? 'chat.archive' : 'chat.delete', {
+                botId: bot.id, chatId: row.id,
+              })
+              await loadChats(bot.id)
+              // Clearing the active chat rotates its Session; re-open to rebind.
+              if (row.id === activeChatId) {
+                const tab = tabs.find(tb => tb.id === activeTabId)
+                if (tab) setTabs(prev => prev.map(tb => tb.id === tab.id ? { ...tb, sessionEpoch: Date.now() } : tb))
+              }
+            } finally { setChatBusy(false) }
+          }
+          const removeArchive = async (bot, record) => {
+            try {
+              await hostCommand('chat.archive.delete', {
+                botId: bot.id, chatId: record.chatId || 'primary', stamp: record.stamp || '',
+              })
+              await loadChats(bot.id)
+            } catch (_error) { /* best effort */ }
+          }
           const detailBody = activeBot
             ? h(BotDetail, {
               bot: activeBot,
@@ -624,8 +693,13 @@
               routines: routines.filter(routine => routine.botId === activeBot.id),
               onCommand: hostCommand,
               brief: bots.length >= 2 ? h(BriefBox, { bots, onCommand: hostCommand }) : null,
-              onOpen: openBot,
-              onOpenSession: (id) => setSelection({ kind: 'bot', id: activeBot.id }),
+              onOpen: (bot) => openBotEntry(bot),
+              onOpenSession: (id) => openBotEntry(activeBot, id),
+              onNewChat: () => newChat(activeBot),
+              onManageChat: (row, action) => manageChat(activeBot, row, action),
+              onRemoveArchive: (record) => removeArchive(activeBot, record),
+              chatBusy,
+              archives: archivesByBot[activeBot.id] || [],
               onEdit: (bot) => setForm({ mode: 'edit', bot }),
               onDelete: deleteBot,
               onMigrate: (bot) => migrateBot(bot),
@@ -753,11 +827,12 @@
                 interactions: scopedInteractions,
                 onEdit: () => setForm({ mode: 'groupEdit', group: activeGroup }),
               })
-              : activeBot && activeSessionId
+              : activeBot
                 ? h('div', { className: 'bm-workspace' },
                   h(ChatPane, {
-                    key: activeSessionId,
+                    key: `${activeSessionId}:${activeChatId}:${activeTab && activeTab.sessionEpoch || 0}`,
                     sessionId: activeSessionId,
+                    chatId: activeChatId,
                     bot: activeBot,
                     models,
                     onReloadModels: (force) => { void loadModels(force) },
@@ -802,7 +877,7 @@
                       onPick: (bot) => openBotEntry(bot),
                     }))
 
-          const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || activeGroup || (activeBot && activeSessionId) || !activeTab)
+          const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || activeGroup || Boolean(activeBot) || !activeTab)
           return h('div', { className: 'bm-page bm-page-split' },
             h('style', null, CSS + DS_THEME_CSS),
             pane,

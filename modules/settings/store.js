@@ -320,6 +320,9 @@ export class BotStore {
 
   get roomsRoot() { return join(this.root, 'rooms') }
 
+  /** Archived chat transcripts (per Bot/chat/snapshot), separate from memory. */
+  get archivesRoot() { return join(this.root, 'archives') }
+
   get memoryPluginsRoot() { return join(this.root, 'memory-plugins') }
 
   get memoryDataRoot() { return join(this.root, 'memory-data') }
@@ -527,6 +530,36 @@ export class BotStore {
     }
   }
 
+  /**
+   * Chat slots of one Bot: a permanent primary slot bound to `bot.sessionId`,
+   * plus any number of child chats. Only metadata lives here; message content
+   * stays in the DSH Session log and memory stays in the Bot's own files.
+   */
+  #normalizeChats(input, primarySessionId) {
+    const primary = {
+      id: 'primary',
+      kind: 'primary',
+      title: '',
+      sessionId: typeof primarySessionId === 'string' ? primarySessionId : '',
+      createdAt: new Date().toISOString(),
+      updatedAt: undefined,
+      archived: false,
+    }
+    const children = Array.isArray(input)
+      ? input.filter(chat => chat && typeof chat === 'object' && chat.kind === 'child' && typeof chat.id === 'string' && chat.id !== '')
+        .map(chat => ({
+          id: chat.id,
+          kind: 'child',
+          title: typeof chat.title === 'string' ? chat.title : '',
+          sessionId: typeof chat.sessionId === 'string' ? chat.sessionId : '',
+          createdAt: typeof chat.createdAt === 'string' ? chat.createdAt : new Date().toISOString(),
+          updatedAt: typeof chat.updatedAt === 'string' ? chat.updatedAt : undefined,
+          archived: chat.archived === true,
+        }))
+      : []
+    return [primary, ...children]
+  }
+
   #normalizeBot(bot) {
     const baseColor = typeof bot.color === 'string' && bot.color !== '' ? bot.color : '#4d6bfe'
     const fallbackAvatar = deterministicAvatar(bot.id, baseColor)
@@ -546,6 +579,7 @@ export class BotStore {
       order: Number.isFinite(bot.order) ? bot.order : 0,
       dir: typeof bot.dir === 'string' ? bot.dir : '',
       sessionId: typeof bot.sessionId === 'string' ? bot.sessionId : '',
+      chats: this.#normalizeChats(bot.chats, bot.sessionId),
       model: bot.model && typeof bot.model === 'object'
         ? {
           provider: typeof bot.model.provider === 'string' ? bot.model.provider : '',
@@ -762,6 +796,42 @@ export class BotStore {
 
   bot(id) { return this.#state.bots.find(bot => bot.id === id) }
 
+  /** Resolve a chat slot. The primary slot always reflects `bot.sessionId`. */
+  chat(botId, chatId) {
+    const bot = this.bot(botId)
+    if (!bot) return undefined
+    const chats = Array.isArray(bot.chats) && bot.chats.length > 0 ? bot.chats : this.#normalizeChats(bot.chats, bot.sessionId)
+    if (chatId === 'primary' || chatId === '' || chatId === undefined) {
+      return { ...chats.find(c => c && c.kind === 'primary'), id: 'primary', kind: 'primary', sessionId: bot.sessionId }
+    }
+    return chats.find(c => c && c.id === chatId)
+  }
+
+  /** The Session id backing one chat slot (empty when not yet created). */
+  chatSessionId(botId, chatId) {
+    const slot = this.chat(botId, chatId)
+    return slot && typeof slot.sessionId === 'string' ? slot.sessionId : ''
+  }
+
+  /** Chat slot summaries for the UI: primary first, newest child first. */
+  publicChats(botId) {
+    const bot = this.bot(botId)
+    if (!bot) return []
+    const chats = Array.isArray(bot.chats) && bot.chats.length > 0
+      ? bot.chats
+      : this.#normalizeChats(bot.chats, bot.sessionId)
+    const primary = {
+      id: 'primary', kind: 'primary', title: bot.name || bot.id,
+      sessionId: bot.sessionId, createdAt: bot.createdAt,
+      archived: false,
+    }
+    const children = chats
+      .filter(c => c && c.kind === 'child')
+      .map(c => ({ ...c }))
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    return [primary, ...children]
+  }
+
   botBySession(sessionId) {
     if (typeof sessionId !== 'string' || sessionId === '') return undefined
     return this.#state.bots.find(bot => bot.sessionId !== '' && bot.sessionId === sessionId)
@@ -778,10 +848,18 @@ export class BotStore {
     return undefined
   }
 
-  /** Resolve a Session belonging to either a Bot's primary chat or a hidden Group Room session. */
+  /** Resolve a Session belonging to a chat slot, a Bot's primary chat, a Group Room or a Routine. */
   botByAnySession(sessionId) {
     const primary = this.botBySession(sessionId)
     if (primary) return { bot: primary, kind: 'primary', roomId: '' }
+    // Child chat slots own isolated Sessions under their Bot.
+    for (const bot of this.#state.bots) {
+      for (const chat of (Array.isArray(bot.chats) ? bot.chats : [])) {
+        if (chat && chat.kind === 'child' && chat.sessionId === sessionId) {
+          return { bot, kind: 'chat', roomId: '', chatId: chat.id }
+        }
+      }
+    }
     const member = this.roomByMemberSession(sessionId)
     if (!member) {
       // Isolated Routine sessions (`fresh` per run, or one `named` session per task).
@@ -810,6 +888,9 @@ export class BotStore {
     const ids = new Set()
     for (const bot of this.#state.bots) {
       if (bot.sessionId) ids.add(bot.sessionId)
+      for (const chat of (Array.isArray(bot.chats) ? bot.chats : [])) {
+        if (chat && chat.kind === 'child' && chat.sessionId) ids.add(chat.sessionId)
+      }
     }
     for (const room of this.#state.rooms) {
       for (const sessionId of Object.values(room.memberSessions ?? {})) {

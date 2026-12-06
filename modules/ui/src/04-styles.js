@@ -82,9 +82,9 @@
  .bm-remote-cf-section { display: flex; flex-direction: column; gap: 8px; }
  .bm-remote-local-login { margin-top: 6px; padding-top: 10px; border-top: 0.5px dashed var(--dsw-alias-border-l2, #2a2a31); }
  .bm-remote-local-auth { padding-bottom: 10px; border-bottom: 1px solid var(--dsw-alias-border-l2, #2a2a31); }
- .bm-remote-login-url { font-size: 11px; line-height: 15px; word-break: break-all; padding: 8px 10px; border-radius: 10px;
-   background: var(--dsw-alias-bg-layer-0, #141419); border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31);
-   color: var(--dsw-alias-brand-primary, #4d6bfe); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 90px; overflow: auto; }
+ .bm-remote-login-url { font-size: 11.5px; line-height: 16px; word-break: break-all; padding: 8px 10px; border-radius: 10px;
+   background: var(--dsw-alias-bg-layer-1, #1d1d24); border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31);
+   color: var(--dsw-alias-label-primary, #e8e8ec); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 90px; overflow: auto; }
     `
 
     const CSS = `

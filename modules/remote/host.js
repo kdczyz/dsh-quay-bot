@@ -414,14 +414,87 @@ export class RemoteGateway {
     return DEFAULT_GATEWAY_URL
   }
 
-  /** 判断当前 home 是否启用中心 Worker 反向中转模式（默认开启；离线单测显式配置了 proxy.publicUrl 且无 gateway-identity 时除外）。 */
-  async #usesWorkerRelay() {
-    if (this.explicitGatewayUrl === null) return false
+  /**
+   * 判定当前远程连接模式：
+   * - 'worker'：长期使用（中心 Cloudflare Workers 固定中转，免 cloudflared）
+   * - 'quick' ：临时使用（Cloudflare Quick Tunnel 临时隧道）
+   * - 'offline'：离线测试模式（单测显式配置 public.mode=none + proxy.publicUrl 且无 gateway 配置）
+   */
+  async #resolveRemoteMode() {
+    if (this.explicitGatewayUrl === null) return 'quick'
+    const gwCfg = await readJson(this.gatewayConfigPath)
+    if (gwCfg?.mode === 'quick' || gwCfg?.mode === 'worker') return gwCfg.mode
     const identity = await readJson(this.gatewayIdentityPath)
-    if (identity?.hostId && identity?.secret) return true
+    if (identity?.hostId && identity?.secret) return 'worker'
     const cfg = await readJson(this.configPath)
-    if (cfg?.public?.mode === 'none' && cfg?.proxy?.publicUrl) return false
-    return true
+    if (cfg?.public?.mode === 'none' && cfg?.proxy?.publicUrl) return 'offline'
+    if (cfg?.public?.mode === 'quick') return 'quick'
+    const runtime = await readJson(this.runtimePath)
+    if (runtime?.tunnel?.mode === 'quick') return 'quick'
+    return 'worker'
+  }
+
+  /** 判断当前 home 是否启用中心 Worker 反向中转模式。 */
+  async #usesWorkerRelay() {
+    return (await this.#resolveRemoteMode()) === 'worker'
+  }
+
+  /** 切换远程模式：'quick'（临时使用，CF 临时隧道）或 'worker'（长期使用，中心 Workers 固定中转）。 */
+  async setMode({ mode, source } = {}) {
+    const normalized = mode === 'quick' ? 'quick' : (mode === 'worker' ? 'worker' : null)
+    if (!normalized) {
+      throw new Error('模式仅支持 quick（临时使用）或 worker（长期使用）')
+    }
+    const currentUrl = (await this.#effectiveGatewayUrl()) || DEFAULT_GATEWAY_URL
+    await atomicWriteFile(
+      this.gatewayConfigPath,
+      `${JSON.stringify({ mode: normalized, gatewayUrl: currentUrl, updatedAt: new Date().toISOString() }, null, 2)}\n`,
+      { mode: 0o600 },
+    )
+
+    // 同步更新本地 relay config.json 的 public.mode
+    await this.#ensureDefaultConfig().catch(() => {})
+    const cfg = (await readJson(this.configPath)) || {}
+    if (normalized === 'quick') {
+      await this.#stopGatewayAgent()
+      const nextCfg = {
+        ...cfg,
+        public: {
+          ...(cfg.public || {}),
+          mode: 'quick',
+          protocol: cfg.public?.protocol || 'http2',
+          edgeIpVersion: cfg.public?.edgeIpVersion || '4',
+          hostname: null,
+          tunnelToken: null,
+          refreshCommand: null,
+        },
+      }
+      await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 })
+      const cf = await this.detectCloudflared()
+      if (cf.needsDownload && !source) {
+        await this.down().catch(() => {})
+        return { ok: true, mode: 'quick', needsCloudflared: true, status: await this.status() }
+      }
+      const status = await this.up({ source, restart: true })
+      return { ok: true, mode: 'quick', status }
+    }
+
+    // normalized === 'worker'
+    const nextCfg = {
+      ...cfg,
+      public: {
+        ...(cfg.public || {}),
+        mode: 'none',
+        hostname: null,
+        tunnelToken: null,
+        refreshCommand: null,
+      },
+    }
+    await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 })
+    const runtime = await readJson(this.runtimePath)
+    const needRelayRestart = Boolean(runtime?.tunnel?.mode && runtime.tunnel.mode !== 'none')
+    const status = await this.up({ restart: needRelayRestart })
+    return { ok: true, mode: 'worker', status }
   }
 
   /** 读取或生成本机持久中转身份（hostId + secret，0600 落盘）。 */
@@ -707,11 +780,12 @@ export class RemoteGateway {
   }
 
   async detectCloudflared() {
-    if (await this.#usesWorkerRelay()) {
+    const remoteMode = await this.#resolveRemoteMode()
+    if (remoteMode === 'worker' || remoteMode === 'offline') {
       return { installed: true, path: null, needsDownload: false, source: null }
     }
     const cfg = await readJson(this.configPath)
-    if (!cfg || cfg?.public?.mode === 'none' || cfg?.public?.mode === 'funnel') {
+    if (cfg?.public?.mode === 'none' || cfg?.public?.mode === 'funnel') {
       return { installed: true, path: null, needsDownload: false, source: cfg?.public?.downloadSource || null }
     }
     const configured = cfg?.public?.cloudflared || 'cloudflared'
@@ -842,13 +916,13 @@ export class RemoteGateway {
     return false
   }
 
-  /** 设置自定义中转 Worker 地址（传空字符串恢复默认中心地址）。 */
+  /** 设置自定义中转 Worker 地址（传空字符串恢复默认中心地址，同时切入长期使用模式）。 */
   async gatewaySetUrl({ gatewayUrl } = {}) {
     const raw = String(gatewayUrl ?? '').trim()
     const nextUrl = raw ? normalizeGatewayUrl(raw) : DEFAULT_GATEWAY_URL
     await atomicWriteFile(
       this.gatewayConfigPath,
-      `${JSON.stringify({ gatewayUrl: nextUrl, updatedAt: new Date().toISOString() }, null, 2)}\n`,
+      `${JSON.stringify({ mode: 'worker', gatewayUrl: nextUrl, updatedAt: new Date().toISOString() }, null, 2)}\n`,
       { mode: 0o600 },
     )
     await this.ensureGatewayIdentity({ gatewayUrl: nextUrl })
@@ -938,12 +1012,14 @@ export class RemoteGateway {
     const port = runtime?.listen?.port ?? null
     const localHealthy = running && port ? await probe(`http://127.0.0.1:${port}/__dsh/health`) : false
 
+    const remoteMode = await this.#resolveRemoteMode()
+    const publicMode = remoteMode === 'worker' ? 'worker' : 'quick'
     const hasGatewayIdentity = Boolean(identity?.hostId && identity?.secret && identity?.gatewayUrl)
-    const workerRelayEnabled = await this.#usesWorkerRelay()
+    const workerRelayEnabled = remoteMode === 'worker'
     const configuredGatewayUrl = await this.#effectiveGatewayUrl()
 
-    // 分支 A：中心化 Cloudflare Worker 反向中转模式（主模式）
-    if (hasGatewayIdentity) {
+    // 分支 A：长期使用模式（中心化 Cloudflare Workers 固定中转）
+    if (workerRelayEnabled && hasGatewayIdentity) {
       const agentPid = agentMeta?.pid ?? null
       const agentAlive = Boolean(this.#inProcessAgent || (agentPid && isAlive(agentPid)))
       const agentState = !agentAlive
@@ -982,6 +1058,7 @@ export class RemoteGateway {
 
       const payload = {
         ok: true,
+        mode: 'worker',
         running,
         healthy: ready,
         localHealthy,
@@ -1053,6 +1130,7 @@ export class RemoteGateway {
 
     const payload = {
       ok: true,
+      mode: publicMode,
       running,
       healthy: health,
       localHealthy,

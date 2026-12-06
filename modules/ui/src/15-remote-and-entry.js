@@ -15,6 +15,7 @@
           const [busy, setBusy] = useState('')
           const [error, setError] = useState('')
           const [toast, setToast] = useState('')
+          const [downloadSource, setDownloadSource] = useState('mirror')
           const [passwordInput, setPasswordInput] = useState('')
           const [gatewayUrlInput, setGatewayUrlInput] = useState('')
           const [revealLink, setRevealLink] = useState(false)
@@ -36,6 +37,10 @@
               setError('')
               return
             }
+            if (next.mode === 'quick' && next.cloudflared && next.cloudflared.needsDownload) {
+              setError('')
+              return
+            }
             const errMsg = (next.gateway && next.gateway.lastError) || (next.tunnel && next.tunnel.lastError)
             if (errMsg) {
               setError(String(errMsg))
@@ -48,6 +53,9 @@
             if (next && next.gateway && next.gateway.gatewayUrl) {
               setGatewayUrlInput((prev) => prev || next.gateway.gatewayUrl)
             }
+            if (next && next.cloudflared && next.cloudflared.source) {
+              setDownloadSource(next.cloudflared.source === 'official' ? 'official' : 'mirror')
+            }
           }
 
           const load = async (ensure = false, { silent = false } = {}) => {
@@ -57,7 +65,9 @@
             }
             try {
               let next = await hostRequest('remote')
-              if (ensure && (!next || !next.running || !next.healthy || !next.appLink)) {
+              syncGatewayInput(next)
+              const needsDownload = Boolean(next && next.mode === 'quick' && next.cloudflared && next.cloudflared.needsDownload)
+              if (ensure && !needsDownload && (!next || !next.running || !next.healthy || !next.appLink)) {
                 setData(next)
                 next = await hostCommand('remote.up')
               }
@@ -74,17 +84,55 @@
           useEffect(() => { void load(true) }, [])
           useEffect(() => {
             if (!data || !data.running || data.healthy) return undefined
+            if (data.mode === 'quick' && data.cloudflared && data.cloudflared.needsDownload) return undefined
             const timer = window.setInterval(() => {
               void load(false, { silent: true })
             }, 2000)
             return () => window.clearInterval(timer)
-          }, [data && data.running, data && data.healthy])
+          }, [data && data.running, data && data.healthy, data && data.mode, data && data.cloudflared && data.cloudflared.needsDownload])
 
           useEffect(() => {
             const onKey = (event) => { if (event.key === 'Escape') onClose() }
             window.addEventListener('keydown', onKey)
             return () => window.removeEventListener('keydown', onKey)
           }, [onClose])
+
+          const switchMode = async (targetMode) => {
+            const currentMode = (data && data.mode) || 'worker'
+            if (targetMode === currentMode || busy) return
+            setError('')
+            setRevealLink(false)
+            setBusy(targetMode === 'quick' ? t('remote.modeSwitchingQuick') : t('remote.modeSwitchingWorker'))
+            try {
+              const res = await hostCommand('remote.setMode', { mode: targetMode })
+              const next = (res && res.status) || (await hostRequest('remote'))
+              setData(next)
+              syncGatewayInput(next)
+              syncRemoteError(next)
+              if (!(res && res.needsCloudflared)) {
+                flash(targetMode === 'quick' ? t('remote.modeSwitchedQuick') : t('remote.modeSwitchedWorker'))
+              }
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const downloadAndStart = async () => {
+            setError('')
+            setBusy(downloadSource === 'official' ? t('remote.downloadingOfficial') : t('remote.downloadingMirror'))
+            try {
+              const next = await hostCommand('remote.up', { source: downloadSource })
+              setData(next)
+              syncGatewayInput(next)
+              syncRemoteError(next)
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
 
           const rotateApp = async () => {
             setError('')
@@ -199,7 +247,12 @@
             }
           }
 
+          const currentMode = (data && data.mode) || 'worker'
+          const isQuick = currentMode === 'quick'
+          const isWorker = !isQuick
+          const needsCloudflared = Boolean(isQuick && data && data.cloudflared && data.cloudflared.needsDownload)
           const activeLink = (data && data.connectLink) || (data && data.appLink) || (data && data.link) || ''
+
           const copy = async () => {
             if (!activeLink) return
             try {
@@ -222,7 +275,7 @@
               chips.push(h('span', { className: 'bm-remote-chip', 'data-ok': data.healthy ? 'true' : 'false' },
                 data.healthy ? t('remote.healthy') : t('remote.unhealthy')))
             }
-            if (gw) {
+            if (isWorker && gw) {
               chips.push(h('span', {
                 className: 'bm-remote-chip',
                 'data-ok': gw.connected ? 'true' : (data.running ? 'false' : undefined),
@@ -230,11 +283,78 @@
               if (gw.hostId) {
                 chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.hostId')}: ${gw.hostId}`))
               }
+            } else if (isQuick && data.tunnel && data.tunnel.mode) {
+              const tunnelOk = data.tunnel.state === 'running' && Boolean(data.tunnel.url || data.publicUrl)
+              const protoPart = data.tunnel.protocol && data.tunnel.protocol !== 'auto' ? ` (${data.tunnel.protocol})` : ''
+              const retryPart = data.tunnel.restarts > 0 && !tunnelOk ? ` · #${data.tunnel.restarts}` : ''
+              chips.push(h('span', {
+                className: 'bm-remote-chip',
+                'data-ok': data.running ? (tunnelOk ? 'true' : 'false') : undefined,
+              }, `${t('remote.tunnel')}: quick${protoPart} · ${data.tunnel.state || '-'}${retryPart}`))
             }
             if (data.pid) chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.pid')}: ${data.pid}`))
           }
 
-          const isStopped = Boolean(data && !data.running && !busy)
+          // 双模式切换卡片：临时使用（Cloudflare 临时隧道） / 长期使用（中心 Workers 固定中转）
+          const modePane = h('div', { className: 'bm-remote-mode-wrap' },
+            h('div', { className: 'bm-remote-setup-title' }, t('remote.modeTitle')),
+            h('div', { className: 'bm-remote-mode-grid' },
+              h('button', {
+                type: 'button',
+                className: 'bm-remote-mode-card',
+                'data-selected': isQuick ? 'true' : 'false',
+                disabled: Boolean(busy),
+                onClick: () => { void switchMode('quick') },
+              },
+                h('div', { className: 'bm-remote-mode-head' },
+                  h('span', { className: 'bm-remote-mode-name' }, t('remote.modeQuick')),
+                  isQuick ? h('span', { className: 'bm-remote-mode-badge' }, t('remote.modeActive')) : null),
+                h('div', { className: 'bm-remote-mode-desc' }, t('remote.modeQuickDesc'))),
+              h('button', {
+                type: 'button',
+                className: 'bm-remote-mode-card',
+                'data-selected': isWorker ? 'true' : 'false',
+                disabled: Boolean(busy),
+                onClick: () => { void switchMode('worker') },
+              },
+                h('div', { className: 'bm-remote-mode-head' },
+                  h('span', { className: 'bm-remote-mode-name' }, t('remote.modeWorker')),
+                  isWorker ? h('span', { className: 'bm-remote-mode-badge' }, t('remote.modeActive')) : null),
+                h('div', { className: 'bm-remote-mode-desc' }, t('remote.modeWorkerDesc')))))
+
+          // 临时使用模块专属：首次下载 cloudflared 引导卡
+          const quickSetupPane = h('div', { className: 'bm-remote-setup' },
+            h('div', { className: 'bm-remote-setup-title' }, t('remote.setupTitle')),
+            h('div', { className: 'bm-remote-setup-desc' }, t('remote.setupDesc')),
+            h('div', { className: 'bm-remote-source-grid' },
+              h('button', {
+                type: 'button',
+                className: 'bm-remote-source-card',
+                'data-selected': downloadSource === 'mirror' ? 'true' : 'false',
+                disabled: Boolean(busy),
+                onClick: () => setDownloadSource('mirror'),
+              },
+                h('span', { className: 'bm-remote-source-name' }, t('remote.sourceMirror')),
+                h('span', { className: 'bm-remote-source-sub' }, t('remote.sourceMirrorDesc'))),
+              h('button', {
+                type: 'button',
+                className: 'bm-remote-source-card',
+                'data-selected': downloadSource === 'official' ? 'true' : 'false',
+                disabled: Boolean(busy),
+                onClick: () => setDownloadSource('official'),
+              },
+                h('span', { className: 'bm-remote-source-name' }, t('remote.sourceOfficial')),
+                h('span', { className: 'bm-remote-source-sub' }, t('remote.sourceOfficialDesc')))),
+            h('div', { className: 'bm-remote-setup-actions' },
+              h('button', {
+                type: 'button',
+                className: 'bm-remote-btn',
+                'data-primary': 'true',
+                disabled: Boolean(busy),
+                onClick: downloadAndStart,
+              }, t('remote.downloadAndStart'))))
+
+          const isStopped = Boolean(data && !data.running && !busy && !needsCloudflared)
           const emptyMessage = busy
             || (isStopped
               ? t('remote.stopped')
@@ -248,29 +368,31 @@
           const connectEnabled = Boolean(data && data.connectEnabled)
           const linkLabel = hasConnect ? t('remote.selfHosted') : t('remote.appLabel')
 
-          // 连接卡片：二维码与链接默认隐藏，点「显示二维码」才展示
-          const connectPane = (data && activeLink)
-            ? h('div', { className: 'bm-remote-pane' },
-              hasConnect ? h('div', { className: 'bm-remote-hint' }, t('remote.selfHostedHint')) : null,
-              revealLink && qrDataUrl
-                ? h('div', { className: 'bm-remote-qr-wrap' },
-                  h('img', { className: 'bm-remote-qr', src: qrDataUrl, alt: 'QR' }))
-                : null,
-              revealLink && !qrDataUrl && qrError
-                ? h('div', { className: 'bm-remote-error' }, qrError)
-                : null,
-              revealLink && data.publicUrl
-                ? h('div', { className: 'bm-remote-login-url' }, data.publicUrl)
-                : null,
-              h('div', { className: 'bm-remote-hint' }, linkLabel),
-              h('button', {
-                type: 'button', className: 'bm-remote-btn',
-                onClick: () => setRevealLink((v) => !v),
-              }, revealLink ? t('remote.hideLink') : t('remote.revealLink')),
-              hasConnect ? null : h('div', { className: 'bm-remote-hint' }, t('remote.appHint')))
-            : h('div', { className: 'bm-remote-empty' }, emptyMessage)
+          // 连接卡片：二维码与公网地址默认隐藏，点「显示二维码」展示（使用自适应主题的 .bm-remote-link）
+          const connectPane = needsCloudflared
+            ? quickSetupPane
+            : ((data && activeLink)
+              ? h('div', { className: 'bm-remote-pane' },
+                hasConnect ? h('div', { className: 'bm-remote-hint' }, t('remote.selfHostedHint')) : null,
+                revealLink && qrDataUrl
+                  ? h('div', { className: 'bm-remote-qr-wrap' },
+                    h('img', { className: 'bm-remote-qr', src: qrDataUrl, alt: 'QR' }))
+                  : null,
+                revealLink && !qrDataUrl && qrError
+                  ? h('div', { className: 'bm-remote-error' }, qrError)
+                  : null,
+                revealLink && data.publicUrl
+                  ? h('div', { className: 'bm-remote-link' }, data.publicUrl)
+                  : null,
+                h('div', { className: 'bm-remote-hint' }, linkLabel),
+                h('button', {
+                  type: 'button', className: 'bm-remote-btn',
+                  onClick: () => setRevealLink((v) => !v),
+                }, revealLink ? t('remote.hideLink') : t('remote.revealLink')),
+                hasConnect ? null : h('div', { className: 'bm-remote-hint' }, t('remote.appHint')))
+              : h('div', { className: 'bm-remote-empty' }, emptyMessage))
 
-          // 密码设置 / 修改模块
+          // 密码设置 / 修改模块（两模式共用）
           const passwordPane = h('div', { className: 'bm-remote-password-box' },
             h('div', { className: 'bm-remote-hint' },
               connectEnabled ? t('remote.passwordSet') : t('remote.passwordUnset')),
@@ -295,29 +417,31 @@
                 }, t('remote.passwordClearBtn'))
                 : null))
 
-          // 中心 Workers 中转设置（自定义地址 / 重置专属 Host ID）
-          const gatewayPane = h('div', { className: 'bm-remote-named-box' },
-            h('div', { className: 'bm-remote-cf-section' },
-              h('div', { className: 'bm-remote-setup-title' }, t('remote.gatewaySection')),
-              h('div', { className: 'bm-remote-hint' }, t('remote.gatewayHint')),
-              h('input', {
-                type: 'text',
-                className: 'bm-remote-input bm-remote-named-input',
-                value: gatewayUrlInput,
-                placeholder: (gw && gw.defaultGatewayUrl) || t('remote.gatewayUrlPlaceholder'),
-                onInput: (event) => setGatewayUrlInput(event.target.value ? event.target.value : ''),
-                onChange: (event) => setGatewayUrlInput(event.target.value ? event.target.value : ''),
-                disabled: Boolean(busy),
-              }),
-              h('div', { className: 'bm-remote-named-row' },
-                h('button', {
-                  type: 'button', className: 'bm-remote-btn',
-                  onClick: saveGatewayUrl, disabled: Boolean(busy),
-                }, t('remote.gatewaySaveBtn')),
-                h('button', {
-                  type: 'button', className: 'bm-remote-btn', 'data-danger': 'true',
-                  onClick: resetGateway, disabled: Boolean(busy),
-                }, t('remote.gatewayResetBtn')))))
+          // 长期使用模块专属：中心 Workers 固定中转配置（自定义地址 / 重置专属 Host ID）
+          const workerSettingsPane = isWorker
+            ? h('div', { className: 'bm-remote-named-box' },
+              h('div', { className: 'bm-remote-cf-section' },
+                h('div', { className: 'bm-remote-setup-title' }, t('remote.gatewaySection')),
+                h('div', { className: 'bm-remote-hint' }, t('remote.gatewayHint')),
+                h('input', {
+                  type: 'text',
+                  className: 'bm-remote-input bm-remote-named-input',
+                  value: gatewayUrlInput,
+                  placeholder: (gw && gw.defaultGatewayUrl) || t('remote.gatewayUrlPlaceholder'),
+                  onInput: (event) => setGatewayUrlInput(event.target.value ? event.target.value : ''),
+                  onChange: (event) => setGatewayUrlInput(event.target.value ? event.target.value : ''),
+                  disabled: Boolean(busy),
+                }),
+                h('div', { className: 'bm-remote-named-row' },
+                  h('button', {
+                    type: 'button', className: 'bm-remote-btn',
+                    onClick: saveGatewayUrl, disabled: Boolean(busy),
+                  }, t('remote.gatewaySaveBtn')),
+                  h('button', {
+                    type: 'button', className: 'bm-remote-btn', 'data-danger': 'true',
+                    onClick: resetGateway, disabled: Boolean(busy),
+                  }, t('remote.gatewayResetBtn')))))
+            : null
 
           const dialog = h('div', {
             className: 'bm-modal-backdrop bm-remote-backdrop',
@@ -331,9 +455,10 @@
                 h('button', { type: 'button', className: 'bm-remote-x', onClick: onClose, 'aria-label': t('remote.close') }, '×')),
               h('div', { className: 'bm-remote-body' },
                 chips.length > 0 ? h('div', { className: 'bm-remote-meta' }, ...chips) : null,
+                modePane,
                 connectPane,
                 passwordPane,
-                gatewayPane,
+                workerSettingsPane,
                 busy ? h('div', { className: 'bm-remote-busy' }, busy) : null,
                 error ? h('div', { className: 'bm-remote-error' }, error) : null),
               h('div', { className: 'bm-remote-foot' },
@@ -348,7 +473,7 @@
                   disabled: Boolean(busy),
                 }, t('remote.refresh')),
                 hasConnect ? null : h('button', { type: 'button', className: 'bm-remote-btn', onClick: rotateApp, disabled: Boolean(busy) || !(data && data.appLink) }, t('remote.rotateApp')),
-                data && data.running
+                data && data.running && !needsCloudflared
                   ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-primary': (!activeLink ? 'true' : undefined), onClick: restart, disabled: Boolean(busy) }, t('remote.restart'))
                   : null,
                 data && data.running
@@ -357,7 +482,7 @@
                     type: 'button',
                     className: 'bm-remote-btn',
                     'data-primary': 'true',
-                    onClick: () => load(true),
+                    onClick: () => (needsCloudflared ? downloadAndStart() : load(true)),
                     disabled: Boolean(busy),
                   }, t('remote.start')),
                 toast ? h('span', { className: 'bm-remote-toast' }, toast) : null)))

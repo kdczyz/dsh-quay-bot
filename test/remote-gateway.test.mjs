@@ -79,6 +79,19 @@ test('normalizeGatewayUrl 与 RemoteGateway 身份生成、自定义中转地址
     const saved = JSON.parse(readFileSync(join(home.dir, 'state', 'gateway-identity.json'), 'utf8'))
     assert.equal(saved.hostId, resetRes.hostId)
     assert.notEqual(saved.secret, id1.secret)
+
+    // 双模式隔离校验：gateway-config.json 切为 quick 时 status.mode 为 quick 且不暴露 worker 地址
+    const { writeFileSync } = await import('node:fs')
+    writeFileSync(join(home.dir, 'state', 'gateway-config.json'), JSON.stringify({ mode: 'quick', gatewayUrl: DEFAULT_GATEWAY_URL }))
+    const quickStatus = await gw.status({ qr: false })
+    assert.equal(quickStatus.mode, 'quick')
+    assert.equal(quickStatus.gateway, null)
+
+    // 切回 worker 模式时 status.mode 恢复为 worker 并携带 gateway 信息
+    writeFileSync(join(home.dir, 'state', 'gateway-config.json'), JSON.stringify({ mode: 'worker', gatewayUrl: DEFAULT_GATEWAY_URL }))
+    const workerStatus = await gw.status({ qr: false })
+    assert.equal(workerStatus.mode, 'worker')
+    assert.equal(workerStatus.gateway?.hostId, resetRes.hostId)
   } finally {
     home.cleanup()
   }

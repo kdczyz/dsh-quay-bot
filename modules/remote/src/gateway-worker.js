@@ -1,13 +1,14 @@
 /**
- * DSH Central Gateway Worker — 多用户隔离 Durable Object 反向 WebSocket 中转枢纽
+ * DSH Central Gateway Worker — 高性能多用户隔离 Durable Object 反向 WebSocket 中转枢纽
  *
- * 架构特性：
- *   1. 按 hostId 独立路由到各自 Durable Object（env.HUB.idFromName(hostId)），彻底隔离多用户流量与状态；
- *   2. /agent/<hostId> 强制 X-Agent-Secret 鉴权（首次绑定持久化 sha256 哈希，后续恒定时间校验），防劫持；
- *   3. 新合法 agent 上线自动踢除旧僵尸连接，配合 Hibernation Auto-Response（ping/pong）零成本保活；
- *   4. 全双工 HTTP（支持 Base64 分块与 SSE/流式 TransformStream）+ WebSocket（同时无损支持文本与二进制帧）；
- *   5. 完整保留多条 Set-Cookie 响应头，并在 /<hostId>/... 入口下发 dsh-auth-gw-host 路由 Cookie，
- *      让 DSH SPA 与移动端 App 的绝对路径（/api/*、/__dsh/*、/assets/*、/api/remote.mux）精准回源。
+ * 架构与性能优化：
+ *   1. 按 hostId 独立路由到各自 Durable Object（env.HUB.idFromName(hostId) + locationHint 就近锚定）；
+ *   2. /agent/<hostId> 强制 X-Agent-Secret 鉴权（SHA-256 落盘 + 恒定时间比对），新合法连接踢除旧僵尸；
+ *   3. 隧道支持零 Base64 二进制帧协议（[0x44][type][u16 metaLen][metaUTF8][rawBytes]），
+ *      彻底消除 33% Base64 膨胀与 V8 atob 逐字节拷贝，同时完全向后兼容 JSON 帧；
+ *   4. 支持 Agent 侧高速 gzip 预压缩透传（encodeBody: 'manual'），大幅压缩公网上行带宽；
+ *   5. 全双工 HTTP（64KB 分块 + TransformStream 流式）+ WebSocket（文本/二进制无损透传）；
+ *   6. Hibernation Auto-Response（ping/pong）零成本保活，完整保留多条 Set-Cookie。
  */
 
 const RESERVED_SEGMENTS = new Set([
@@ -27,16 +28,68 @@ const RESERVED_SEGMENTS = new Set([
 const HOST_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/
 const HOST_COOKIE_NAME = 'dsh-auth-gw-host'
 const LEGACY_HOST_COOKIE_NAME = 'dsh_gw_host'
-const REQ_CHUNK_BYTES = 384 * 1024
+const REQ_CHUNK_BYTES = 64 * 1024
 const FIRST_BYTE_TIMEOUT_MS = 45_000
 const STREAM_IDLE_TIMEOUT_MS = 120_000
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
+
+const BIN_MAGIC = 0x44 // 'D'
+const BIN_TYPE = {
+  REQ: 0x01,
+  REQ_CHUNK: 0x02,
+  RES: 0x11,
+  RES_CHUNK: 0x12,
+  WS_BIN: 0x21,
+}
 
 const INTERNAL_HEADERS = [
   'x-dsh-internal-host-id',
   'x-dsh-internal-strip-prefix',
   'x-dsh-internal-set-cookie',
 ]
+
+const TEXT_ENCODER = new TextEncoder()
+const TEXT_DECODER = new TextDecoder()
+
+export function encodeBinFrame(type, meta, payloadBytes) {
+  const metaBytes = TEXT_ENCODER.encode(JSON.stringify(meta))
+  const body = payloadBytes && payloadBytes.byteLength > 0 ? payloadBytes : null
+  const totalLen = 4 + metaBytes.byteLength + (body ? body.byteLength : 0)
+  const out = new Uint8Array(totalLen)
+  out[0] = BIN_MAGIC
+  out[1] = type
+  out[2] = (metaBytes.byteLength >> 8) & 0xff
+  out[3] = metaBytes.byteLength & 0xff
+  out.set(metaBytes, 4)
+  if (body) out.set(body, 4 + metaBytes.byteLength)
+  return out
+}
+
+export function decodeBinFrame(raw) {
+  const bytes = raw instanceof Uint8Array
+    ? raw
+    : (raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength))
+  if (bytes.byteLength < 4 || bytes[0] !== BIN_MAGIC) return null
+  const type = bytes[1]
+  const metaLen = (bytes[2] << 8) | bytes[3]
+  if (bytes.byteLength < 4 + metaLen) return null
+  let meta
+  try {
+    meta = JSON.parse(TEXT_DECODER.decode(bytes.subarray(4, 4 + metaLen)))
+  } catch {
+    return null
+  }
+  const payload = bytes.subarray(4 + metaLen)
+  return { type, meta, payload }
+}
+
+function resolveLocationHint(request) {
+  const continent = String(request.cf?.continent || '').toUpperCase()
+  if (continent === 'AS' || continent === 'OC') return 'apac'
+  if (continent === 'EU' || continent === 'AF') return 'weur'
+  if (continent === 'NA' || continent === 'SA') return 'wnam'
+  return 'apac'
+}
 
 function json(obj, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(obj), {
@@ -65,7 +118,7 @@ function isValidHostId(raw) {
   return true
 }
 
-/** 从子域名提取 hostId（仅在非 workers.dev 的自定义泛域名下启用，如 h0123456789abcdef.gw.example.com）。 */
+/** 从子域名提取 hostId（仅在非 workers.dev 的自定义泛域名下启用，如 h0123456789abcdef.mibaot.us.ci）。 */
 function hostIdFromSubdomain(hostname) {
   if (!hostname || hostname.endsWith('.workers.dev')) return null
   const firstLabel = hostname.split('.')[0] || ''
@@ -104,15 +157,6 @@ export function resolveInboundHost(request, url) {
   return null
 }
 
-function bytesToBase64(bytes) {
-  let binary = ''
-  const chunk = 0x8000
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk))
-  }
-  return btoa(binary)
-}
-
 function base64ToBytes(b64) {
   if (!b64) return new Uint8Array(0)
   const binary = atob(b64)
@@ -122,7 +166,7 @@ function base64ToBytes(b64) {
 }
 
 async function sha256Hex(text) {
-  const data = new TextEncoder().encode(String(text))
+  const data = TEXT_ENCODER.encode(String(text))
   const digest = await crypto.subtle.digest('SHA-256', data)
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
@@ -147,11 +191,13 @@ function sanitizeCloseCode(code) {
 
 function buildResponseHeaders(rawHeaders, { hostId, setHostCookie, isHttps }) {
   const headers = new Headers()
+  let hasContentEncoding = false
   if (rawHeaders && typeof rawHeaders === 'object') {
     for (const [key, value] of Object.entries(rawHeaders)) {
       if (value === undefined || value === null) continue
       const lower = key.toLowerCase()
       if (lower === 'transfer-encoding' || lower === 'connection' || lower === 'keep-alive') continue
+      if (lower === 'content-encoding') hasContentEncoding = true
       if (Array.isArray(value)) {
         for (const item of value) {
           if (item !== undefined && item !== null) headers.append(key, String(item))
@@ -168,7 +214,16 @@ function buildResponseHeaders(rawHeaders, { hostId, setHostCookie, isHttps }) {
       `${HOST_COOKIE_NAME}=${hostId}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secureAttr}`,
     )
   }
-  return headers
+  return { headers, hasContentEncoding }
+}
+
+function createWorkerResponse(body, status, rawHeaders, entry) {
+  const { headers, hasContentEncoding } = buildResponseHeaders(rawHeaders, entry)
+  const init = hasContentEncoding
+    ? { status, headers, encodeBody: 'manual' }
+    : { status, headers }
+  if (NULL_BODY_STATUSES.has(status)) return new Response(null, init)
+  return new Response(body, init)
 }
 
 function scrubForwardHeaders(request, url) {
@@ -186,7 +241,7 @@ function scrubForwardHeaders(request, url) {
 export class DshHub {
   constructor(state) {
     this.state = state
-    // Hibernation 零成本应用层心跳：agent 每 25s 发 "ping"，边缘直接回 "pong" 不唤醒 DO
+    // Hibernation 零成本应用层心跳：agent 每 20s 发 "ping"，边缘直接回 "pong" 不唤醒 DO
     try {
       if (typeof WebSocketRequestResponsePair === 'function' && typeof state.setWebSocketAutoResponse === 'function') {
         state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
@@ -230,8 +285,9 @@ export class DshHub {
       const pair = new WebSocketPair()
       const client = pair[0]
       const server = pair[1]
+      const protoVer = Number(request.headers.get('x-agent-proto') || '1')
       this.state.acceptWebSocket(server, ['agent'])
-      server.serializeAttachment({ role: 'agent', hostId, connectedAt: Date.now() })
+      server.serializeAttachment({ role: 'agent', hostId, protoVer, connectedAt: Date.now() })
       return new Response(null, { status: 101, webSocket: client })
     }
 
@@ -245,6 +301,9 @@ export class DshHub {
     if (!agent) {
       return json({ error: 'agent_offline', hostId }, 503)
     }
+
+    let agentProto = 1
+    try { agentProto = Number(agent.deserializeAttachment()?.protoVer || 1) } catch {}
 
     let upstreamPath = url.pathname
     if (stripHostPrefix && (upstreamPath === `/${hostId}` || upstreamPath.startsWith(`/${hostId}/`))) {
@@ -323,28 +382,47 @@ export class DshHub {
       this.pending.set(id, entry)
 
       try {
-        if (!bodyBytes || bodyBytes.length <= REQ_CHUNK_BYTES) {
-          agent.send(JSON.stringify({
-            type: 'req',
-            id,
-            method: request.method,
-            path: `${upstreamPath}${url.search}`,
-            headers: fwdHeaders,
-            bodyB64: bodyBytes && bodyBytes.length > 0 ? bytesToBase64(bodyBytes) : null,
-          }))
-        } else {
-          agent.send(JSON.stringify({
-            type: 'req-start',
-            id,
-            method: request.method,
-            path: `${upstreamPath}${url.search}`,
-            headers: fwdHeaders,
-          }))
-          for (let off = 0; off < bodyBytes.length; off += REQ_CHUNK_BYTES) {
-            const slice = bodyBytes.subarray(off, Math.min(off + REQ_CHUNK_BYTES, bodyBytes.length))
-            agent.send(JSON.stringify({ type: 'req-chunk', id, dataB64: bytesToBase64(slice) }))
+        const meta = {
+          id,
+          method: request.method,
+          path: `${upstreamPath}${url.search}`,
+          headers: fwdHeaders,
+        }
+        if (agentProto >= 2) {
+          // v2 二进制零 Base64 路径
+          if (!bodyBytes || bodyBytes.byteLength <= REQ_CHUNK_BYTES) {
+            agent.send(encodeBinFrame(BIN_TYPE.REQ, meta, bodyBytes))
+          } else {
+            agent.send(JSON.stringify({ type: 'req-start', ...meta }))
+            for (let off = 0; off < bodyBytes.byteLength; off += REQ_CHUNK_BYTES) {
+              const slice = bodyBytes.subarray(off, Math.min(off + REQ_CHUNK_BYTES, bodyBytes.byteLength))
+              agent.send(encodeBinFrame(BIN_TYPE.REQ_CHUNK, { id }, slice))
+            }
+            agent.send(JSON.stringify({ type: 'req-end', id }))
           }
-          agent.send(JSON.stringify({ type: 'req-end', id }))
+        } else {
+          // v1 兼容旧 Agent
+          const toB64 = (bytes) => {
+            let bin = ''
+            for (let i = 0; i < bytes.length; i += 0x8000) {
+              bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
+            }
+            return btoa(bin)
+          }
+          if (!bodyBytes || bodyBytes.length <= REQ_CHUNK_BYTES) {
+            agent.send(JSON.stringify({
+              type: 'req',
+              ...meta,
+              bodyB64: bodyBytes && bodyBytes.length > 0 ? toB64(bodyBytes) : null,
+            }))
+          } else {
+            agent.send(JSON.stringify({ type: 'req-start', ...meta }))
+            for (let off = 0; off < bodyBytes.length; off += REQ_CHUNK_BYTES) {
+              const slice = bodyBytes.subarray(off, Math.min(off + REQ_CHUNK_BYTES, bodyBytes.length))
+              agent.send(JSON.stringify({ type: 'req-chunk', id, dataB64: toB64(slice) }))
+            }
+            agent.send(JSON.stringify({ type: 'req-end', id }))
+          }
         }
       } catch (e) {
         clearTimeout(entry.timer)
@@ -375,7 +453,7 @@ export class DshHub {
     let att = {}
     try { att = ws.deserializeAttachment() || {} } catch {}
 
-    // 客户端 WS → agent WS（无损支持文本与二进制帧）
+    // 客户端 WS → agent WS（文本走 JSON，二进制走 v2 零 Base64 二进制帧）
     if (att.role === 'client') {
       const agent = this.#findAgentWs()
       if (!agent) {
@@ -389,55 +467,93 @@ export class DshHub {
           const bytes = raw instanceof ArrayBuffer
             ? new Uint8Array(raw)
             : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
-          agent.send(JSON.stringify({ type: 'ws-frame', id: att.bridgeId, bin: true, data: bytesToBase64(bytes) }))
+          let agentProto = 1
+          try { agentProto = Number(agent.deserializeAttachment()?.protoVer || 1) } catch {}
+          if (agentProto >= 2) {
+            agent.send(encodeBinFrame(BIN_TYPE.WS_BIN, { id: att.bridgeId }, bytes))
+          } else {
+            let bin = ''
+            for (let i = 0; i < bytes.length; i += 0x8000) {
+              bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
+            }
+            agent.send(JSON.stringify({ type: 'ws-frame', id: att.bridgeId, bin: true, data: btoa(bin) }))
+          }
         }
       } catch {}
       return
     }
 
-    // agent WS → 客户端（控制帧 / HTTP 响应 / WS 下行帧）
-    if (typeof raw !== 'string') return
+    // agent WS → 客户端：v2 二进制快路径（零 Base64 / 零拷贝）
+    if (typeof raw !== 'string') {
+      const frame = decodeBinFrame(raw)
+      if (!frame) return
+      const { type, meta, payload } = frame
+      if (type === BIN_TYPE.RES && meta?.id) {
+        const entry = this.pending.get(meta.id)
+        if (!entry) return
+        clearTimeout(entry.timer)
+        this.pending.delete(meta.id)
+        const status = Number(meta.status) || 200
+        entry.resolve(createWorkerResponse(payload, status, meta.headers, entry))
+        return
+      }
+      if (type === BIN_TYPE.RES_CHUNK && meta?.id) {
+        const entry = this.pending.get(meta.id)
+        if (!entry || !entry.writer) return
+        entry.armTimer(STREAM_IDLE_TIMEOUT_MS)
+        if (payload.byteLength > 0) {
+          // 复制独立 view 避免底层 buffer 复用风险
+          const copy = new Uint8Array(payload)
+          entry.writer.write(copy).catch(() => {
+            clearTimeout(entry.timer)
+            this.pending.delete(meta.id)
+          })
+        }
+        return
+      }
+      if (type === BIN_TYPE.WS_BIN && meta?.id) {
+        const client = this.#findClientWs(meta.id)
+        if (client) {
+          try { client.send(payload) } catch {}
+        }
+        return
+      }
+      return
+    }
+
+    // agent WS → 客户端：文本 JSON 控制帧（兼容 v1）
     let msg
     try { msg = JSON.parse(raw) } catch { return }
 
-    // 1) 单帧完整 HTTP 响应
     if (msg.type === 'res' && msg.id) {
       const entry = this.pending.get(msg.id)
       if (!entry) return
       clearTimeout(entry.timer)
       this.pending.delete(msg.id)
       const status = Number(msg.status) || 200
-      const headers = buildResponseHeaders(msg.headers, entry)
-      if (NULL_BODY_STATUSES.has(status)) {
-        entry.resolve(new Response(null, { status, headers }))
-      } else {
-        const body = msg.bodyB64 ? base64ToBytes(msg.bodyB64) : (msg.body ? new Uint8Array(msg.body) : new Uint8Array(0))
-        entry.resolve(new Response(body, { status, headers }))
-      }
+      const body = msg.bodyB64 ? base64ToBytes(msg.bodyB64) : (msg.body ? new Uint8Array(msg.body) : new Uint8Array(0))
+      entry.resolve(createWorkerResponse(body, status, msg.headers, entry))
       return
     }
 
-    // 2) 流式/分块 HTTP 响应开始
     if (msg.type === 'res-start' && msg.id) {
       const entry = this.pending.get(msg.id)
       if (!entry || entry.started) return
       entry.started = true
       const status = Number(msg.status) || 200
-      const headers = buildResponseHeaders(msg.headers, entry)
       if (NULL_BODY_STATUSES.has(status)) {
         clearTimeout(entry.timer)
         this.pending.delete(msg.id)
-        entry.resolve(new Response(null, { status, headers }))
+        entry.resolve(createWorkerResponse(null, status, msg.headers, entry))
         return
       }
       const { readable, writable } = new TransformStream()
       entry.writer = writable.getWriter()
       entry.armTimer(STREAM_IDLE_TIMEOUT_MS)
-      entry.resolve(new Response(readable, { status, headers }))
+      entry.resolve(createWorkerResponse(readable, status, msg.headers, entry))
       return
     }
 
-    // 3) 流式/分块 HTTP 响应数据块
     if (msg.type === 'res-chunk' && msg.id) {
       const entry = this.pending.get(msg.id)
       if (!entry || !entry.writer) return
@@ -452,7 +568,6 @@ export class DshHub {
       return
     }
 
-    // 4) 流式/分块 HTTP 响应结束
     if (msg.type === 'res-end' && msg.id) {
       const entry = this.pending.get(msg.id)
       if (!entry) return
@@ -465,7 +580,6 @@ export class DshHub {
       return
     }
 
-    // 5) 下行 WebSocket 帧（文本 / 二进制）
     if (msg.type === 'ws-frame' && msg.id) {
       const client = this.#findClientWs(msg.id)
       if (client) {
@@ -477,7 +591,6 @@ export class DshHub {
       return
     }
 
-    // 6) 下行 WebSocket 关闭
     if (msg.type === 'ws-close' && msg.id) {
       const client = this.#findClientWs(msg.id)
       if (client) {
@@ -507,7 +620,6 @@ export class DshHub {
       return
     }
 
-    // agent 断开：清理归属该 agent 的所有 pending HTTP；若无其他存活 agent 则断开客户端 WS
     for (const [id, entry] of this.pending.entries()) {
       if (entry.sock === ws) {
         clearTimeout(entry.timer)
@@ -541,13 +653,15 @@ export default {
       return new Response('ok', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
     }
 
-    // 本机 agent 反向连接：每个 hostId 独占一个 Durable Object
+    const locationHint = resolveLocationHint(request)
+
+    // 本机 agent 反向连接：每个 hostId 独占一个 Durable Object，就近锚定区域
     if (url.pathname.startsWith('/agent/')) {
       let hostId = ''
       try { hostId = decodeURIComponent(url.pathname.slice('/agent/'.length)) } catch {}
       hostId = hostId.slice(0, 64)
       if (!isValidHostId(hostId)) return json({ error: 'bad_host_id' }, 400)
-      const stub = env.HUB.get(env.HUB.idFromName(hostId))
+      const stub = env.HUB.get(env.HUB.idFromName(hostId), { locationHint })
       return stub.fetch(request)
     }
 
@@ -577,7 +691,7 @@ export default {
     headers.set('x-dsh-internal-set-cookie', resolved.setHostCookie ? '1' : '0')
 
     const forwarded = new Request(request, { headers })
-    const stub = env.HUB.get(env.HUB.idFromName(resolved.hostId))
+    const stub = env.HUB.get(env.HUB.idFromName(resolved.hostId), { locationHint })
     return stub.fetch(forwarded)
   },
 }

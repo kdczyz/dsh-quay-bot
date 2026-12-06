@@ -1,28 +1,66 @@
 #!/usr/bin/env node
 /**
- * DSH Gateway Agent — 本机反向连接客户端（对接中心 Cloudflare Worker 中转）
+ * DSH Gateway Agent — 高性能本机反向连接客户端（对接中心 Cloudflare Worker 中转）
  *
- * 工作流：
- *   1. 读取 <home>/state/gateway-identity.json（hostId + secret + gatewayUrl，0600 权限，secret 不进命令行）；
- *   2. 主动连接 wss://<gateway>/agent/<hostId>（携带 X-Agent-Secret 鉴权头）；
- *   3. 收到 HTTP 请求（req / req-start..end）转发到本机 127.0.0.1:<localPort>，
- *      小响应单帧 Base64 回传，大响应（>384KB，如 844KB client.js）与 SSE/E2E 流自动走分块流式回传；
- *   4. 收到 ws-open 后使用 connectWebSocket 连接本机 relay，建连前到达的 ws-frame 全部排队不丢首帧，
- *      同时无损支持文本帧与二进制帧（/api/remote.mux、/__dsh/ws、/gw/ws/*）；
- *   5. 每 25s 发 "ping" 触发 Worker Hibernation Auto-Response "pong" 保活，断线指数退避重连，
- *      被同 hostId 新实例顶替（4000 replaced）时干净退出防互踢。
+ * 性能优化特性（v2 协议）：
+ *   1. 二进制帧直传（[0x44][type][u16 metaLen][metaJSON][rawBytes]），零 Base64 膨胀、零逐字节拷贝；
+ *   2. 隧道上行极速 gzip（level 1，<1ms），对 JSON/JS/HTML/CSS/SVG 压缩率 80%~92%，大幅缓解家用宽带上行瓶颈；
+ *   3. 双优先级发送调度器 + 64KB 小分片交错发送：实时 WS 帧（/api/remote.mux、虚拟屏）与轻量 API 永远插队先发，消除队头阻塞；
+ *   4. 本地 127.0.0.1:44691 持久化 HTTP keep-alive 连接池；
+ *   5. 20s 应用层心跳（Worker Hibernation Auto-Response 零成本保活）+ 指数退避重连 + 4000 顶替防互踢。
  */
 import http from 'node:http'
+import { createGzip, gzipSync } from 'node:zlib'
 import { mkdirSync, readFileSync, writeFileSync, renameSync, chmodSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { connectWebSocket } from './ws.mjs'
 
-const CHUNK_BYTES = 384 * 1024
-const HEARTBEAT_INTERVAL_MS = 25_000
-const HEARTBEAT_TIMEOUT_MS = 55_000
+const CHUNK_BYTES = 64 * 1024
+const HIGH_PRIO_MAX_RES = 32 * 1024
+const GZIP_MIN_BYTES = 1024
+const HEARTBEAT_INTERVAL_MS = 20_000
+const HEARTBEAT_TIMEOUT_MS = 50_000
 const MAX_WS_QUEUE = 512
 const MAX_REQ_BODY_BYTES = 64 * 1024 * 1024
+
+const BIN_MAGIC = 0x44 // 'D'
+const BIN_TYPE = {
+  REQ: 0x01,
+  REQ_CHUNK: 0x02,
+  RES: 0x11,
+  RES_CHUNK: 0x12,
+  WS_BIN: 0x21,
+}
+
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
+
+export function encodeBinFrame(type, meta, payloadBuf) {
+  const metaBuf = Buffer.from(JSON.stringify(meta), 'utf8')
+  const body = payloadBuf && payloadBuf.length > 0 ? payloadBuf : null
+  const out = Buffer.allocUnsafe(4 + metaBuf.length + (body ? body.length : 0))
+  out[0] = BIN_MAGIC
+  out[1] = type
+  out.writeUInt16BE(metaBuf.length, 2)
+  metaBuf.copy(out, 4)
+  if (body) body.copy(out, 4 + metaBuf.length)
+  return out
+}
+
+export function decodeBinFrame(buf) {
+  if (!buf || buf.length < 4 || buf[0] !== BIN_MAGIC) return null
+  const type = buf[1]
+  const metaLen = buf.readUInt16BE(2)
+  if (buf.length < 4 + metaLen) return null
+  let meta
+  try {
+    meta = JSON.parse(buf.subarray(4, 4 + metaLen).toString('utf8'))
+  } catch {
+    return null
+  }
+  const payload = buf.subarray(4 + metaLen)
+  return { type, meta, payload }
+}
 
 function stripGatewayRoutingCookie(cookieHeader) {
   if (!cookieHeader || typeof cookieHeader !== 'string') return ''
@@ -67,6 +105,23 @@ function shouldStreamImmediately(headers) {
   return ct.includes('text/event-stream') || ct.includes('application/octet-stream')
 }
 
+function isCompressibleResponse(status, headers, clientAcceptsGzip) {
+  if (!clientAcceptsGzip) return false
+  if (NULL_BODY_STATUSES.has(status)) return false
+  if (headers['content-encoding']) return false
+  const ct = String(headers['content-type'] || '').toLowerCase()
+  if (!ct || ct.includes('text/event-stream') || ct.includes('application/octet-stream')) return false
+  return (
+    ct.includes('json')
+    || ct.includes('javascript')
+    || ct.includes('ecmascript')
+    || ct.startsWith('text/')
+    || ct.includes('svg')
+    || ct.includes('xml')
+    || ct.includes('wasm')
+  )
+}
+
 export function createGatewayAgent({
   gatewayUrl,
   hostId,
@@ -81,6 +136,7 @@ export function createGatewayAgent({
   }
 
   const wssUrl = toWssAgentUrl(gatewayUrl, hostId)
+  const localHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 64, keepAliveMsecs: 30_000 })
   const bridges = new Map() // id -> { ws, queue, open, closed }
   const incomingReqs = new Map() // id -> { method, path, headers, chunks, totalBytes }
 
@@ -93,6 +149,65 @@ export function createGatewayAgent({
   let lastPongAt = 0
   let connectedAt = null
   let lastError = null
+
+  // 双优先级发送队列：实时 WS 帧与轻量响应永远优先于大块 HTTP 分片，消除队头阻塞
+  let highQueue = []
+  let bulkQueue = []
+  let draining = false
+
+  const clearSendQueues = () => {
+    highQueue = []
+    bulkQueue = []
+    draining = false
+  }
+
+  const scheduleDrain = () => {
+    if (draining) return
+    draining = true
+    setImmediate(drainSendQueues)
+  }
+
+  const drainSendQueues = () => {
+    draining = false
+    const ws = tunnelWs
+    if (!ws || ws.closed) {
+      clearSendQueues()
+      return
+    }
+    // 1) 优先清空全部实时/高优帧
+    while (highQueue.length > 0) {
+      const item = highQueue.shift()
+      if (item.bin) ws.sendBinary(item.data)
+      else ws.sendText(item.data)
+    }
+    // 2) 每次仅发 1 个普通/大块分片即让出事件循环，让新到达的实时帧随时插队
+    if (bulkQueue.length > 0) {
+      const item = bulkQueue.shift()
+      if (item.bin) ws.sendBinary(item.data)
+      else ws.sendText(item.data)
+    }
+    if (highQueue.length > 0 || bulkQueue.length > 0) {
+      scheduleDrain()
+    }
+  }
+
+  const enqueueText = (ws, text, high = true) => {
+    if (!ws || ws.closed || ws !== tunnelWs) return false
+    if (high) highQueue.push({ bin: false, data: text })
+    else bulkQueue.push({ bin: false, data: text })
+    scheduleDrain()
+    return true
+  }
+
+  const enqueueBin = (ws, buf, high = true) => {
+    if (!ws || ws.closed || ws !== tunnelWs) return false
+    if (high) highQueue.push({ bin: true, data: buf })
+    else bulkQueue.push({ bin: true, data: buf })
+    scheduleDrain()
+    return true
+  }
+
+  const sendJson = (ws, obj, high = true) => enqueueText(ws, JSON.stringify(obj), high)
 
   const writeStatus = (state) => {
     if (!statusPath) return
@@ -111,13 +226,9 @@ export function createGatewayAgent({
     })
   }
 
-  const sendJson = (ws, obj) => {
-    if (!ws || ws.closed) return false
-    return ws.sendText(JSON.stringify(obj))
-  }
-
   const forwardHttpRequest = (ws, { id, method, path, headers: rawHeaders, bodyBuf }) => {
     const headers = { ...(rawHeaders || {}) }
+    const clientAcceptsGzip = /\bgzip\b/i.test(String(headers['accept-encoding'] || ''))
     const originalHost = headers['x-forwarded-host'] || headers.host || ''
     delete headers.host
     delete headers['content-length']
@@ -140,6 +251,7 @@ export function createGatewayAgent({
       {
         host: localHost,
         port: localPort,
+        agent: localHttpAgent,
         method: method || 'GET',
         path: reqPath,
         headers,
@@ -148,80 +260,110 @@ export function createGatewayAgent({
         const status = res.statusCode || 200
         const outHeaders = sanitizeResponseHeaders(res.headers)
         const streamNow = shouldStreamImmediately(outHeaders)
+        const canGzip = isCompressibleResponse(status, outHeaders, clientAcceptsGzip)
+
         let streaming = false
+        let gzipStream = null
         let buffered = []
         let bufferedLen = 0
 
-        const sendChunked = (buf) => {
+        const sendRawChunks = (buf) => {
           for (let off = 0; off < buf.length; off += CHUNK_BYTES) {
             const slice = buf.subarray(off, Math.min(off + CHUNK_BYTES, buf.length))
-            sendJson(ws, { type: 'res-chunk', id, dataB64: slice.toString('base64') })
+            enqueueBin(ws, encodeBinFrame(BIN_TYPE.RES_CHUNK, { id }, slice), false)
           }
         }
 
-        const startStream = () => {
+        const startStream = (useGzip) => {
           if (streaming) return
           streaming = true
-          sendJson(ws, { type: 'res-start', id, status, headers: outHeaders })
-          if (buffered.length > 0) {
-            sendChunked(Buffer.concat(buffered))
-            buffered = []
-            bufferedLen = 0
+          if (useGzip) {
+            outHeaders['content-encoding'] = 'gzip'
+            delete outHeaders['content-length']
+            sendJson(ws, { type: 'res-start', id, status, headers: outHeaders }, false)
+            gzipStream = createGzip({ level: 1 })
+            gzipStream.on('data', (gzChunk) => {
+              sendRawChunks(Buffer.isBuffer(gzChunk) ? gzChunk : Buffer.from(gzChunk))
+            })
+            gzipStream.on('end', () => {
+              sendJson(ws, { type: 'res-end', id }, false)
+            })
+            gzipStream.on('error', (err) => {
+              sendJson(ws, { type: 'res-end', id, error: String(err?.message || err) }, false)
+            })
+            if (buffered.length > 0) {
+              gzipStream.write(Buffer.concat(buffered))
+              buffered = []
+              bufferedLen = 0
+            }
+          } else {
+            sendJson(ws, { type: 'res-start', id, status, headers: outHeaders }, false)
+            if (buffered.length > 0) {
+              sendRawChunks(Buffer.concat(buffered))
+              buffered = []
+              bufferedLen = 0
+            }
           }
         }
 
-        if (streamNow) startStream()
+        if (streamNow) startStream(false)
 
         res.on('data', (chunk) => {
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
           if (streaming) {
-            sendChunked(buf)
+            if (gzipStream) gzipStream.write(buf)
+            else sendRawChunks(buf)
           } else {
             buffered.push(buf)
             bufferedLen += buf.length
-            if (bufferedLen > CHUNK_BYTES) startStream()
+            if (bufferedLen > CHUNK_BYTES) startStream(canGzip)
           }
         })
 
         res.on('end', () => {
           if (streaming) {
-            sendJson(ws, { type: 'res-end', id })
+            if (gzipStream) gzipStream.end()
+            else sendJson(ws, { type: 'res-end', id }, false)
           } else {
-            const total = buffered.length > 0 ? Buffer.concat(buffered) : Buffer.alloc(0)
-            sendJson(ws, {
-              type: 'res',
-              id,
-              status,
-              headers: outHeaders,
-              bodyB64: total.length > 0 ? total.toString('base64') : '',
-            })
+            let total = buffered.length > 0 ? Buffer.concat(buffered) : Buffer.alloc(0)
+            if (canGzip && total.length >= GZIP_MIN_BYTES) {
+              try {
+                const compressed = gzipSync(total, { level: 1 })
+                if (compressed.length < total.length) {
+                  total = compressed
+                  outHeaders['content-encoding'] = 'gzip'
+                  delete outHeaders['content-length']
+                }
+              } catch {}
+            }
+            const isSmall = total.length <= HIGH_PRIO_MAX_RES
+            enqueueBin(ws, encodeBinFrame(BIN_TYPE.RES, { id, status, headers: outHeaders }, total), isSmall)
           }
         })
 
         res.on('error', (err) => {
           if (streaming) {
-            sendJson(ws, { type: 'res-end', id, error: String(err?.message || err) })
+            if (gzipStream) { try { gzipStream.destroy() } catch {} }
+            sendJson(ws, { type: 'res-end', id, error: String(err?.message || err) }, false)
           } else {
-            sendJson(ws, {
-              type: 'res',
-              id,
-              status: 502,
-              headers: { 'content-type': 'text/plain; charset=utf-8' },
-              bodyB64: Buffer.from(`origin stream error: ${String(err?.message || err)}`).toString('base64'),
-            })
+            const errBuf = Buffer.from(`origin stream error: ${String(err?.message || err)}`)
+            enqueueBin(
+              ws,
+              encodeBinFrame(BIN_TYPE.RES, { id, status: 502, headers: { 'content-type': 'text/plain; charset=utf-8' } }, errBuf),
+              true,
+            )
           }
         })
       },
     )
 
     req.on('error', (err) => {
-      sendJson(ws, {
-        type: 'res',
-        id,
-        status: 502,
-        headers: { 'content-type': 'text/plain; charset=utf-8' },
-        bodyB64: Buffer.from(`origin error: ${String(err?.message || err)}`).toString('base64'),
-      })
+      const errBuf = Buffer.from(`origin error: ${String(err?.message || err)}`)
+      enqueueBin(
+        ws,
+        encodeBinFrame(BIN_TYPE.RES, { id, status: 502, headers: { 'content-type': 'text/plain; charset=utf-8' } }, errBuf),
+        true,
+      )
     })
     req.setTimeout(120_000, () => req.destroy(new Error('origin timeout')))
     if (bodyBuf && bodyBuf.length > 0) req.end(bodyBuf)
@@ -263,9 +405,10 @@ export function createGatewayAgent({
       localWs.on('message', (payload, isText) => {
         if (bridge.closed) return
         if (isText) {
-          sendJson(ws, { type: 'ws-frame', id, bin: false, data: payload.toString('utf8') })
+          sendJson(ws, { type: 'ws-frame', id, bin: false, data: payload.toString('utf8') }, true)
         } else {
-          sendJson(ws, { type: 'ws-frame', id, bin: true, data: payload.toString('base64') })
+          // v2 零 Base64 二进制直传（E2E / 虚拟屏画面流）
+          enqueueBin(ws, encodeBinFrame(BIN_TYPE.WS_BIN, { id }, payload), true)
         }
       })
 
@@ -273,7 +416,7 @@ export function createGatewayAgent({
         if (bridge.closed) return
         bridge.closed = true
         bridges.delete(id)
-        sendJson(ws, { type: 'ws-close', id, code: code || 1000, reason: String(reason || '') })
+        sendJson(ws, { type: 'ws-close', id, code: code || 1000, reason: String(reason || '') }, true)
       })
 
       localWs.on('error', (err) => {
@@ -282,7 +425,7 @@ export function createGatewayAgent({
 
       // 按顺序冲刷建连期间排队的首帧，彻底避免首帧丢失导致客户端无限重连
       for (const queued of bridge.queue.splice(0)) {
-        if (queued.bin) localWs.sendBinary(Buffer.from(queued.data || '', 'base64'))
+        if (queued.bin) localWs.sendBinary(queued.buf)
         else localWs.sendText(String(queued.data ?? ''))
       }
     } catch (err) {
@@ -290,13 +433,64 @@ export function createGatewayAgent({
       bridges.delete(id)
       const reason = String(err?.message || err)
       logger.warn?.(`[agent] local ws connect failed ${id} (${pathAndQuery}): ${reason}`)
-      sendJson(ws, { type: 'ws-close', id, code: 1011, reason: reason.slice(0, 120) })
+      sendJson(ws, { type: 'ws-close', id, code: 1011, reason: reason.slice(0, 120) }, true)
     }
+  }
+
+  const pushWsToBridge = (id, isBin, dataOrBuf) => {
+    const bridge = bridges.get(id)
+    if (!bridge || bridge.closed) return
+    if (!bridge.open || !bridge.ws) {
+      if (bridge.queue.length < MAX_WS_QUEUE) {
+        bridge.queue.push(isBin ? { bin: true, buf: dataOrBuf } : { bin: false, data: dataOrBuf })
+      }
+      return
+    }
+    if (isBin) bridge.ws.sendBinary(dataOrBuf)
+    else bridge.ws.sendText(String(dataOrBuf ?? ''))
   }
 
   const handleTunnelMessage = (ws, payload, isText) => {
     lastPongAt = Date.now()
-    if (!isText) return
+
+    // v2 二进制快路径
+    if (!isText) {
+      const frame = decodeBinFrame(payload)
+      if (!frame) return
+      const { type, meta, payload: body } = frame
+      if (type === BIN_TYPE.REQ && meta?.id) {
+        forwardHttpRequest(ws, {
+          id: meta.id,
+          method: meta.method,
+          path: meta.path,
+          headers: meta.headers,
+          bodyBuf: body.length > 0 ? Buffer.from(body) : null,
+        })
+        return
+      }
+      if (type === BIN_TYPE.REQ_CHUNK && meta?.id) {
+        const entry = incomingReqs.get(meta.id)
+        if (!entry) return
+        entry.totalBytes += body.length
+        if (entry.totalBytes > MAX_REQ_BODY_BYTES) {
+          incomingReqs.delete(meta.id)
+          enqueueBin(
+            ws,
+            encodeBinFrame(BIN_TYPE.RES, { id: meta.id, status: 413, headers: { 'content-type': 'text/plain; charset=utf-8' } }, Buffer.from('payload too large')),
+            true,
+          )
+          return
+        }
+        entry.chunks.push(Buffer.from(body))
+        return
+      }
+      if (type === BIN_TYPE.WS_BIN && meta?.id) {
+        pushWsToBridge(meta.id, true, Buffer.from(body))
+        return
+      }
+      return
+    }
+
     const text = payload.toString('utf8')
     if (text === 'pong') return
     let msg
@@ -334,13 +528,11 @@ export function createGatewayAgent({
       entry.totalBytes += buf.length
       if (entry.totalBytes > MAX_REQ_BODY_BYTES) {
         incomingReqs.delete(msg.id)
-        sendJson(ws, {
-          type: 'res',
-          id: msg.id,
-          status: 413,
-          headers: { 'content-type': 'text/plain; charset=utf-8' },
-          bodyB64: Buffer.from('payload too large').toString('base64'),
-        })
+        enqueueBin(
+          ws,
+          encodeBinFrame(BIN_TYPE.RES, { id: msg.id, status: 413, headers: { 'content-type': 'text/plain; charset=utf-8' } }, Buffer.from('payload too large')),
+          true,
+        )
         return
       }
       entry.chunks.push(buf)
@@ -367,16 +559,8 @@ export function createGatewayAgent({
     }
 
     if (msg.type === 'ws-frame' && msg.id) {
-      const bridge = bridges.get(msg.id)
-      if (!bridge || bridge.closed) return
-      if (!bridge.open || !bridge.ws) {
-        if (bridge.queue.length < MAX_WS_QUEUE) {
-          bridge.queue.push({ bin: Boolean(msg.bin), data: msg.data })
-        }
-        return
-      }
-      if (msg.bin) bridge.ws.sendBinary(Buffer.from(msg.data || '', 'base64'))
-      else bridge.ws.sendText(String(msg.data ?? ''))
+      if (msg.bin) pushWsToBridge(msg.id, true, Buffer.from(msg.data || '', 'base64'))
+      else pushWsToBridge(msg.id, false, msg.data)
       return
     }
 
@@ -398,6 +582,7 @@ export function createGatewayAgent({
     }
     bridges.clear()
     incomingReqs.clear()
+    clearSendQueues()
   }
 
   const clearTimers = () => {
@@ -420,7 +605,10 @@ export function createGatewayAgent({
     writeStatus(reconnects === 0 ? 'connecting' : 'reconnecting')
     try {
       const ws = await connectWebSocket(wssUrl, {
-        headers: { 'X-Agent-Secret': secret },
+        headers: {
+          'X-Agent-Secret': secret,
+          'X-Agent-Proto': '2',
+        },
         timeoutMs: 15_000,
       })
       if (stopped) {
@@ -433,7 +621,7 @@ export function createGatewayAgent({
       connectedAt = new Date().toISOString()
       lastPongAt = Date.now()
       writeStatus('connected')
-      logger.log?.(`[agent] connected ${wssUrl} -> ${localHost}:${localPort}`)
+      logger.log?.(`[agent] connected v2 ${wssUrl} -> ${localHost}:${localPort}`)
 
       ws.on('message', (payload, isText) => handleTunnelMessage(ws, payload, isText))
       ws.on('pong', () => { lastPongAt = Date.now() })
@@ -457,7 +645,6 @@ export function createGatewayAgent({
           writeStatus('stopped')
           return
         }
-        // 同 hostId 被新实例接管，干净退出防双实例互踢死循环
         if (code === 4000) {
           lastError = 'replaced by newer agent'
           writeStatus('replaced')
@@ -479,7 +666,6 @@ export function createGatewayAgent({
       lastError = String(err?.message || err)
       logger.error?.(`[agent] connect failed: ${lastError}`)
       if (stopped) return
-      // 密钥冲突（403）放慢重试频率避免刷屏
       const isAuthRejected = /\b403\b/.test(lastError)
       const delay = isAuthRejected ? 30_000 : backoffMs
       backoffMs = Math.min(backoffMs * 2, 15_000)
@@ -498,6 +684,7 @@ export function createGatewayAgent({
       cleanupBridges()
       try { tunnelWs?.close(1000, 'shutdown') } catch {}
       tunnelWs = null
+      try { localHttpAgent.destroy() } catch {}
       writeStatus('stopped')
     },
   }

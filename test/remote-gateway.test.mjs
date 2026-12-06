@@ -5,9 +5,10 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_GATEWAY_URL, RemoteGateway, buildHostPublicUrl, normalizeGatewayUrl } from '../modules/remote/host.js'
-import { createGatewayAgent } from '../modules/remote/src/gateway-agent.mjs'
+import { createGatewayAgent, decodeBinFrame, encodeBinFrame } from '../modules/remote/src/gateway-agent.mjs'
 import { resolveInboundHost } from '../modules/remote/src/gateway-worker.js'
 import { acceptUpgrade } from '../modules/remote/src/ws.mjs'
+import { gunzipSync } from 'node:zlib'
 
 function tempHome() {
   const dir = mkdtempSync(join(tmpdir(), 'botmode-gw-'))
@@ -151,20 +152,25 @@ test('createGatewayAgent：验证 X-Agent-Secret 鉴权、多值 Set-Cookie、�
   await new Promise((r) => localServer.listen(0, '127.0.0.1', r))
   const localPort = localServer.address().port
 
-  // 2) 启动一个本地模拟中心 Worker（验证 secret、接收回包与 WS 帧）
+  // 2) 启动一个本地模拟中心 Worker（验证 secret、v2 二进制帧、gzip 压缩与 WS 帧）
   const expectedSecret = 'test-secret-0123456789abcdef'
   let seenSecret = null
+  let seenProto = null
   let agentConn = null
   const received = []
   const mockWorker = http.createServer()
   mockWorker.on('upgrade', (req, socket, head) => {
     seenSecret = req.headers['x-agent-secret']
+    seenProto = req.headers['x-agent-proto']
     agentConn = acceptUpgrade(req, socket, head)
     agentConn.on('message', (payload, isText) => {
       if (isText) {
         const text = payload.toString('utf8')
         if (text === 'ping') { agentConn.sendText('pong'); return }
         received.push(JSON.parse(text))
+      } else {
+        const frame = decodeBinFrame(payload)
+        if (frame) received.push({ __binType: frame.type, ...frame.meta, payload: Buffer.from(frame.payload) })
       }
     })
   })
@@ -184,10 +190,10 @@ test('createGatewayAgent：验证 X-Agent-Secret 鉴权、多值 Set-Cookie、�
     for (let i = 0; i < 40 && !agentConn; i += 1) await new Promise((r) => setTimeout(r, 50))
     assert.equal(Boolean(agentConn), true, 'agent must connect to mock worker')
     assert.equal(seenSecret, expectedSecret, 'agent must authenticate via X-Agent-Secret header')
+    assert.equal(seenProto, '2', 'agent must advertise v2 binary protocol')
 
-    // A) 多条 Set-Cookie 保持数组 + 剔除路由 cookie dsh-auth-gw-host
-    agentConn.sendText(JSON.stringify({
-      type: 'req',
+    // A) 多条 Set-Cookie 保持数组 + 剔除路由 cookie dsh-auth-gw-host（v2 二进制 RES 帧）
+    agentConn.sendBinary(encodeBinFrame(0x01, {
       id: 'req-cookie',
       method: 'GET',
       path: '/multi-cookie',
@@ -199,13 +205,18 @@ test('createGatewayAgent：验证 X-Agent-Secret 鉴权、多值 Set-Cookie、�
       if (cookieRes) break
       await new Promise((r) => setTimeout(r, 30))
     }
-    assert.equal(cookieRes.type, 'res')
+    assert.equal(cookieRes.__binType, 0x11)
     assert.equal(Array.isArray(cookieRes.headers['set-cookie']), true)
     assert.equal(cookieRes.headers['set-cookie'].length, 2)
     assert.equal(cookieRes.headers['x-seen-cookie'], 'dsh-auth-relay=real')
 
-    // B) 600KB 大响应自动走 res-start / res-chunk / res-end 流式分块
-    agentConn.sendText(JSON.stringify({ type: 'req', id: 'req-large', method: 'GET', path: '/large', headers: {} }))
+    // B) 600KB 可压缩响应（客户端支持 gzip）自动走流式 gzip + v2 二进制分块，体积压缩 99%！
+    agentConn.sendBinary(encodeBinFrame(0x01, {
+      id: 'req-large',
+      method: 'GET',
+      path: '/large',
+      headers: { 'accept-encoding': 'gzip, br' },
+    }))
     let largeEnd = null
     for (let i = 0; i < 60; i += 1) {
       largeEnd = received.find((m) => m.id === 'req-large' && m.type === 'res-end')
@@ -213,27 +224,29 @@ test('createGatewayAgent：验证 X-Agent-Secret 鉴权、多值 Set-Cookie、�
       await new Promise((r) => setTimeout(r, 30))
     }
     assert.equal(Boolean(largeEnd), true, 'large response must finish with res-end')
-    const chunks = received.filter((m) => m.id === 'req-large' && m.type === 'res-chunk')
-    assert.equal(chunks.length >= 2, true, '600KB response should be split into multiple chunks')
-    const reassembled = Buffer.concat(chunks.map((c) => Buffer.from(c.dataB64, 'base64')))
-    assert.equal(reassembled.length, 600 * 1024)
+    const largeStart = received.find((m) => m.id === 'req-large' && m.type === 'res-start')
+    assert.equal(largeStart.headers['content-encoding'], 'gzip', 'compressible large response must be gzipped')
+    const chunks = received.filter((m) => m.id === 'req-large' && m.__binType === 0x12)
+    const compressed = Buffer.concat(chunks.map((c) => c.payload))
+    assert.equal(compressed.length < 10 * 1024, true, '600KB repetitive JS should gzip to <10KB over tunnel')
+    assert.equal(gunzipSync(compressed).length, 600 * 1024)
 
-    // C) WS 握手竞态（发 ws-open 后 0ms 立刻发文本首帧 + 二进制帧），即使上游延迟 80ms 仍零丢帧！
+    // C) WS 握手竞态（发 ws-open 后 0ms 立刻发文本首帧 + v2 二进制帧），即使上游延迟 80ms 仍零丢帧！
     agentConn.sendText(JSON.stringify({ type: 'ws-open', id: 'ws-1', path: '/ws', headers: {} }))
     agentConn.sendText(JSON.stringify({ type: 'ws-frame', id: 'ws-1', bin: false, data: 'hello-first-frame' }))
-    agentConn.sendText(JSON.stringify({ type: 'ws-frame', id: 'ws-1', bin: true, data: Buffer.from([1, 2, 3, 4]).toString('base64') }))
+    agentConn.sendBinary(encodeBinFrame(0x21, { id: 'ws-1' }, Buffer.from([1, 2, 3, 4])))
 
     let wsReplies = []
     for (let i = 0; i < 40; i += 1) {
-      wsReplies = received.filter((m) => m.id === 'ws-1' && m.type === 'ws-frame')
+      wsReplies = received.filter((m) => m.id === 'ws-1' && (m.type === 'ws-frame' || m.__binType === 0x21))
       if (wsReplies.length >= 2) break
       await new Promise((r) => setTimeout(r, 30))
     }
     assert.equal(wsReplies.length, 2, 'both queued text and binary frames must arrive')
-    assert.equal(wsReplies[0].bin, false)
+    assert.equal(wsReplies[0].type, 'ws-frame')
     assert.equal(wsReplies[0].data, 'echo-text:hello-first-frame')
-    assert.equal(wsReplies[1].bin, true)
-    assert.deepEqual(Buffer.from(wsReplies[1].data, 'base64'), Buffer.from([0xaa, 0xbb, 1, 2, 3, 4]))
+    assert.equal(wsReplies[1].__binType, 0x21)
+    assert.deepEqual(wsReplies[1].payload, Buffer.from([0xaa, 0xbb, 1, 2, 3, 4]))
   } finally {
     agent.stop()
     await new Promise((r) => mockWorker.close(r))

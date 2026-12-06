@@ -1213,13 +1213,14 @@ export class RemoteGateway {
 
   #attachQrs(payload, { qr, activeLink }) {
     if (!qr) return
-    if (activeLink) {
+    // 按需仅生成前端当前实际展示的那 1 张二维码（避免一次塞入 5 份 40KB+ SVG 拖慢远程接口）
+    if (payload.connectLink) {
       try {
-        payload.svg = qrSvg(activeLink)
-        payload.qrDataUrl = qrDataUrl(activeLink)
+        payload.connectQrDataUrl = qrDataUrl(payload.connectLink)
       } catch (error) {
-        payload.qrError = String(error?.message ?? error)
+        payload.connectQrError = String(error?.message ?? error)
       }
+      return
     }
     if (payload.appLink) {
       try {
@@ -1227,13 +1228,14 @@ export class RemoteGateway {
       } catch (error) {
         payload.appQrError = String(error?.message ?? error)
       }
+      return
     }
-    if (payload.connectLink) {
+    if (activeLink) {
       try {
-        payload.connectQrDataUrl = qrDataUrl(payload.connectLink)
-        payload.connectSvg = qrSvg(payload.connectLink)
+        payload.svg = qrSvg(activeLink)
+        payload.qrDataUrl = qrDataUrl(activeLink)
       } catch (error) {
-        payload.connectQrError = String(error?.message ?? error)
+        payload.qrError = String(error?.message ?? error)
       }
     }
   }

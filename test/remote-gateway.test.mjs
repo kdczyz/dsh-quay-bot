@@ -92,6 +92,24 @@ test('normalizeGatewayUrl 与 RemoteGateway 身份生成、自定义中转地址
     const workerStatus = await gw.status({ qr: false })
     assert.equal(workerStatus.mode, 'worker')
     assert.equal(workerStatus.gateway?.hostId, resetRes.hostId)
+
+    // 长期模式下即使尚未生成 gateway-identity 且残留旧 quick runtime.json，也绝不泄露 trycloudflare.com 链接
+    rmSync(join(home.dir, 'state', 'gateway-identity.json'), { force: true })
+    writeFileSync(join(home.dir, 'state', 'runtime.json'), JSON.stringify({
+      pid: process.pid,
+      listen: { host: '127.0.0.1', port: 49999 },
+      publicUrl: 'https://stale-quick.trycloudflare.com',
+      link: 'https://stale-quick.trycloudflare.com/#k=TEST_KEY_1234567890123456',
+      appLink: 'https://stale-quick.trycloudflare.com/?token=stale',
+      connectLink: 'https://stale-quick.trycloudflare.com/__dsh/connect?password=123',
+      connectEnabled: true,
+      tunnel: { mode: 'quick', state: 'running', url: 'https://stale-quick.trycloudflare.com' },
+    }))
+    const cleanWorkerStatus = await gw.status({ qr: false })
+    assert.equal(cleanWorkerStatus.mode, 'worker')
+    assert.equal(cleanWorkerStatus.publicUrl, null)
+    assert.equal(cleanWorkerStatus.connectLink, null)
+    assert.equal(cleanWorkerStatus.link, null)
   } finally {
     home.cleanup()
   }

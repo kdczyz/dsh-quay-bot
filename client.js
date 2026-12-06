@@ -13532,13 +13532,21 @@ const DS_THEME_CSS = `
             if (toastTimer.current) window.clearTimeout(toastTimer.current)
           }, [])
 
+          const inferMode = (st) => {
+            if (!st) return 'worker'
+            if (st.mode === 'quick' || st.mode === 'worker') return st.mode
+            if (st.tunnel && st.tunnel.mode === 'quick') return 'quick'
+            if (typeof st.publicUrl === 'string' && st.publicUrl.includes('.trycloudflare.com')) return 'quick'
+            return 'worker'
+          }
+
           const syncRemoteError = (next) => {
             if (!next) return
             if (next.healthy && (next.connectLink || next.appLink || next.link)) {
               setError('')
               return
             }
-            if (next.mode === 'quick' && next.cloudflared && next.cloudflared.needsDownload) {
+            if (inferMode(next) === 'quick' && next.cloudflared && next.cloudflared.needsDownload) {
               setError('')
               return
             }
@@ -13567,7 +13575,7 @@ const DS_THEME_CSS = `
             try {
               let next = await hostRequest('remote')
               syncGatewayInput(next)
-              const needsDownload = Boolean(next && next.mode === 'quick' && next.cloudflared && next.cloudflared.needsDownload)
+              const needsDownload = Boolean(next && inferMode(next) === 'quick' && next.cloudflared && next.cloudflared.needsDownload)
               if (ensure && !needsDownload && (!next || !next.running || !next.healthy || !next.appLink)) {
                 setData(next)
                 next = await hostCommand('remote.up')
@@ -13585,7 +13593,7 @@ const DS_THEME_CSS = `
           useEffect(() => { void load(true) }, [])
           useEffect(() => {
             if (!data || !data.running || data.healthy) return undefined
-            if (data.mode === 'quick' && data.cloudflared && data.cloudflared.needsDownload) return undefined
+            if (inferMode(data) === 'quick' && data.cloudflared && data.cloudflared.needsDownload) return undefined
             const timer = window.setInterval(() => {
               void load(false, { silent: true })
             }, 2000)
@@ -13599,7 +13607,7 @@ const DS_THEME_CSS = `
           }, [onClose])
 
           const switchMode = async (targetMode) => {
-            const currentMode = (data && data.mode) || 'worker'
+            const currentMode = inferMode(data)
             if (targetMode === currentMode || busy) return
             setError('')
             setRevealLink(false)
@@ -13614,7 +13622,12 @@ const DS_THEME_CSS = `
                 flash(targetMode === 'quick' ? t('remote.modeSwitchedQuick') : t('remote.modeSwitchedWorker'))
               }
             } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
+              const msg = String(failure && failure.message ? failure.message : failure)
+              if (/Unknown command\s+"remote\.setMode"/i.test(msg)) {
+                setError('后端插件尚未重载（仍运行更新前的旧版本），请完全退出并重启 DeepSeek Harness 后再切换模式。')
+              } else {
+                setError(msg)
+              }
             } finally {
               setBusy('')
             }
@@ -13748,7 +13761,7 @@ const DS_THEME_CSS = `
             }
           }
 
-          const currentMode = (data && data.mode) || 'worker'
+          const currentMode = inferMode(data)
           const isQuick = currentMode === 'quick'
           const isWorker = !isQuick
           const needsCloudflared = Boolean(isQuick && data && data.cloudflared && data.cloudflared.needsDownload)

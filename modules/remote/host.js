@@ -1019,23 +1019,36 @@ export class RemoteGateway {
     const configuredGatewayUrl = await this.#effectiveGatewayUrl()
 
     // 分支 A：长期使用模式（中心化 Cloudflare Workers 固定中转）
-    if (workerRelayEnabled && hasGatewayIdentity) {
+    // 无论是否已生成 gateway-identity，都严格走此分支，绝不落入分支 B 把旧的 trycloudflare.com 临时隧道地址泄露到长期模式
+    if (workerRelayEnabled) {
       const agentPid = agentMeta?.pid ?? null
-      const agentAlive = Boolean(this.#inProcessAgent || (agentPid && isAlive(agentPid)))
-      const agentState = !agentAlive
-        ? (running ? 'disconnected' : 'stopped')
-        : (agentStatus?.state || 'connecting')
+      const agentAlive = hasGatewayIdentity && Boolean(this.#inProcessAgent || (agentPid && isAlive(agentPid)))
+      const agentState = !hasGatewayIdentity
+        ? 'stopped'
+        : (!agentAlive ? (running ? 'disconnected' : 'stopped') : (agentStatus?.state || 'connecting'))
       const agentConnected = agentAlive && agentState === 'connected'
-      const gwBase = buildHostPublicUrl(identity.gatewayUrl, identity.hostId)
-      const ready = running && localHealthy && agentConnected
+      const gwBase = hasGatewayIdentity ? buildHostPublicUrl(identity.gatewayUrl, identity.hostId) : null
+      const ready = Boolean(running && localHealthy && agentConnected && gwBase)
 
-      const links = running && agentAlive ? this.#buildGatewayLinks(gwBase) : {
-        link: null,
-        appLink: null,
-        pskKid: runtime?.pskKid ?? null,
-        connectLink: null,
-        connectEnabled: Boolean(runtime?.connectEnabled),
-      }
+      const links = gwBase && running && agentAlive
+        ? this.#buildGatewayLinks(gwBase)
+        : (() => {
+          let connectEnabled = Boolean(runtime?.connectEnabled)
+          try {
+            const cfg = this.#loadRemoteConfig()
+            connectEnabled = new ConnectPassword({
+              stateDir: cfg.stateDir,
+              configPassword: cfg.proxy?.connectPassword ?? null,
+            }).enabled()
+          } catch {}
+          return {
+            link: null,
+            appLink: null,
+            pskKid: runtime?.pskKid ?? null,
+            connectLink: null,
+            connectEnabled,
+          }
+        })()
 
       const activeLink = ready ? links.link : null
       const activeAppLink = ready ? links.appLink : null
@@ -1044,16 +1057,16 @@ export class RemoteGateway {
 
       const gateway = {
         mode: 'worker-relay',
-        gatewayUrl: identity.gatewayUrl,
+        gatewayUrl: hasGatewayIdentity ? identity.gatewayUrl : configuredGatewayUrl,
         defaultGatewayUrl: DEFAULT_GATEWAY_URL,
-        hostId: identity.hostId,
+        hostId: hasGatewayIdentity ? identity.hostId : null,
         publicUrl: gwBase,
         state: agentState,
         connected: agentConnected,
         pid: agentAlive ? agentPid : null,
         connectedAt: agentAlive ? (agentStatus?.connectedAt ?? null) : null,
         reconnects: agentAlive ? (agentStatus?.reconnects ?? 0) : 0,
-        lastError: agentAlive ? (agentStatus?.lastError ?? null) : (running ? '中转代理未运行' : null),
+        lastError: agentAlive ? (agentStatus?.lastError ?? null) : (running && hasGatewayIdentity ? '中转代理未运行' : null),
       }
 
       const payload = {
@@ -1257,7 +1270,22 @@ export class RemoteGateway {
       }
     }
 
-    // 1) 确保本地 relay（127.0.0.1:44691）在运行
+    // 1) 确保本地 relay（127.0.0.1:44691）在运行；长期使用模式下禁止残留旧的 cloudflared 临时隧道进程
+    if (useWorker) {
+      await this.#ensureDefaultConfig().catch(() => {})
+      const cfg = (await readJson(this.configPath)) || {}
+      if (cfg?.public?.mode && cfg.public.mode !== 'none') {
+        const nextCfg = {
+          ...cfg,
+          public: { ...(cfg.public || {}), mode: 'none', hostname: null, tunnelToken: null, refreshCommand: null },
+        }
+        await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
+        if (before.running) {
+          await this.down().catch(() => {})
+          before = await this.status({ qr: false })
+        }
+      }
+    }
     if (!before.running || !before.localHealthy) {
       await this.#runDetachedUp({ timeoutMs: 120_000 })
       const deadline = Date.now() + 30_000

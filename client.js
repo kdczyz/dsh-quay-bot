@@ -126,6 +126,10 @@ window.__ModuleLoader__.load({
         'chat.empty': 'Say something to {name}.',
         'chat.placeholder': 'Message {name}…',
         'chat.send': 'Send',
+        'chat.queue': 'Queue',
+        'chat.steer': 'Steer',
+        'chat.queueHint': 'Queue after the current turn finishes',
+        'chat.steerHint': 'Steer the Bot immediately at the next step',
         'chat.stop': 'Stop',
         'chat.older': 'Load older messages',
         'chat.attach': 'Image',
@@ -690,10 +694,15 @@ window.__ModuleLoader__.load({
         'screen.upload': 'Upload',
         'screen.panelToggle': 'Screen & Routines',
         'screen.helpTitle': 'Human takeover needed',
+        'screen.helpReasonPrefix': 'Reason',
+        'screen.helpReasonLabel': 'Why',
+        'screen.helpActionLabel': 'Action',
+        'screen.helpTriedLabel': 'Tried',
         'screen.helpOpen': 'Take over screen',
         'screen.helpRelease': 'Shrink & hand back',
         'screen.helpCancel': 'Cancel',
         'screen.helpNotePlaceholder': 'Optional note for the Bot (e.g. Logged in, continue)…',
+        'screen.helpBoundaryHint': 'Bot steps aside completely while you take over. Handing back control only resumes the task and never approves purchases, disclosures, or ambiguous retries.',
         'screen.modalHint': 'Expanded takeover mode: click, drag, scroll, or type directly. Shrinking immediately hands control back to the Bot.',
         'screen.hudFps': 'FPS',
         'screen.hudLatency': 'Latency',
@@ -744,6 +753,46 @@ window.__ModuleLoader__.load({
         'remote.gatewayState.reconnecting': 'Reconnecting…',
         'remote.gatewayState.disconnected': 'Disconnected',
         'remote.gatewayState.stopped': 'Stopped',
+        'remote.e2eSection': 'End-to-End Encryption & Tunnel Isolation',
+        'remote.e2eBadge': 'E2EE v2',
+        'remote.e2eStrictBadge': 'Strict Zero-Knowledge',
+        'remote.e2eFingerprint': 'Tunnel FP',
+        'remote.e2eStrictTitle': 'Strict Zero-Knowledge Mode',
+        'remote.e2eStrictDesc': 'Reject all plaintext /__dsh/connect, ?token= and unencrypted API/WS requests at both local relay and Worker edge. Requires E2EE-enabled browser or upgraded public-bot.',
+        'remote.e2eStrictOn': 'Strict ON',
+        'remote.e2eStrictOff': 'Compat (E2EE preferred)',
+        'remote.e2eStrictSaving': 'Updating E2EE policy…',
+        'remote.e2eStrictEnabledToast': 'Strict zero-knowledge mode enabled',
+        'remote.e2eStrictDisabledToast': 'Strict mode disabled (E2EE still preferred)',
+        'remote.copyE2eLink': 'Copy E2EE link (#k=)',
+        'remote.rotateE2e': 'Rotate E2EE key',
+        'remote.rotatedE2e': 'E2EE key rotated',
+        'remote.followSwitch': 'Follow DSH gateway',
+        'remote.followOnHint': 'Auto-starts and stops with DSH gateway',
+        'remote.followOffHint': 'Manually closed — will not auto-start with DSH',
+        'remote.modeQuickShort': 'Temporary',
+        'remote.modeWorkerShort': 'Persistent',
+        'remote.modeQuickExplain': 'Self-hosted Cloudflare temporary tunnel. Server restarts, DSH gateway restarts, or Cloudflare network jitters may drop the temporary tunnel and require reconnecting.',
+        'remote.modeWorkerExplain': 'End-to-end encrypted (E2EE v2) fixed tunnel via the developer-hosted free cloud relay. Tunnel address stays fixed and tokens/passwords are never leaked or forwarded. Due to limited public cloud capacity, peak hours may experience higher latency or jitter, while persistent connectivity stays intact as long as DSH is online.',
+        'remote.pwGateTitle': 'Create a remote access password first',
+        'remote.pwGateDesc': 'A connection password is required before using remote tunnels. Tokens are never displayed or distributed; clients connect using the tunnel address and your password (3 consecutive failures trigger a 30s cooldown each time).',
+        'remote.pwCreatePlaceholder': 'Enter a connection password (min 4 chars)',
+        'remote.pwCreateBtn': 'Create password & continue',
+        'remote.pwChangeTitle': 'Change connection password',
+        'remote.pwChangePlaceholder': 'Enter new password directly (no old password required)',
+        'remote.pwChangeBtn': 'Update password',
+        'remote.pwUpdated': 'Connection password updated',
+        'remote.qrPrompt': 'Scan QR code or copy tunnel address, then enter your password to connect (30s cooldown after 3 wrong attempts).',
+        'remote.copyAddr': 'Copy tunnel address',
+        'remote.restartTunnel': 'Restart tunnel',
+        'remote.closeTunnel': 'Close tunnel',
+        'remote.closedNotice': 'Tunnel is manually closed and will not auto-start with DSH. Toggle the switch above to enable again.',
+        'remote.disclaimerTitle': 'Persistent Relay Service Notice & Anti-Abuse Check',
+        'remote.disclaimerItems': '1. Disclaimer: This free public relay is provided on an "as-is" basis without SLA guarantees; the author is not liable for service interruptions, latency, or third-party network issues.\n2. Performance Notice: Upstream public cloud bandwidth is shared and may fluctuate or experience high latency during peak hours.\n3. Security & Fair Use: Traffic is end-to-end encrypted (E2EE v2). Keep your connection password safe and do not use this service for illegal activities or high-traffic abuse.',
+        'remote.disclaimerAgree': 'I have read and agree to the notice above',
+        'remote.turnstileTitle': 'Complete Cloudflare human verification to enable persistent tunnel',
+        'remote.turnstileVerifying': 'Verifying Cloudflare check…',
+        'remote.turnstileDone': 'Cloudflare verification passed, starting persistent tunnel…',
         'remote.hostId': 'Host ID',
         'remote.rotating': 'Rotating the access key…',
         'remote.running': 'Online',
@@ -909,6 +958,10 @@ window.__ModuleLoader__.load({
         'chat.empty': '跟 {name} 说点什么。',
         'chat.placeholder': '发消息给 {name}…',
         'chat.send': '发送',
+        'chat.queue': '排队',
+        'chat.steer': '插话',
+        'chat.queueHint': '排入等待队列，当前回合结束后继续执行',
+        'chat.steerHint': '立即插话，在下一步注入指令并调整当前任务',
         'chat.stop': '停止',
         'chat.older': '加载更早的消息',
         'chat.attach': '图片',
@@ -1472,11 +1525,16 @@ window.__ModuleLoader__.load({
         'system.waitingGateway': '待连接',
         'screen.upload': '上传文件',
         'screen.panelToggle': '屏幕与任务栏',
-        'screen.helpTitle': '遇到阻塞，请求人工接管',
+        'screen.helpTitle': '请求人工接管',
+        'screen.helpReasonPrefix': '接管原因',
+        'screen.helpReasonLabel': '请求原因',
+        'screen.helpActionLabel': '需要你',
+        'screen.helpTriedLabel': '已尝试',
         'screen.helpOpen': '接管屏幕处理',
         'screen.helpRelease': '缩小归还 Bot',
         'screen.helpCancel': '取消',
         'screen.helpNotePlaceholder': '可选备注（如：已完成验证码/登录，请继续）…',
+        'screen.helpBoundaryHint': '接管期间 Bot 完全让开；交回控制权仅继续原任务，不代表批准购买、披露信息或重试结果未知的操作。',
         'screen.modalHint': '已放大进入人工接管：可直接点击、拖拽、滚轮或输入；点击「缩小归还」或收起窗口即刻归还给 Bot。',
         'screen.hudFps': '帧率',
         'screen.hudLatency': '延迟',
@@ -1527,6 +1585,46 @@ window.__ModuleLoader__.load({
         'remote.gatewayState.reconnecting': '重连中…',
         'remote.gatewayState.disconnected': '已断开',
         'remote.gatewayState.stopped': '已停止',
+        'remote.e2eSection': '端到端加密与隧道强隔离',
+        'remote.e2eBadge': 'E2EE v2 端到端加密',
+        'remote.e2eStrictBadge': '严格零知识模式',
+        'remote.e2eFingerprint': '隧道指纹',
+        'remote.e2eStrictTitle': '严格零知识模式',
+        'remote.e2eStrictDesc': '开启后本机中继与中心 Worker 边缘均拒绝明文密码/token 及非加密业务流量，中转节点仅见密文且按隧道 ID 隔离密钥（需使用浏览器或新版 public-bot）。',
+        'remote.e2eStrictOn': '已开启严格模式',
+        'remote.e2eStrictOff': '默认兼容（优先 E2EE）',
+        'remote.e2eStrictSaving': '正在切换加密策略…',
+        'remote.e2eStrictEnabledToast': '已开启严格零知识模式（旧明文会话已吊销）',
+        'remote.e2eStrictDisabledToast': '已切换为兼容模式（仍默认优先 E2EE）',
+        'remote.copyE2eLink': '复制加密链接 (#k=)',
+        'remote.rotateE2e': '轮换 E2E 密钥',
+        'remote.rotatedE2e': 'E2E 加密密钥已轮换',
+        'remote.followSwitch': '跟随网关启停',
+        'remote.followOnHint': '随 DSH 网关自动启动、重启与关闭',
+        'remote.followOffHint': '已手动关闭，不再跟随 DSH 网关自启',
+        'remote.modeQuickShort': '临时连接',
+        'remote.modeWorkerShort': '持久连接',
+        'remote.modeQuickExplain': '自建 Cloudflare 临时隧道。当服务器重启、DSH 网关重启或 Cloudflare 临时线路发生网络抖动时，临时隧道与地址均可能丢失，需要重新扫码连接；适合临时演示或短期使用。',
+        'remote.modeWorkerExplain': '全程端到端加密（E2EE v2），由开发者部署的免费公共云中继服务提供固定隧道，地址不会变更，Token 与明文密码永不泄露或转发。受限于公共云服务性能，高峰期可能出现高延迟或网络抖动，但不影响常连接——只要 DSH 网关在线，中继隧道即持续在线。',
+        'remote.pwGateTitle': '请先创建远程连接密码',
+        'remote.pwGateDesc': '启用远程模块前必须先设定连接密码。远程隧道不再展示或分发任何 Token，客户端通过隧道地址并输入你设定的密码即可连接（密码连续错误 3 次及以上，每次触发 30 秒冷却）。',
+        'remote.pwCreatePlaceholder': '输入远程连接密码（建议至少 4 位）',
+        'remote.pwCreateBtn': '创建密码并进入',
+        'remote.pwChangeTitle': '修改连接密码（两模式共用）',
+        'remote.pwChangePlaceholder': '输入新密码，无需校验旧密码可直接修改',
+        'remote.pwChangeBtn': '修改密码',
+        'remote.pwUpdated': '连接密码已更新，旧密码会话已自动失效',
+        'remote.qrPrompt': '扫码或复制隧道地址后，输入你设定的密码即可连接（不含 Token，连续输错 3 次每次冷却 30 秒）。',
+        'remote.copyAddr': '复制隧道地址',
+        'remote.restartTunnel': '重启隧道',
+        'remote.closeTunnel': '关闭隧道',
+        'remote.closedNotice': '远程隧道已手动关闭，不再跟随 DSH 网关启停。打开顶部滑动开关即可重新启用。',
+        'remote.disclaimerTitle': '持久连接使用声明与防滥用验证',
+        'remote.disclaimerItems': '1. 免责声明：本持久中继为开发者免费提供的公共云中继服务，按现状提供且不承诺 SLA 可用性，作者不对网络中断、延迟或第三方线路故障承担责任。\n2. 性能提示：公共云中继带宽与上游性能受共享资源及跨境网络影响，高峰期可能出现高延迟或抖动，但不会影响常连接状态。\n3. 安全与合规：隧道全程采用端到端加密（E2EE v2），请妥善保管自设连接密码；严禁将本服务用于违法违规用途或高并发流量滥用。',
+        'remote.disclaimerAgree': '我已阅读并同意以上声明及注意事项',
+        'remote.turnstileTitle': '请完成 Cloudflare 人机检测以防滥用',
+        'remote.turnstileVerifying': '正在校验人机验证…',
+        'remote.turnstileDone': '人机验证已通过，正在启用持久隧道…',
         'remote.hostId': '主机 ID',
         'remote.rotating': '正在轮换访问密钥…',
         'remote.running': '在线',
@@ -1798,6 +1896,47 @@ window.__ModuleLoader__.load({
  .bm-remote-mode-name { font-size: 13px; font-weight: 650; }
  .bm-remote-mode-badge { font-size: 10px; padding: 1px 7px; border-radius: 999px; background: #16a34a; color: #fff; }
  .bm-remote-mode-desc { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary, #9b9ba4); }
+ .bm-remote-e2e-box { display: flex; flex-direction: column; gap: 9px; padding: 11px 13px; border-radius: 12px;
+   border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31); background: var(--dsw-alias-bg-layer-1, #1d1d24); }
+ .bm-remote-e2e-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+ .bm-remote-e2e-toggle { appearance: none; display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
+   border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2, #343440); background: transparent;
+   color: var(--dsw-alias-label-primary, #e8e8ec); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+ .bm-remote-e2e-toggle[data-strict='true'] { border-color: #16a34a; background: rgba(22, 163, 74, 0.16); color: #22c55e; }
+ .bm-remote-e2e-toggle:disabled { opacity: 0.55; cursor: default; }
+ .bm-remote-e2e-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+ .bm-remote-head-right { display: flex; align-items: center; gap: 10px; }
+ .bm-remote-switch-wrap { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--dsw-alias-label-secondary, #9b9ba4); user-select: none; }
+ .bm-remote-switch { position: relative; width: 38px; height: 22px; border-radius: 999px; border: 0; padding: 0; cursor: pointer;
+   background: var(--dsw-alias-border-l2, #32323d); transition: background .18s ease; flex: 0 0 auto; }
+ .bm-remote-switch[data-checked='true'] { background: #22c55e; }
+ .bm-remote-switch:disabled { opacity: 0.5; cursor: default; }
+ .bm-remote-switch-thumb { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%;
+   background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: transform .18s ease; }
+ .bm-remote-switch[data-checked='true'] .bm-remote-switch-thumb { transform: translateX(16px); }
+ .bm-remote-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 4px; border-radius: 12px;
+   background: var(--dsw-alias-bg-layer-1, #191920); border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31); }
+ .bm-remote-tab { appearance: none; border: 0; border-radius: 9px; padding: 8px 12px; font-size: 13px; font-weight: 600;
+   background: transparent; color: var(--dsw-alias-label-secondary, #9b9ba4); cursor: pointer; transition: background .15s, color .15s; }
+ .bm-remote-tab[data-active='true'] { background: #4d6bfe; color: #fff; }
+ .bm-remote-tab:disabled { opacity: 0.55; cursor: default; }
+ .bm-remote-explain { font-size: 12px; line-height: 1.65; color: var(--dsw-alias-label-secondary, #a2a2ad);
+   padding: 10px 12px; border-radius: 10px; background: var(--dsw-alias-bg-layer-1, #191920);
+   border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31); }
+ .bm-remote-status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #6b7280; }
+ .bm-remote-status-dot[data-state='online'] { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
+ .bm-remote-status-dot[data-state='starting'] { background: #f59e0b; }
+ .bm-remote-disclaimer { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px;
+   background: var(--dsw-alias-bg-layer-1, #191920); border: 0.5px solid var(--dsw-alias-border-l2, #2e2e3a); }
+ .bm-remote-disclaimer-body { margin: 0; white-space: pre-line; font-size: 12px; line-height: 1.65; color: var(--dsw-alias-label-secondary, #a5a5b0); }
+ .bm-remote-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; user-select: none; }
+ .bm-remote-turnstile-wrap { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 0.5px solid var(--dsw-alias-border-l2, #2a2a31); }
+ .bm-remote-turnstile-frame { width: 100%; height: 128px; border: 0; border-radius: 10px; background: transparent; }
+ .bm-remote-addr-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+ .bm-remote-addr-row .bm-remote-link { flex: 1; min-width: 0; }
+ .bm-remote-pw-inline { display: flex; gap: 8px; align-items: center; }
+ .bm-remote-pw-inline .bm-remote-input { flex: 1; min-width: 0; }
+ .bm-remote-actions-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; width: 100%; }
  .bm-remote-named-box { display: flex; flex-direction: column; gap: 8px; padding: 11px 12px; border-radius: 12px;
    border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31); background: var(--dsw-alias-bg-layer-1, #1d1d24); }
  .bm-remote-named-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -2746,9 +2885,14 @@ window.__ModuleLoader__.load({
         background: #090c10; border: 0.5px solid var(--dsw-alias-border-l2); cursor: pointer; }
       .bm-help-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
       .bm-help-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12px; }
-      .bm-help-badge { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
-        background: color-mix(in srgb, #f59e0b 20%, transparent); color: #b45309; text-transform: uppercase; }
-      .bm-help-reason { font-size: 12.5px; line-height: 18px; color: var(--dsw-alias-label-primary); }
+      .bm-help-badge { font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+        background: color-mix(in srgb, #f59e0b 20%, transparent); color: #b45309; }
+      .bm-help-details { display: flex; flex-direction: column; gap: 4px; }
+      .bm-help-row { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; line-height: 18px; }
+      .bm-help-row-label { flex: none; font-size: 11px; font-weight: 600; color: #b45309;
+        background: color-mix(in srgb, #f59e0b 12%, transparent); padding: 0 5px; border-radius: 4px; }
+      .bm-help-row-muted { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+      .bm-help-reason { font-size: 12.5px; line-height: 18px; color: var(--dsw-alias-label-primary); white-space: pre-line; }
       .bm-help-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       .bm-help-note { flex: 1; min-width: 180px; font: inherit; font-size: 11.5px; padding: 4px 8px; border-radius: 6px;
         border: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); }
@@ -4524,7 +4668,7 @@ const DS_THEME_CSS = `
             setNotice('')
             try {
               for (const bot of targets) {
-                await props.onCommand('bot.dispatch', { botId: bot.id, text: `[Team brief from the user] ${String(text).trim()}` })
+                await props.onCommand('bot.dispatch', { botId: bot.id, text: `[Team brief from the user] ${String(text).trim()}`, source: 'chat' })
               }
               setText('')
               setNotice(t('brief.sent', { n: targets.length }))
@@ -5947,10 +6091,10 @@ const DS_THEME_CSS = `
               approval.reason ? h('span', { className: 'bm-approval-reason' }, approval.reason) : null),
             h('div', { className: 'bm-approval-actions' },
               h('button', { type: 'button', className: 'bm-btn small primary', onClick: () => decide('once') }, t('approval.once')),
-              !approval.roomId
+              !approval.roomId && !approval.onceOnly
                 ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => decide('session') }, t('approval.session'))
                 : null,
-              !approval.roomId
+              !approval.roomId && !approval.onceOnly
                 ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => decide('always') }, t('approval.always'))
                 : null,
               h('button', { type: 'button', className: 'bm-btn small danger', onClick: () => decide('deny') }, t('approval.deny'))))
@@ -6738,28 +6882,33 @@ const DS_THEME_CSS = `
             const recent = new Set(turns.filter(turn => turn.kind === 'user').slice(-16).map(turn => turn.text))
             setEchoed(current => (current.length === 0 ? current : current.filter(item => !recent.has(item.text))))
           }, [turns])
-          const send = async (event) => {
+          const [busyMode, setBusyMode] = useState('queue')
+          const send = async (event, modeOverride = '') => {
             if (event && typeof event.preventDefault === 'function') event.preventDefault()
             const value = text.trim()
             if (busy) return
             if (value === '' && images.length === 0) return
+            const mode = modeOverride === 'steer' || modeOverride === 'queue' ? modeOverride : busyMode
             setBusy(true)
             setError('')
             try {
               const attachments = []
               for (const image of images) attachments.push(await uploadImage(image.file))
-              // Every Bot turn goes through the Host FIFO so a teammate message
-              // or Routine can never write the same Session concurrently.
+              // Every Bot turn goes through the Host dispatcher; while running,
+              // `steer` injects directly into DSH `agent.steer` (next-step) and
+              // `queue` injects into DSH `agent.followup` (next-turn native inbox).
               await hostCommand('bot.dispatch', {
                 botId: props.bot.id,
                 text: value,
                 chatId,
+                mode,
+                source: 'chat',
                 ...attachments.length > 0 ? { images: attachments } : {},
               })
               releaseImages(images)
               setImages([])
               setText('')
-              if (value !== '') setEchoed(current => [...current, { id: newId(), text: value, at: Date.now() }])
+              if (value !== '' && !running) setEchoed(current => [...current, { id: newId(), text: value, at: Date.now() }])
               if (inputRef.current) inputRef.current.focus()
               void refreshFeed(true)
               window.setTimeout(() => { void refreshFeed(true) }, 900)
@@ -6957,7 +7106,31 @@ const DS_THEME_CSS = `
                       onError: setError,
                     }),
                     running
-                      ? h('button', { type: 'button', className: 'bm-stop-btn', onClick: stop, title: t('chat.stop') }, '■')
+                      ? h(React.Fragment, null,
+                        (text.trim() !== '' || images.length > 0)
+                          ? h(React.Fragment, null,
+                            h('button', {
+                              type: 'button',
+                              className: 'bm-btn small',
+                              disabled: busy,
+                              title: t('chat.queueHint'),
+                              onClick: (e) => { void send(e, 'queue') },
+                            }, t('chat.queue')),
+                            h('button', {
+                              type: 'button',
+                              className: 'bm-btn small primary',
+                              disabled: busy,
+                              title: t('chat.steerHint'),
+                              onClick: (e) => { void send(e, 'steer') },
+                            }, t('chat.steer')))
+                          : h('button', {
+                            type: 'button',
+                            className: 'bm-btn small',
+                            disabled: busy,
+                            title: busyMode === 'steer' ? t('chat.steerHint') : t('chat.queueHint'),
+                            onClick: () => setBusyMode(m => (m === 'steer' ? 'queue' : 'steer')),
+                          }, busyMode === 'steer' ? t('chat.steer') : t('chat.queue')),
+                        h('button', { type: 'button', className: 'bm-stop-btn', onClick: stop, title: t('chat.stop') }, '■'))
                       : h('button', { type: 'submit', className: 'bm-send-btn', disabled: busy || (text.trim() === '' && images.length === 0), title: t('chat.send') },
                         h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
                           h('path', { d: 'M10 16V4M4 10l6-6 6 6', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }))))))))
@@ -7487,7 +7660,7 @@ const DS_THEME_CSS = `
             setBusy(true)
             setError('')
             try {
-              await hostCommand('room.send', { roomId: group.id, text: value })
+              await hostCommand('room.send', { roomId: group.id, text: value, source: 'room' })
               setText('')
             } catch (failure) {
               setError(failure && failure.message ? failure.message : String(failure))
@@ -10356,12 +10529,39 @@ const DS_THEME_CSS = `
               : null)
         }
 
+        const HELP_CATEGORY_LABELS = {
+          passkey: 'Passkey / 本机密钥验证',
+          hardware_key: '硬件安全密钥验证',
+          mfa: '二次验证 (MFA / 2FA)',
+          sms_otp: '短信 / 手机验证码',
+          biometric: '生物识别验证',
+          qr_login: '扫码登录',
+          automation_blocked: '网站拦截自动化',
+          captcha: '验证码自解未通过',
+          challenge: '人机挑战自解未通过',
+          login: '登录验证受阻',
+          manual: '页面交互受阻',
+          human_takeover: '屏幕正由你接管中',
+        }
+
+        function resolveHelpReasonLabel(item) {
+          if (!item) return HELP_CATEGORY_LABELS.manual
+          if (item.reasonLabel && String(item.reasonLabel).trim() !== '') return String(item.reasonLabel).trim()
+          const cat = String(item.category || 'manual').trim().toLowerCase()
+          return HELP_CATEGORY_LABELS[cat] || item.category || HELP_CATEGORY_LABELS.manual
+        }
+
         function ScreenHelpCard(props) {
           const t = useT()
           const item = props.entry
           const [note, setNote] = useState('')
           const [busy, setBusy] = useState(false)
           const previewUrl = item.previewDataUrl || botmodeApi(`screen/preview?botId=${encodeURIComponent(item.botId)}&cached=1`)
+          const reasonLabel = resolveHelpReasonLabel(item)
+          const reasonSummary = (item.reasonSummary && String(item.reasonSummary).trim()) || ''
+          const actionRequired = (item.actionRequired && String(item.actionRequired).trim()) || ''
+          const triedText = (item.tried && String(item.tried).trim()) || ''
+          const hasStructured = Boolean(reasonSummary || actionRequired || triedText)
           const decide = async (decision) => {
             setBusy(true)
             try {
@@ -10381,9 +10581,27 @@ const DS_THEME_CSS = `
             h('div', { className: 'bm-help-body' },
               h('div', { className: 'bm-help-head' },
                 h('span', { className: 'bm-approval-name' }, item.botName || item.botId),
-                h('span', { className: 'bm-help-badge' }, item.category || 'manual'),
+                h('span', { className: 'bm-help-badge', title: item.category || 'manual' }, `${t('screen.helpReasonPrefix')} · ${reasonLabel}`),
                 h('span', { className: 'bm-muted' }, t('screen.helpTitle'))),
-              h('div', { className: 'bm-help-reason' }, item.reason),
+              hasStructured
+                ? h('div', { className: 'bm-help-details' },
+                  reasonSummary
+                    ? h('div', { className: 'bm-help-row' },
+                      h('span', { className: 'bm-help-row-label' }, t('screen.helpReasonLabel')),
+                      h('span', { className: 'bm-help-reason' }, reasonSummary))
+                    : null,
+                  actionRequired
+                    ? h('div', { className: 'bm-help-row' },
+                      h('span', { className: 'bm-help-row-label' }, t('screen.helpActionLabel')),
+                      h('span', { className: 'bm-help-reason' }, actionRequired))
+                    : null,
+                  triedText
+                    ? h('div', { className: 'bm-help-row bm-help-row-muted' },
+                      h('span', { className: 'bm-help-row-label' }, t('screen.helpTriedLabel')),
+                      h('span', null, triedText))
+                    : null)
+                : h('div', { className: 'bm-help-reason' }, item.reason),
+              h('div', { className: 'bm-muted', style: { fontSize: '11.5px', marginTop: '2px' } }, t('screen.helpBoundaryHint')),
               h('div', { className: 'bm-help-controls' },
                 h('button', {
                   type: 'button', className: 'bm-btn small primary', disabled: busy,
@@ -11604,6 +11822,18 @@ const DS_THEME_CSS = `
             h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'files' }) }, t('screen.filesApp')))
           const errEl = err ? h('div', { className: 'bm-error', style: { margin: '0 14px 8px' } }, err) : null
 
+          const modalReasonLabel = modal.reasonLabel || (modal.category ? resolveHelpReasonLabel(modal) : '')
+          const modalReasonText = modal.reasonSummary || modal.reason || ''
+          const modalHeadReason = modalReasonLabel || modalReasonText
+            ? h('div', { className: 'bm-help-head', style: { flex: 1, minWidth: 0, overflow: 'hidden' } },
+              modalReasonLabel
+                ? h('span', { className: 'bm-help-badge' }, `${t('screen.helpReasonPrefix')} · ${modalReasonLabel}`)
+                : null,
+              modalReasonText
+                ? h('span', { className: 'bm-muted', style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: modalReasonText }, modalReasonText)
+                : null)
+            : h('span', { style: { flex: 1 } })
+
           if (inline) {
             // 内嵌到“屏幕”标签页：不再用遮罩弹层，直接铺满标签内容区。
             return h('div', {
@@ -11613,9 +11843,7 @@ const DS_THEME_CSS = `
             h('div', { className: 'bm-modal-head' },
               h('span', { className: 'bm-screen-dot', 'data-state': (screen && screen.state) || 'HUMAN_TAKEOVER' }),
               h('strong', { style: { fontSize: '13px' } }, `${modal.botName || modal.botId} · ${t('screen.takeoverState')}`),
-              modal.reason
-                ? h('span', { className: 'bm-muted', style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, modal.reason)
-                : h('span', { style: { flex: 1 } }),
+              modalHeadReason,
               popoutUrl
                 ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => { try { if (onPopout) onPopout(popoutUrl) } catch (_e) { /* ignore */ } } }, t('screen.popout'))
                 : null,
@@ -11632,7 +11860,7 @@ const DS_THEME_CSS = `
               h('div', { className: 'bm-modal-head' },
                 h('span', { className: 'bm-screen-dot', 'data-state': (screen && screen.state) || 'HUMAN_TAKEOVER' }),
                 h('strong', { style: { fontSize: '13px' } }, `${modal.botName || modal.botId} · ${t('screen.takeoverState')}`),
-                modal.reason ? h('span', { className: 'bm-muted', style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, modal.reason) : h('span', { style: { flex: 1 } }),
+                modalHeadReason,
                 (() => {
                   const raw = modal.gatewayStreamUrl
                   if (!raw) return null
@@ -12788,6 +13016,12 @@ const DS_THEME_CSS = `
               botId,
               botName,
               helpId: (helpEntry && helpEntry.id) || '',
+              category: (helpEntry && helpEntry.category) || '',
+              reasonLabel: (helpEntry && helpEntry.reasonLabel) || '',
+              reasonSummary: (helpEntry && helpEntry.reasonSummary) || '',
+              actionRequired: (helpEntry && helpEntry.actionRequired) || '',
+              tried: (helpEntry && helpEntry.tried) || '',
+              reason: (helpEntry && helpEntry.reason) || '',
               gatewayStreamUrl: (res && res.gateway_stream_url) || '',
               gatewayWsUrl: (res && res.gateway_ws_url) || '',
               popoutUrl,
@@ -13518,14 +13752,14 @@ const DS_THEME_CSS = `
           const [toast, setToast] = useState('')
           const [downloadSource, setDownloadSource] = useState('mirror')
           const [passwordInput, setPasswordInput] = useState('')
-          const [gatewayUrlInput, setGatewayUrlInput] = useState('')
-          const [revealLink, setRevealLink] = useState(false)
+          const [disclaimerChecked, setDisclaimerChecked] = useState(false)
+          const [turnstileNonce, setTurnstileNonce] = useState(0)
           const toastTimer = useRef(null)
 
           const flash = (message) => {
             setToast(message)
             if (toastTimer.current) window.clearTimeout(toastTimer.current)
-            toastTimer.current = window.setTimeout(() => setToast(''), 2200)
+            toastTimer.current = window.setTimeout(() => setToast(''), 2400)
           }
 
           useEffect(() => () => {
@@ -13533,7 +13767,7 @@ const DS_THEME_CSS = `
           }, [])
 
           const inferMode = (st) => {
-            if (!st) return 'worker'
+            if (!st) return 'quick'
             if (st.mode === 'quick' || st.mode === 'worker') return st.mode
             if (st.tunnel && st.tunnel.mode === 'quick') return 'quick'
             if (typeof st.publicUrl === 'string' && st.publicUrl.includes('.trycloudflare.com')) return 'quick'
@@ -13542,7 +13776,7 @@ const DS_THEME_CSS = `
 
           const syncRemoteError = (next) => {
             if (!next) return
-            if (next.healthy && (next.connectLink || next.appLink || next.link)) {
+            if (next.healthy && (next.qrUrl || next.publicUrl)) {
               setError('')
               return
             }
@@ -13550,52 +13784,36 @@ const DS_THEME_CSS = `
               setError('')
               return
             }
-            const errMsg = (next.gateway && next.gateway.lastError) || (next.tunnel && next.tunnel.lastError)
-            if (errMsg) {
-              setError(String(errMsg))
+            if (next.followEnabled === false) {
+              setError('')
               return
             }
-            setError('')
+            const errMsg = (next.gateway && next.gateway.lastError) || (next.tunnel && next.tunnel.lastError)
+            setError(errMsg ? String(errMsg) : '')
           }
 
-          const syncGatewayInput = (next) => {
-            if (next && next.gateway && next.gateway.gatewayUrl) {
-              setGatewayUrlInput((prev) => prev || next.gateway.gatewayUrl)
-            }
-            if (next && next.cloudflared && next.cloudflared.source) {
-              setDownloadSource(next.cloudflared.source === 'official' ? 'official' : 'mirror')
-            }
-          }
-
-          const load = async (ensure = false, { silent = false } = {}) => {
-            if (!silent) {
-              setError('')
-              setBusy(ensure ? t('remote.starting') : '')
-            }
+          const load = async ({ silent = false } = {}) => {
+            if (!silent) setError('')
             try {
-              let next = await hostRequest('remote')
-              syncGatewayInput(next)
-              const needsDownload = Boolean(next && inferMode(next) === 'quick' && next.cloudflared && next.cloudflared.needsDownload)
-              if (ensure && !needsDownload && (!next || !next.running || !next.healthy || !next.appLink)) {
-                setData(next)
-                next = await hostCommand('remote.up')
-              }
+              const next = await hostRequest('remote')
               setData(next)
-              syncGatewayInput(next)
+              if (next && next.cloudflared && next.cloudflared.source) {
+                setDownloadSource(next.cloudflared.source === 'official' ? 'official' : 'mirror')
+              }
               syncRemoteError(next)
             } catch (failure) {
               if (!silent) setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              if (!silent) setBusy('')
             }
           }
 
-          useEffect(() => { void load(true) }, [])
+          useEffect(() => { void load() }, [])
+
+          // 隧道启动中自动静默轮询，就绪后停止
           useEffect(() => {
             if (!data || !data.running || data.healthy) return undefined
             if (inferMode(data) === 'quick' && data.cloudflared && data.cloudflared.needsDownload) return undefined
             const timer = window.setInterval(() => {
-              void load(false, { silent: true })
+              void load({ silent: true })
             }, 2000)
             return () => window.clearInterval(timer)
           }, [data && data.running, data && data.healthy, data && data.mode, data && data.cloudflared && data.cloudflared.needsDownload])
@@ -13606,28 +13824,119 @@ const DS_THEME_CSS = `
             return () => window.removeEventListener('keydown', onKey)
           }, [onClose])
 
+          // 监听 Cloudflare Turnstile iframe 回传的人机验证票据
+          useEffect(() => {
+            const turnstileUrl = (data && data.turnstileUrl) || 'https://mibaot.us.ci/__turnstile'
+            let expectedOrigin = ''
+            try { expectedOrigin = new URL(turnstileUrl).origin } catch {}
+            const onMessage = async (event) => {
+              if (!event || !event.data || event.data.type !== 'dsh-turnstile-result') return
+              if (expectedOrigin && event.origin !== expectedOrigin) return
+              if (!event.data.ok || !event.data.passToken) {
+                setError(String(event.data.error || 'Cloudflare 人机验证未通过，请重试'))
+                return
+              }
+              setError('')
+              setBusy(t('remote.turnstileDone'))
+              try {
+                const res = await hostCommand('remote.confirmPersistent', {
+                  accepted: true,
+                  passToken: event.data.passToken,
+                  exp: event.data.exp,
+                  verifiedAt: event.data.verifiedAt,
+                  autoStart: true,
+                })
+                const next = (res && res.status) || (await hostRequest('remote'))
+                setData(next)
+                syncRemoteError(next)
+                flash(t('remote.modeSwitchedWorker'))
+              } catch (failure) {
+                setError(String(failure && failure.message ? failure.message : failure))
+                setTurnstileNonce((n) => n + 1)
+              } finally {
+                setBusy('')
+              }
+            }
+            window.addEventListener('message', onMessage)
+            return () => window.removeEventListener('message', onMessage)
+          }, [data && data.turnstileUrl])
+
+          const hasPassword = Boolean(data && (data.hasPassword || data.connectEnabled))
+          const followEnabled = Boolean(data && data.followEnabled !== false && hasPassword)
+          const currentMode = inferMode(data)
+          const isQuick = currentMode === 'quick'
+          const isWorker = !isQuick
+          const persistentVerified = Boolean(data && data.persistentVerified)
+          const needsPersistentGate = Boolean(hasPassword && isWorker && !persistentVerified)
+          const needsCloudflared = Boolean(hasPassword && isQuick && data && data.cloudflared && data.cloudflared.needsDownload)
+          const qrImage = data && (data.qrDataUrl || data.connectQrDataUrl)
+          const qrUrl = (data && (data.qrUrl || data.publicUrl)) || ''
+
+          const toggleFollow = async () => {
+            if (busy || !hasPassword) return
+            const nextEnabled = !(data && data.running ? true : followEnabled)
+            if (nextEnabled && isWorker && !persistentVerified) {
+              setError('请先阅读同意下方《持久连接使用声明》并完成 Cloudflare 人机检测')
+              return
+            }
+            setError('')
+            setBusy(nextEnabled ? t('remote.starting') : t('remote.stoppedToast'))
+            try {
+              const res = await hostCommand('remote.setEnabled', {
+                enabled: nextEnabled,
+                source: isQuick ? downloadSource : undefined,
+              })
+              const next = (res && res.status) || (await hostRequest('remote'))
+              setData(next)
+              syncRemoteError(next)
+              if (!nextEnabled) flash(t('remote.stoppedToast'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
           const switchMode = async (targetMode) => {
-            const currentMode = inferMode(data)
             if (targetMode === currentMode || busy) return
             setError('')
-            setRevealLink(false)
             setBusy(targetMode === 'quick' ? t('remote.modeSwitchingQuick') : t('remote.modeSwitchingWorker'))
             try {
               const res = await hostCommand('remote.setMode', { mode: targetMode })
               const next = (res && res.status) || (await hostRequest('remote'))
               setData(next)
-              syncGatewayInput(next)
               syncRemoteError(next)
-              if (!(res && res.needsCloudflared)) {
+              if (!(res && (res.needsCloudflared || res.needsPersistentVerify))) {
                 flash(targetMode === 'quick' ? t('remote.modeSwitchedQuick') : t('remote.modeSwitchedWorker'))
               }
             } catch (failure) {
-              const msg = String(failure && failure.message ? failure.message : failure)
-              if (/Unknown command\s+"remote\.setMode"/i.test(msg)) {
-                setError('后端插件尚未重载（仍运行更新前的旧版本），请完全退出并重启 DeepSeek Harness 后再切换模式。')
-              } else {
-                setError(msg)
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const savePassword = async ({ initialCreate = false } = {}) => {
+            const value = passwordInput.trim()
+            if (value.length < 4) {
+              setError('密码长度不能少于 4 位')
+              return
+            }
+            setError('')
+            setBusy(initialCreate ? t('remote.pwCreateBtn') : t('remote.pwChangeBtn'))
+            try {
+              let next = await hostCommand('remote.setPassword', { password: value })
+              setPasswordInput('')
+              // 首次创建密码后，若当前为临时模式且环境就绪则直接跟随启用；持久模式进入声明+人机验证页
+              if (initialCreate && inferMode(next) === 'quick' && !(next.cloudflared && next.cloudflared.needsDownload)) {
+                const enabledRes = await hostCommand('remote.setEnabled', { enabled: true })
+                if (enabledRes && enabledRes.status) next = enabledRes.status
               }
+              setData(next)
+              syncRemoteError(next)
+              flash(t('remote.pwUpdated'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
             } finally {
               setBusy('')
             }
@@ -13639,7 +13948,6 @@ const DS_THEME_CSS = `
             try {
               const next = await hostCommand('remote.up', { source: downloadSource })
               setData(next)
-              syncGatewayInput(next)
               syncRemoteError(next)
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
@@ -13648,96 +13956,16 @@ const DS_THEME_CSS = `
             }
           }
 
-          const rotateApp = async () => {
-            setError('')
-            setBusy(t('remote.rotating'))
-            try {
-              const next = await hostCommand('remote.rotateApp')
-              setData(next)
-              if (next && next.rotated) flash(t('remote.rotatedApp'))
-              else if (next && next.error === 'tunnel-not-ready') setError(t('remote.tunnelNotReady'))
-              else if (next && next.error === 'app-bridge-disabled') setError(t('remote.appDisabled'))
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
+          const restartTunnel = async () => {
+            if (busy) return
+            if (isWorker && !persistentVerified) {
+              setError('请先同意声明并完成 Cloudflare 人机检测')
+              return
             }
-          }
-
-          const setPassword = async () => {
-            const value = passwordInput.trim()
-            if (!value) { flash(t('remote.passwordPlaceholder')); return }
-            setError('')
-            setBusy(t('remote.passwordSetBtn'))
-            try {
-              const next = await hostCommand('remote.setPassword', { password: value })
-              setData(next)
-              setPasswordInput('')
-              setRevealLink(false)
-              flash(t('remote.passwordSaved'))
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
-          const clearPassword = async () => {
-            setError('')
-            setBusy(t('remote.passwordClearBtn'))
-            try {
-              const next = await hostCommand('remote.setPassword', { password: '' })
-              setData(next)
-              setRevealLink(false)
-              flash(t('remote.passwordCleared'))
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
-          const saveGatewayUrl = async () => {
-            setError('')
-            setBusy(t('remote.gatewaySaveBtn'))
-            try {
-              const res = await hostCommand('remote.gatewaySetUrl', { gatewayUrl: gatewayUrlInput.trim() })
-              if (res && res.status) {
-                setData(res.status)
-                if (res.gatewayUrl) setGatewayUrlInput(res.gatewayUrl)
-                syncRemoteError(res.status)
-              }
-              flash(t('remote.gatewaySaved'))
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
-          const resetGateway = async () => {
-            setError('')
-            setBusy(t('remote.gatewayResetting'))
-            try {
-              const res = await hostCommand('remote.gatewayReset')
-              if (res && res.status) {
-                setData(res.status)
-                syncRemoteError(res.status)
-              }
-              setRevealLink(false)
-              flash(t('remote.gatewayResetDone'))
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
-          const restart = async () => {
             setError('')
             setBusy(t('remote.restarting'))
             try {
-              const next = await hostCommand('remote.up', { restart: true })
+              const next = await hostCommand('remote.up', { restart: true, source: isQuick ? downloadSource : undefined })
               setData(next)
               syncRemoteError(next)
             } catch (failure) {
@@ -13747,12 +13975,14 @@ const DS_THEME_CSS = `
             }
           }
 
-          const stop = async () => {
+          const closeTunnel = async () => {
+            if (busy) return
             setError('')
             setBusy(t('remote.stoppedToast'))
             try {
               const next = await hostCommand('remote.down')
               setData(next)
+              setError('')
               flash(t('remote.stoppedToast'))
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
@@ -13761,82 +13991,54 @@ const DS_THEME_CSS = `
             }
           }
 
-          const currentMode = inferMode(data)
-          const isQuick = currentMode === 'quick'
-          const isWorker = !isQuick
-          const needsCloudflared = Boolean(isQuick && data && data.cloudflared && data.cloudflared.needsDownload)
-          const activeLink = (data && data.connectLink) || (data && data.appLink) || (data && data.link) || ''
-
-          const copy = async () => {
-            if (!activeLink) return
+          const copyAddress = async () => {
+            const addr = (data && data.publicUrl) || qrUrl
+            if (!addr) return
             try {
-              await navigator.clipboard.writeText(activeLink)
+              await navigator.clipboard.writeText(addr)
               flash(t('remote.copied'))
             } catch {
               flash(t('remote.copyFailed'))
             }
           }
 
-          const gw = data && data.gateway ? data.gateway : null
-          const gwStateKey = gw && gw.state ? `remote.gatewayState.${gw.state}` : ''
-          const gwStateLabel = gwStateKey ? (t(gwStateKey) !== gwStateKey ? t(gwStateKey) : gw.state) : '-'
+          const statusState = data && data.running ? (data.healthy && qrUrl ? 'online' : 'starting') : 'off'
+          const statusText = statusState === 'online'
+            ? t('remote.healthy')
+            : (statusState === 'starting' ? t('remote.tunnelStarting') : t('remote.stopped'))
 
-          const chips = []
-          if (data) {
-            chips.push(h('span', { className: 'bm-remote-chip', 'data-ok': data.running ? 'true' : 'false' },
-              data.running ? t('remote.running') : t('remote.stopped')))
-            if (data.running) {
-              chips.push(h('span', { className: 'bm-remote-chip', 'data-ok': data.healthy ? 'true' : 'false' },
-                data.healthy ? t('remote.healthy') : t('remote.unhealthy')))
-            }
-            if (isWorker && gw) {
-              chips.push(h('span', {
-                className: 'bm-remote-chip',
-                'data-ok': gw.connected ? 'true' : (data.running ? 'false' : undefined),
-              }, `Workers · ${gwStateLabel}`))
-              if (gw.hostId) {
-                chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.hostId')}: ${gw.hostId}`))
-              }
-            } else if (isQuick && data.tunnel && data.tunnel.mode) {
-              const tunnelOk = data.tunnel.state === 'running' && Boolean(data.tunnel.url || data.publicUrl)
-              const protoPart = data.tunnel.protocol && data.tunnel.protocol !== 'auto' ? ` (${data.tunnel.protocol})` : ''
-              const retryPart = data.tunnel.restarts > 0 && !tunnelOk ? ` · #${data.tunnel.restarts}` : ''
-              chips.push(h('span', {
-                className: 'bm-remote-chip',
-                'data-ok': data.running ? (tunnelOk ? 'true' : 'false') : undefined,
-              }, `${t('remote.tunnel')}: quick${protoPart} · ${data.tunnel.state || '-'}${retryPart}`))
-            }
-            if (data.pid) chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.pid')}: ${data.pid}`))
-          }
+          const isLightTheme = (() => {
+            try {
+              return document.documentElement.dataset.theme === 'light'
+                || document.body.classList.contains('light')
+            } catch { return false }
+          })()
+          const turnstileSrc = `${(data && data.turnstileUrl) || 'https://mibaot.us.ci/__turnstile'}?theme=${isLightTheme ? 'light' : 'dark'}&r=${turnstileNonce}`
 
-          // 双模式切换卡片：临时使用（Cloudflare 临时隧道） / 长期使用（中心 Workers 固定中转）
-          const modePane = h('div', { className: 'bm-remote-mode-wrap' },
-            h('div', { className: 'bm-remote-setup-title' }, t('remote.modeTitle')),
-            h('div', { className: 'bm-remote-mode-grid' },
+          // 1) 未创建密码：强制先设密码才能使用远程模块
+          const passwordGatePane = h('div', { className: 'bm-remote-setup' },
+            h('div', { className: 'bm-remote-setup-title' }, t('remote.pwGateTitle')),
+            h('div', { className: 'bm-remote-setup-desc' }, t('remote.pwGateDesc')),
+            h('div', { className: 'bm-remote-pw-inline' },
+              h('input', {
+                type: 'password',
+                className: 'bm-remote-input',
+                value: passwordInput,
+                placeholder: t('remote.pwCreatePlaceholder'),
+                onInput: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
+                onChange: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
+                onKeyDown: (event) => { if (event.key === 'Enter') void savePassword({ initialCreate: true }) },
+                disabled: Boolean(busy),
+              }),
               h('button', {
                 type: 'button',
-                className: 'bm-remote-mode-card',
-                'data-selected': isQuick ? 'true' : 'false',
-                disabled: Boolean(busy),
-                onClick: () => { void switchMode('quick') },
-              },
-                h('div', { className: 'bm-remote-mode-head' },
-                  h('span', { className: 'bm-remote-mode-name' }, t('remote.modeQuick')),
-                  isQuick ? h('span', { className: 'bm-remote-mode-badge' }, t('remote.modeActive')) : null),
-                h('div', { className: 'bm-remote-mode-desc' }, t('remote.modeQuickDesc'))),
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-mode-card',
-                'data-selected': isWorker ? 'true' : 'false',
-                disabled: Boolean(busy),
-                onClick: () => { void switchMode('worker') },
-              },
-                h('div', { className: 'bm-remote-mode-head' },
-                  h('span', { className: 'bm-remote-mode-name' }, t('remote.modeWorker')),
-                  isWorker ? h('span', { className: 'bm-remote-mode-badge' }, t('remote.modeActive')) : null),
-                h('div', { className: 'bm-remote-mode-desc' }, t('remote.modeWorkerDesc')))))
+                className: 'bm-remote-btn',
+                'data-primary': 'true',
+                disabled: Boolean(busy) || passwordInput.trim().length < 4,
+                onClick: () => { void savePassword({ initialCreate: true }) },
+              }, t('remote.pwCreateBtn'))))
 
-          // 临时使用模块专属：首次下载 cloudflared 引导卡
+          // 2) 临时连接首次安装 cloudflared 引导
           const quickSetupPane = h('div', { className: 'bm-remote-setup' },
             h('div', { className: 'bm-remote-setup-title' }, t('remote.setupTitle')),
             h('div', { className: 'bm-remote-setup-desc' }, t('remote.setupDesc')),
@@ -13868,94 +14070,76 @@ const DS_THEME_CSS = `
                 onClick: downloadAndStart,
               }, t('remote.downloadAndStart'))))
 
-          const isStopped = Boolean(data && !data.running && !busy && !needsCloudflared)
-          const emptyMessage = busy
-            || (isStopped
-              ? t('remote.stopped')
-              : (data && data.running && !activeLink
-                ? t('remote.tunnelStarting')
-                : (error ? t('remote.failed') : t('remote.starting'))))
+          // 3) 持久连接：声明阅读 + Cloudflare Turnstile 人机检测
+          const persistentGatePane = h('div', { className: 'bm-remote-disclaimer' },
+            h('div', { className: 'bm-remote-setup-title' }, t('remote.disclaimerTitle')),
+            h('p', { className: 'bm-remote-disclaimer-body' }, t('remote.disclaimerItems')),
+            h('label', { className: 'bm-remote-check' },
+              h('input', {
+                type: 'checkbox',
+                checked: disclaimerChecked,
+                onChange: (event) => setDisclaimerChecked(Boolean(event.target.checked)),
+                disabled: Boolean(busy),
+              }),
+              h('span', null, t('remote.disclaimerAgree'))),
+            disclaimerChecked
+              ? h('div', { className: 'bm-remote-turnstile-wrap' },
+                h('div', { className: 'bm-remote-hint' }, t('remote.turnstileTitle')),
+                h('iframe', {
+                  className: 'bm-remote-turnstile-frame',
+                  src: turnstileSrc,
+                  title: 'Cloudflare Turnstile',
+                  sandbox: 'allow-scripts allow-same-origin allow-forms allow-popups',
+                }))
+              : null)
 
-          const hasConnect = Boolean(data && data.connectEnabled && data.connectLink)
-          const qrDataUrl = hasConnect ? data.connectQrDataUrl : ((data && data.appQrDataUrl) || (data && data.qrDataUrl))
-          const qrError = hasConnect ? data.connectQrError : ((data && data.appQrError) || (data && data.qrError))
-          const connectEnabled = Boolean(data && data.connectEnabled)
-          const linkLabel = hasConnect ? t('remote.selfHosted') : t('remote.appLabel')
+          // 4) 主隧道二维码区（两个模式二维码均直接展示，不隐藏、不含密码与 token）
+          const tunnelMainPane = (() => {
+            if (!data) return h('div', { className: 'bm-remote-empty' }, t('remote.starting'))
+            if (needsPersistentGate) return persistentGatePane
+            if (needsCloudflared) return quickSetupPane
+            if (!followEnabled && !data.running) {
+              return h('div', { className: 'bm-remote-empty' }, t('remote.closedNotice'))
+            }
+            if (qrImage && qrUrl) {
+              return h('div', { className: 'bm-remote-pane' },
+                h('div', { className: 'bm-remote-qr-wrap' },
+                  h('img', { className: 'bm-remote-qr', src: qrImage, alt: 'QR' })),
+                h('div', { className: 'bm-remote-addr-row' },
+                  h('div', { className: 'bm-remote-link' }, data.publicUrl || qrUrl),
+                  h('button', {
+                    type: 'button',
+                    className: 'bm-remote-btn',
+                    onClick: copyAddress,
+                    disabled: Boolean(busy),
+                  }, t('remote.copyAddr'))),
+                h('div', { className: 'bm-remote-hint' }, t('remote.qrPrompt')))
+            }
+            return h('div', { className: 'bm-remote-empty' }, busy || t('remote.tunnelStarting'))
+          })()
 
-          // 连接卡片：二维码与公网地址默认隐藏，点「显示二维码」展示（使用自适应主题的 .bm-remote-link）
-          const connectPane = needsCloudflared
-            ? quickSetupPane
-            : ((data && activeLink)
-              ? h('div', { className: 'bm-remote-pane' },
-                hasConnect ? h('div', { className: 'bm-remote-hint' }, t('remote.selfHostedHint')) : null,
-                revealLink && qrDataUrl
-                  ? h('div', { className: 'bm-remote-qr-wrap' },
-                    h('img', { className: 'bm-remote-qr', src: qrDataUrl, alt: 'QR' }))
-                  : null,
-                revealLink && !qrDataUrl && qrError
-                  ? h('div', { className: 'bm-remote-error' }, qrError)
-                  : null,
-                revealLink && data.publicUrl
-                  ? h('div', { className: 'bm-remote-link' }, data.publicUrl)
-                  : null,
-                h('div', { className: 'bm-remote-hint' }, linkLabel),
-                h('button', {
-                  type: 'button', className: 'bm-remote-btn',
-                  onClick: () => setRevealLink((v) => !v),
-                }, revealLink ? t('remote.hideLink') : t('remote.revealLink')),
-                hasConnect ? null : h('div', { className: 'bm-remote-hint' }, t('remote.appHint')))
-              : h('div', { className: 'bm-remote-empty' }, emptyMessage))
-
-          // 密码设置 / 修改模块（两模式共用）
-          const passwordPane = h('div', { className: 'bm-remote-password-box' },
-            h('div', { className: 'bm-remote-hint' },
-              connectEnabled ? t('remote.passwordSet') : t('remote.passwordUnset')),
-            h('input', {
-              type: 'password',
-              className: 'bm-remote-input bm-remote-password-input',
-              value: passwordInput,
-              placeholder: t('remote.passwordPlaceholder'),
-              onInput: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
-              onChange: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
-              disabled: Boolean(busy),
-            }),
-            h('div', { className: 'bm-remote-password-actions' },
+          // 5) 两个模式共用的修改密码区（无需校验旧密码，直接修改）
+          const sharedPasswordPane = h('div', { className: 'bm-remote-password-box' },
+            h('div', { className: 'bm-remote-hint' }, t('remote.pwChangeTitle')),
+            h('div', { className: 'bm-remote-pw-inline' },
+              h('input', {
+                type: 'password',
+                className: 'bm-remote-input',
+                value: passwordInput,
+                placeholder: t('remote.pwChangePlaceholder'),
+                onInput: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
+                onChange: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
+                onKeyDown: (event) => { if (event.key === 'Enter') void savePassword({ initialCreate: false }) },
+                disabled: Boolean(busy),
+              }),
               h('button', {
-                type: 'button', className: 'bm-remote-btn', 'data-primary': 'true',
-                onClick: setPassword, disabled: Boolean(busy) || !passwordInput.trim(),
-              }, t('remote.passwordSetBtn')),
-              connectEnabled
-                ? h('button', {
-                  type: 'button', className: 'bm-remote-btn', 'data-danger': 'true',
-                  onClick: clearPassword, disabled: Boolean(busy),
-                }, t('remote.passwordClearBtn'))
-                : null))
+                type: 'button',
+                className: 'bm-remote-btn',
+                onClick: () => { void savePassword({ initialCreate: false }) },
+                disabled: Boolean(busy) || passwordInput.trim().length < 4,
+              }, t('remote.pwChangeBtn'))))
 
-          // 长期使用模块专属：中心 Workers 固定中转配置（自定义地址 / 重置专属 Host ID）
-          const workerSettingsPane = isWorker
-            ? h('div', { className: 'bm-remote-named-box' },
-              h('div', { className: 'bm-remote-cf-section' },
-                h('div', { className: 'bm-remote-setup-title' }, t('remote.gatewaySection')),
-                h('div', { className: 'bm-remote-hint' }, t('remote.gatewayHint')),
-                h('input', {
-                  type: 'text',
-                  className: 'bm-remote-input bm-remote-named-input',
-                  value: gatewayUrlInput,
-                  placeholder: (gw && gw.defaultGatewayUrl) || t('remote.gatewayUrlPlaceholder'),
-                  onInput: (event) => setGatewayUrlInput(event.target.value ? event.target.value : ''),
-                  onChange: (event) => setGatewayUrlInput(event.target.value ? event.target.value : ''),
-                  disabled: Boolean(busy),
-                }),
-                h('div', { className: 'bm-remote-named-row' },
-                  h('button', {
-                    type: 'button', className: 'bm-remote-btn',
-                    onClick: saveGatewayUrl, disabled: Boolean(busy),
-                  }, t('remote.gatewaySaveBtn')),
-                  h('button', {
-                    type: 'button', className: 'bm-remote-btn', 'data-danger': 'true',
-                    onClick: resetGateway, disabled: Boolean(busy),
-                  }, t('remote.gatewayResetBtn')))))
-            : null
+          const switchChecked = Boolean(hasPassword && (followEnabled || (data && data.running)))
 
           const dialog = h('div', {
             className: 'bm-modal-backdrop bm-remote-backdrop',
@@ -13964,42 +14148,78 @@ const DS_THEME_CSS = `
             h('div', { className: 'bm-remote-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('remote.title') },
               h('div', { className: 'bm-remote-head' },
                 h('div', null,
-                  h('div', { className: 'bm-remote-title' }, t('remote.title')),
-                  h('div', { className: 'bm-remote-sub' }, t('remote.appSubtitle'))),
-                h('button', { type: 'button', className: 'bm-remote-x', onClick: onClose, 'aria-label': t('remote.close') }, '×')),
+                  h('div', { className: 'bm-remote-title' },
+                    h('span', { className: 'bm-remote-status-dot', 'data-state': statusState }),
+                    t('remote.title')),
+                  h('div', { className: 'bm-remote-sub' },
+                    hasPassword
+                      ? `${statusText} · ${switchChecked ? t('remote.followOnHint') : t('remote.followOffHint')}`
+                      : t('remote.pwGateTitle'))),
+                h('div', { className: 'bm-remote-head-right' },
+                  hasPassword
+                    ? h('label', { className: 'bm-remote-switch-wrap', title: t('remote.followSwitch') },
+                      h('span', null, t('remote.followSwitch')),
+                      h('button', {
+                        type: 'button',
+                        role: 'switch',
+                        'aria-checked': switchChecked ? 'true' : 'false',
+                        className: 'bm-remote-switch',
+                        'data-checked': switchChecked ? 'true' : 'false',
+                        disabled: Boolean(busy),
+                        onClick: toggleFollow,
+                      }, h('span', { className: 'bm-remote-switch-thumb' })))
+                    : null,
+                  h('button', { type: 'button', className: 'bm-remote-x', onClick: onClose, 'aria-label': t('remote.close') }, '×'))),
+
               h('div', { className: 'bm-remote-body' },
-                chips.length > 0 ? h('div', { className: 'bm-remote-meta' }, ...chips) : null,
-                modePane,
-                connectPane,
-                passwordPane,
-                workerSettingsPane,
+                !data
+                  ? h('div', { className: 'bm-remote-empty' }, t('remote.starting'))
+                  : (!hasPassword
+                    ? passwordGatePane
+                    : h(React.Fragment, null,
+                      h('div', { className: 'bm-remote-tabs' },
+                        h('button', {
+                          type: 'button',
+                          className: 'bm-remote-tab',
+                          'data-active': isQuick ? 'true' : 'false',
+                          disabled: Boolean(busy),
+                          onClick: () => { void switchMode('quick') },
+                        }, t('remote.modeQuickShort')),
+                        h('button', {
+                          type: 'button',
+                          className: 'bm-remote-tab',
+                          'data-active': isWorker ? 'true' : 'false',
+                          disabled: Boolean(busy),
+                          onClick: () => { void switchMode('worker') },
+                        }, t('remote.modeWorkerShort'))),
+                      h('div', { className: 'bm-remote-explain' },
+                        isQuick ? t('remote.modeQuickExplain') : t('remote.modeWorkerExplain')),
+                      tunnelMainPane,
+                      sharedPasswordPane)),
                 busy ? h('div', { className: 'bm-remote-busy' }, busy) : null,
                 error ? h('div', { className: 'bm-remote-error' }, error) : null),
-              h('div', { className: 'bm-remote-foot' },
-                h('button', {
-                  type: 'button', className: 'bm-remote-btn', 'data-primary': 'true',
-                  onClick: copy, disabled: !activeLink,
-                }, t(hasConnect ? 'remote.copy' : 'remote.copyApp')),
-                h('button', {
-                  type: 'button',
-                  className: 'bm-remote-btn',
-                  onClick: () => load(Boolean(data && data.running && (!data.healthy || !activeLink))),
-                  disabled: Boolean(busy),
-                }, t('remote.refresh')),
-                hasConnect ? null : h('button', { type: 'button', className: 'bm-remote-btn', onClick: rotateApp, disabled: Boolean(busy) || !(data && data.appLink) }, t('remote.rotateApp')),
-                data && data.running && !needsCloudflared
-                  ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-primary': (!activeLink ? 'true' : undefined), onClick: restart, disabled: Boolean(busy) }, t('remote.restart'))
-                  : null,
-                data && data.running
-                  ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-danger': 'true', onClick: stop, disabled: Boolean(busy) }, t('remote.stop'))
-                  : h('button', {
-                    type: 'button',
-                    className: 'bm-remote-btn',
-                    'data-primary': 'true',
-                    onClick: () => (needsCloudflared ? downloadAndStart() : load(true)),
-                    disabled: Boolean(busy),
-                  }, t('remote.start')),
-                toast ? h('span', { className: 'bm-remote-toast' }, toast) : null)))
+
+              hasPassword && !needsPersistentGate && !needsCloudflared
+                ? h('div', { className: 'bm-remote-foot' },
+                  h('div', { className: 'bm-remote-actions-bar' },
+                    toast ? h('span', { className: 'bm-remote-toast', style: { marginRight: 'auto' } }, toast) : null,
+                    h('button', {
+                      type: 'button',
+                      className: 'bm-remote-btn',
+                      'data-primary': 'true',
+                      onClick: restartTunnel,
+                      disabled: Boolean(busy),
+                    }, t('remote.restartTunnel')),
+                    h('button', {
+                      type: 'button',
+                      className: 'bm-remote-btn',
+                      'data-danger': 'true',
+                      onClick: closeTunnel,
+                      disabled: Boolean(busy) || (!data.running && !followEnabled),
+                    }, t('remote.closeTunnel'))))
+                : (toast
+                  ? h('div', { className: 'bm-remote-foot' }, h('span', { className: 'bm-remote-toast' }, toast))
+                  : null)))
 
           // 侧边栏存在 transform 祖先，fixed 定位会被拽回；挂到 body 才是真正的全屏浮层
           return typeof ReactDOM?.createPortal === 'function' && document?.body

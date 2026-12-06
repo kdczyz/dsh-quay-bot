@@ -189,7 +189,30 @@ function sanitizeCloseCode(code) {
   return 1000
 }
 
-function buildResponseHeaders(rawHeaders, { hostId, setHostCookie, isHttps }) {
+function isRealtimeControlPath(pathname) {
+  return (
+    pathname === '/__dsh/health'
+    || pathname === '/__dsh/handshake'
+    || pathname === '/__dsh/bind'
+  )
+}
+
+function normalizeAgentLane(raw) {
+  const v = String(raw || '').trim().toLowerCase()
+  if (v === 'rt' || v === 'bulk') return v
+  return 'default'
+}
+
+function isStrictBlockedHttpPath(pathname, url) {
+  if (pathname === '/__dsh/connect') return true
+  if (url.searchParams.has('token')) return true
+  if (pathname === '/api' || pathname.startsWith('/api/')) return true
+  if (pathname === '/botmode/api' || pathname.startsWith('/botmode/api/')) return true
+  if (pathname === '/gw' || pathname.startsWith('/gw/')) return true
+  return false
+}
+
+function buildResponseHeaders(rawHeaders, { hostId, setHostCookie, isHttps, forceNoStore = false }) {
   const headers = new Headers()
   let hasContentEncoding = false
   if (rawHeaders && typeof rawHeaders === 'object') {
@@ -206,6 +229,9 @@ function buildResponseHeaders(rawHeaders, { hostId, setHostCookie, isHttps }) {
         headers.append(key, String(value))
       }
     }
+  }
+  if (forceNoStore) {
+    headers.set('cache-control', 'no-store')
   }
   if (setHostCookie && hostId) {
     const secureAttr = isHttps ? '; Secure' : ''
@@ -277,17 +303,28 @@ export class DshHub {
         return json({ error: 'agent_secret_mismatch' }, 403)
       }
 
-      // 踢掉同 hostId 的旧残留 agent 连接，保证单活跃连接、杜绝僵尸路由
-      for (const oldSock of this.state.getWebSockets('agent')) {
-        try { oldSock.close(4000, 'replaced') } catch {}
+      const lane = normalizeAgentLane(request.headers.get('x-agent-lane'))
+      // 按泳道隔离踢除旧僵尸连接：rt 与 bulk 双泳道并存互不干扰，消除国内跨境 TCP 丢包队头阻塞
+      if (lane === 'default') {
+        for (const oldSock of this.state.getWebSockets('agent')) {
+          try { oldSock.close(4000, 'replaced') } catch {}
+        }
+      } else {
+        for (const oldSock of this.state.getWebSockets(`agent:${lane}`)) {
+          try { oldSock.close(4000, 'replaced') } catch {}
+        }
+        for (const oldDef of this.state.getWebSockets('agent:default')) {
+          try { oldDef.close(4000, 'upgraded-dual-lane') } catch {}
+        }
       }
 
       const pair = new WebSocketPair()
       const client = pair[0]
       const server = pair[1]
       const protoVer = Number(request.headers.get('x-agent-proto') || '1')
-      this.state.acceptWebSocket(server, ['agent'])
-      server.serializeAttachment({ role: 'agent', hostId, protoVer, connectedAt: Date.now() })
+      const e2eMode = (request.headers.get('x-agent-e2e') || '').toLowerCase() === 'strict' ? 'strict' : 'optional'
+      this.state.acceptWebSocket(server, ['agent', `agent:${lane}`])
+      server.serializeAttachment({ role: 'agent', hostId, lane, protoVer, e2eMode, connectedAt: Date.now() })
       return new Response(null, { status: 101, webSocket: client })
     }
 
@@ -295,15 +332,6 @@ export class DshHub {
     const hostId = request.headers.get('x-dsh-internal-host-id') || ''
     const stripHostPrefix = request.headers.get('x-dsh-internal-strip-prefix') === '1'
     const setHostCookie = request.headers.get('x-dsh-internal-set-cookie') === '1'
-
-    const agentSockets = this.state.getWebSockets('agent')
-    const agent = agentSockets[agentSockets.length - 1]
-    if (!agent) {
-      return json({ error: 'agent_offline', hostId }, 503)
-    }
-
-    let agentProto = 1
-    try { agentProto = Number(agent.deserializeAttachment()?.protoVer || 1) } catch {}
 
     let upstreamPath = url.pathname
     if (stripHostPrefix && (upstreamPath === `/${hostId}` || upstreamPath.startsWith(`/${hostId}/`))) {
@@ -314,14 +342,38 @@ export class DshHub {
     const isHttps = url.protocol === 'https:'
     const upgrade = (request.headers.get('upgrade') || '').toLowerCase()
 
+    // 双泳道智能分流：实时 WS 与控制面走 rt 快车道，普通 HTTP / E2EE 大载荷走 bulk 数据车道（互为热备）
+    const preferredLane = (upgrade === 'websocket' || isRealtimeControlPath(upstreamPath)) ? 'rt' : 'bulk'
+    const agent = this.#findAgentWs(preferredLane)
+    if (!agent) {
+      return json({ error: 'agent_offline', hostId }, 503)
+    }
+
+    let agentAtt = {}
+    try { agentAtt = agent.deserializeAttachment() || {} } catch {}
+    // 严格主机隔离防御：确保本 DO 的 agent socket 明确归属目标 hostId
+    if (agentAtt.hostId && hostId && agentAtt.hostId !== hostId) {
+      return json({ error: 'host_isolation_mismatch', hostId }, 403)
+    }
+    const agentProto = Number(agentAtt.protoVer || 1)
+    const strictE2e = agentAtt.e2eMode === 'strict'
+
     // 2a) 客户端 WebSocket 升级（/api/remote.mux、/__dsh/ws、/gw/ws/... 等）
     if (upgrade === 'websocket') {
+      if (strictE2e && upstreamPath !== '/__dsh/ws') {
+        return json({
+          error: 'e2e_strict_required',
+          hostId,
+          hint: '严格零知识模式下仅允许经 /__dsh/ws 建立端到端加密 WebSocket',
+        }, 403)
+      }
       const pair = new WebSocketPair()
       const client = pair[0]
       const server = pair[1]
       const id = crypto.randomUUID()
+      const chosenLane = agentAtt.lane || 'rt'
       this.state.acceptWebSocket(server, [`client:${id}`, 'client'])
-      server.serializeAttachment({ role: 'client', bridgeId: id })
+      server.serializeAttachment({ role: 'client', bridgeId: id, lane: chosenLane })
       try {
         agent.send(JSON.stringify({
           type: 'ws-open',
@@ -350,6 +402,13 @@ export class DshHub {
     }
 
     // 2b) 普通 HTTP / SSE 请求
+    if (strictE2e && isStrictBlockedHttpPath(upstreamPath, url)) {
+      return json({
+        error: 'e2e_strict_required',
+        hostId,
+        hint: '严格零知识模式已开启，明文业务路径已被边缘拦截；请使用 /__dsh/e2e 密文通道',
+      }, 403)
+    }
     const id = crypto.randomUUID()
     const hasBody = !['GET', 'HEAD'].includes(request.method)
     const bodyBytes = hasBody ? new Uint8Array(await request.arrayBuffer()) : null
@@ -361,6 +420,7 @@ export class DshHub {
         hostId,
         setHostCookie,
         isHttps,
+        forceNoStore: upstreamPath.startsWith('/__dsh/'),
         started: false,
         writer: null,
         timer: null,
@@ -444,18 +504,27 @@ export class DshHub {
     return null
   }
 
-  #findAgentWs() {
-    const list = this.state.getWebSockets('agent')
-    return list[list.length - 1] || null
+  #findAgentWs(preferredLane = null) {
+    const pick = (tag) => {
+      const list = this.state.getWebSockets(tag)
+      return list && list.length > 0 ? list[list.length - 1] : null
+    }
+    if (preferredLane === 'rt') {
+      return pick('agent:rt') || pick('agent:default') || pick('agent:bulk') || pick('agent')
+    }
+    if (preferredLane === 'bulk') {
+      return pick('agent:bulk') || pick('agent:default') || pick('agent:rt') || pick('agent')
+    }
+    return pick('agent:rt') || pick('agent:default') || pick('agent:bulk') || pick('agent')
   }
 
   async webSocketMessage(ws, raw) {
     let att = {}
     try { att = ws.deserializeAttachment() || {} } catch {}
 
-    // 客户端 WS → agent WS（文本走 JSON，二进制走 v2 零 Base64 二进制帧）
+    // 客户端 WS → agent WS（优先发回建链时的实时泳道，故障时自动切换热备泳道）
     if (att.role === 'client') {
-      const agent = this.#findAgentWs()
+      const agent = this.#findAgentWs(att.lane || 'rt')
       if (!agent) {
         try { ws.close(1011, 'agent offline') } catch {}
         return
@@ -524,6 +593,21 @@ export class DshHub {
     // agent WS → 客户端：文本 JSON 控制帧（兼容 v1）
     let msg
     try { msg = JSON.parse(raw) } catch { return }
+
+    if (msg.type === 'agent-policy') {
+      // 同步更新本 DO 下所有活跃泳道的严格模式策略
+      for (const sock of this.state.getWebSockets('agent')) {
+        try {
+          const prev = sock.deserializeAttachment() || {}
+          sock.serializeAttachment({
+            ...prev,
+            role: 'agent',
+            e2eMode: msg.e2eStrict ? 'strict' : 'optional',
+          })
+        } catch {}
+      }
+      return
+    }
 
     if (msg.type === 'res' && msg.id) {
       const entry = this.pending.get(msg.id)
@@ -606,7 +690,7 @@ export class DshHub {
     let att = {}
     try { att = ws.deserializeAttachment() || {} } catch {}
     if (att.role === 'client') {
-      const agent = this.#findAgentWs()
+      const agent = this.#findAgentWs(att.lane || 'rt')
       if (agent) {
         try {
           agent.send(JSON.stringify({
@@ -644,6 +728,94 @@ export class DshHub {
   }
 }
 
+// 站点公钥由部署方通过 TURNSTILE_SITEKEY 环境变量注入；不在源码中内置任何账号的站点密钥。
+const DEFAULT_TURNSTILE_SITEKEY = ''
+const TURNSTILE_PASS_TTL_MS = 30 * 86_400_000
+const TURNSTILE_CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'content-type',
+}
+
+async function hmacSha256Hex(secret, message) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    TEXT_ENCODER.encode(String(secret)),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const sig = await crypto.subtle.sign('HMAC', key, TEXT_ENCODER.encode(String(message)))
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function issueTurnstilePass(secret) {
+  const exp = Date.now() + TURNSTILE_PASS_TTL_MS
+  const sig = await hmacSha256Hex(secret, `dsh-turnstile-pass:v1:${exp}`)
+  return { passToken: `v1.${exp}.${sig}`, exp, verifiedAt: new Date().toISOString() }
+}
+
+async function verifyTurnstilePass(secret, passToken) {
+  if (typeof passToken !== 'string') return false
+  const parts = passToken.trim().split('.')
+  if (parts.length !== 3 || parts[0] !== 'v1') return false
+  const exp = Number(parts[1])
+  if (!Number.isFinite(exp) || exp < Date.now()) return false
+  const expected = await hmacSha256Hex(secret, `dsh-turnstile-pass:v1:${exp}`)
+  return timingSafeEqualStr(expected, parts[2])
+}
+
+function renderTurnstilePage(sitekey, theme) {
+  const safeTheme = theme === 'light' ? 'light' : 'dark'
+  const bg = safeTheme === 'light' ? '#f8fafc' : '#18181f'
+  const fg = safeTheme === 'light' ? '#1f2937' : '#e5e7eb'
+  const muted = safeTheme === 'light' ? '#6b7280' : '#9ca3af'
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cloudflare 人机验证</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:8px 4px;background:${bg};color:${fg};font:13px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:92px}
+#status{margin-top:6px;font-size:12px;color:${muted};text-align:center}
+#status.ok{color:#22c55e}
+#status.err{color:#f87171}
+</style>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+</head><body>
+<div class="cf-turnstile" data-sitekey="${sitekey}" data-theme="${safeTheme}" data-callback="onTurnstilePass" data-error-callback="onTurnstileErr" data-expired-callback="onTurnstileExp"></div>
+<div id="status">请完成上方 Cloudflare 人机检测以防滥用</div>
+<script>
+function setStatus(msg, cls){var el=document.getElementById('status');if(!el)return;el.textContent=msg;el.className=cls||'';}
+window.onTurnstilePass = async function(token){
+  setStatus('正在校验人机验证结果…','');
+  try{
+    var res = await fetch('/__turnstile/verify',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:token})});
+    var data = await res.json();
+    if(!res.ok || !data || !data.verified){
+      setStatus('人机验证未通过，请重试','err');
+      window.parent.postMessage({type:'dsh-turnstile-result',ok:false,error:(data&&data.error)||'verify_failed'},'*');
+      return;
+    }
+    setStatus('✓ Cloudflare 人机验证已通过','ok');
+    window.parent.postMessage({type:'dsh-turnstile-result',ok:true,passToken:data.passToken,exp:data.exp,verifiedAt:data.verifiedAt},'*');
+  }catch(e){
+    setStatus('校验网络异常，请重试','err');
+    window.parent.postMessage({type:'dsh-turnstile-result',ok:false,error:String(e&&e.message||e)},'*');
+  }
+};
+window.onTurnstileErr = function(){ setStatus('人机检测加载异常，请刷新重试','err'); };
+window.onTurnstileExp = function(){ setStatus('验证已过期，请重新勾选','err'); };
+</script>
+</body></html>`
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  })
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
@@ -651,6 +823,61 @@ export default {
     // 顶层健康检查（不打 Durable Object，零 DO 配额消耗）
     if (url.pathname === '/ping' || url.pathname === '/healthz') {
       return new Response('ok', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
+    }
+
+    // Cloudflare Turnstile 人机检测页面与服务端校验（持久中继防滥用）
+    if (url.pathname === '/__turnstile') {
+      const sitekey = String(env.TURNSTILE_SITEKEY || DEFAULT_TURNSTILE_SITEKEY).trim()
+      if (!sitekey) return json({ error: 'turnstile_not_configured' }, 503, TURNSTILE_CORS)
+      const theme = url.searchParams.get('theme') || 'dark'
+      return renderTurnstilePage(sitekey, theme)
+    }
+
+    if (url.pathname === '/__turnstile/verify') {
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204, headers: { ...TURNSTILE_CORS, 'cache-control': 'no-store' } })
+      }
+      if (request.method !== 'POST') {
+        return json({ error: 'method_not_allowed' }, 405, TURNSTILE_CORS)
+      }
+      const secret = String(env.TURNSTILE_SECRET || '').trim()
+      if (!secret) {
+        return json({ error: 'turnstile_not_configured' }, 503, TURNSTILE_CORS)
+      }
+      let body = null
+      try { body = await request.json() } catch {}
+      if (!body || typeof body !== 'object') {
+        return json({ error: 'bad_request' }, 400, TURNSTILE_CORS)
+      }
+      // 1) 本地后端二次验票（防伪造）
+      if (typeof body.passToken === 'string' && body.passToken.trim()) {
+        const ok = await verifyTurnstilePass(secret, body.passToken.trim())
+        return json({ ok, verified: ok }, ok ? 200 : 403, TURNSTILE_CORS)
+      }
+      // 2) 校验 Cloudflare Turnstile 令牌并签发防滥用通行证
+      const cfToken = typeof body.token === 'string' ? body.token.trim() : ''
+      if (!cfToken) return json({ error: 'missing_turnstile_token' }, 400, TURNSTILE_CORS)
+      const form = new URLSearchParams()
+      form.set('secret', secret)
+      form.set('response', cfToken)
+      const remoteIp = request.headers.get('cf-connecting-ip')
+      if (remoteIp) form.set('remoteip', remoteIp)
+      const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      })
+      const verifyData = await verifyRes.json().catch(() => null)
+      if (!verifyData?.success) {
+        return json({
+          ok: false,
+          verified: false,
+          error: 'turnstile_rejected',
+          codes: verifyData?.['error-codes'] || [],
+        }, 403, TURNSTILE_CORS)
+      }
+      const pass = await issueTurnstilePass(secret)
+      return json({ ok: true, verified: true, ...pass }, 200, TURNSTILE_CORS)
     }
 
     const locationHint = resolveLocationHint(request)

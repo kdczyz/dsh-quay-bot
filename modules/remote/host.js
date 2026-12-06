@@ -359,9 +359,11 @@ export class RemoteGateway {
   #resolveRuntime = null
   #serviceInstalledCache = null
   #serviceInstalledAt = 0
+  #ownedExternalAgentPid = null
 
   constructor({
     home = DEFAULT_HOME,
+    backupPrefsPath,
     bin,
     logger = console,
     serviceName = 'dsh-remote.service',
@@ -369,14 +371,26 @@ export class RemoteGateway {
     useSystemService,
     resolveRuntime,
     gatewayUrl,
+    hostManaged = false,
   } = {}) {
     this.home = home
+    this.hostManaged = Boolean(hostManaged)
+    const defaultDshHome = process.env.DSH_HOME && process.env.DSH_HOME !== ''
+      ? process.env.DSH_HOME
+      : join(homedir(), '.dsh')
+    this.backupPrefsPath = backupPrefsPath !== undefined
+      ? (backupPrefsPath || null)
+      : (home === DEFAULT_HOME ? join(defaultDshHome, 'botmode', 'remote-preferences.json') : null)
     this.bin = bin || BIN_CANDIDATES.find((candidate) => existsSync(candidate)) || BUNDLED_BIN
     this.logger = logger
     this.serviceName = serviceName
-    this.useSystemd = useSystemd ?? (home === DEFAULT_HOME && !bin && process.platform === 'linux')
+    this.useSystemd = this.hostManaged
+      ? false
+      : (useSystemd ?? (home === DEFAULT_HOME && !bin && process.platform === 'linux'))
     this.#resolveRuntime = typeof resolveRuntime === 'function' ? resolveRuntime : () => resolveNodeRuntime()
-    const serviceEnabled = useSystemService ?? (home === DEFAULT_HOME && !bin)
+    const serviceEnabled = this.hostManaged
+      ? false
+      : (useSystemService ?? (home === DEFAULT_HOME && !bin))
     this.service = serviceEnabled
       ? createServiceManager({ home, bin: this.bin, configPath: join(home, 'config.json'), logger, resolveRuntime: this.#resolveRuntime })
       : null
@@ -419,7 +433,7 @@ export class RemoteGateway {
   async #effectiveGatewayUrl() {
     if (this.explicitGatewayUrl === null) return null
     if (this.explicitGatewayUrl) return normalizeGatewayUrl(this.explicitGatewayUrl)
-    const cfg = await readJson(this.gatewayConfigPath)
+    const cfg = await this.#readGatewayConfig()
     if (cfg?.gatewayUrl) {
       try { return normalizeGatewayUrl(cfg.gatewayUrl) } catch {}
     }
@@ -431,18 +445,20 @@ export class RemoteGateway {
    * - 'worker'：长期使用（中心 Cloudflare Workers 固定中转，免 cloudflared）
    * - 'quick' ：临时使用（Cloudflare Quick Tunnel 临时隧道）
    * - 'offline'：离线测试模式（单测显式配置 public.mode=none + proxy.publicUrl 且无 gateway 配置）
+   *
+   * 优先级严格尊重用户历史偏好（含跨重装镜像备份），避免升级/重装时把临时隧道误切回持久隧道或反向覆盖。
    */
   async #resolveRemoteMode() {
     if (this.explicitGatewayUrl === null) return 'quick'
-    const gwCfg = await readJson(this.gatewayConfigPath)
+    const gwCfg = await this.#readGatewayConfig()
     if (gwCfg?.mode === 'quick' || gwCfg?.mode === 'worker') return gwCfg.mode
-    const identity = await readJson(this.gatewayIdentityPath)
-    if (identity?.hostId && identity?.secret) return 'worker'
     const cfg = await readJson(this.configPath)
     if (cfg?.public?.mode === 'none' && cfg?.proxy?.publicUrl) return 'offline'
     if (cfg?.public?.mode === 'quick') return 'quick'
     const runtime = await readJson(this.runtimePath)
     if (runtime?.tunnel?.mode === 'quick') return 'quick'
+    const identity = await readJson(this.gatewayIdentityPath)
+    if (identity?.hostId && identity?.secret) return 'worker'
     return 'worker'
   }
 
@@ -451,18 +467,194 @@ export class RemoteGateway {
     return (await this.#resolveRemoteMode()) === 'worker'
   }
 
-  /** 切换远程模式：'quick'（临时使用，CF 临时隧道）或 'worker'（长期使用，中心 Workers 固定中转）。 */
+  #isValidConsentRecord(consent) {
+    if (!consent || typeof consent !== 'object' || consent.accepted !== true) return false
+    if (consent.verified === true) return true
+    if (typeof consent.passToken === 'string' && consent.passToken.trim() !== '') return true
+    if (typeof consent.verifiedAt === 'string' && consent.verifiedAt.trim() !== '') return true
+    return false
+  }
+
+  /**
+   * 读取并合并 gateway-config.json 与跨重装镜像备份（remote-preferences.json）：
+   * - 任一侧有已通过的 persistentConsent（阅读条款+人机验证）即永久保留，永不丢失；
+   * - 模式/开关/网关地址等按 updatedAt 取最新，且主文件缺失时自动从备份自愈回写。
+   */
+  async #readGatewayConfig() {
+    const primaryRaw = await readJson(this.gatewayConfigPath)
+    const primary = primaryRaw && typeof primaryRaw === 'object' ? primaryRaw : null
+    const backupRaw = this.backupPrefsPath ? await readJson(this.backupPrefsPath) : null
+    const backup = backupRaw && typeof backupRaw === 'object' ? backupRaw : null
+    if (!primary && !backup) return {}
+    if (primary && !backup) {
+      // 存量老用户首次升级到带镜像备份的版本：顺手把已有偏好同步备份一份，防止后续卸载重装丢失
+      if (this.backupPrefsPath) {
+        await atomicWriteFile(this.backupPrefsPath, `${JSON.stringify(primary, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
+      }
+      return primary
+    }
+    if (!primary && backup) {
+      // 重装或主配置丢失：自动从镜像备份恢复主配置
+      await atomicWriteFile(this.gatewayConfigPath, `${JSON.stringify(backup, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
+      return backup
+    }
+    const pTime = Date.parse(primary.updatedAt || '') || 0
+    const bTime = Date.parse(backup.updatedAt || '') || 0
+    const newer = bTime > pTime ? backup : primary
+    const older = bTime > pTime ? primary : backup
+    const mergedConsent = this.#isValidConsentRecord(newer.persistentConsent)
+      ? newer.persistentConsent
+      : (this.#isValidConsentRecord(older.persistentConsent) ? older.persistentConsent : (newer.persistentConsent ?? older.persistentConsent))
+    const merged = {
+      ...older,
+      ...newer,
+      ...(mergedConsent ? { persistentConsent: mergedConsent } : {}),
+    }
+    // 若从备份补回了缺失字段（例如重装后 gateway-config 丢了 persistentConsent 或 mode），自动回写主配置
+    const needHealPrimary = (
+      (!this.#isValidConsentRecord(primary.persistentConsent) && this.#isValidConsentRecord(merged.persistentConsent))
+      || (!primary.mode && Boolean(merged.mode))
+      || (typeof primary.enabled !== 'boolean' && typeof merged.enabled === 'boolean')
+    )
+    if (needHealPrimary) {
+      await atomicWriteFile(this.gatewayConfigPath, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
+    }
+    return merged
+  }
+
+  async #writeGatewayConfig(patch) {
+    const prev = await this.#readGatewayConfig()
+    const next = {
+      ...prev,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    }
+    // 绝不允许普通偏好更新意外抹掉已通过的条款与人机验证记录
+    if (
+      patch
+      && !('persistentConsent' in patch)
+      && this.#isValidConsentRecord(prev.persistentConsent)
+    ) {
+      next.persistentConsent = prev.persistentConsent
+    }
+    const serialized = `${JSON.stringify(next, null, 2)}\n`
+    await atomicWriteFile(this.gatewayConfigPath, serialized, { mode: 0o600 })
+    if (this.backupPrefsPath) {
+      await atomicWriteFile(this.backupPrefsPath, serialized, { mode: 0o600 }).catch(() => {})
+    }
+    return next
+  }
+
+  #hasConnectPassword() {
+    try {
+      const cfg = this.#loadRemoteConfig()
+      return new ConnectPassword({
+        stateDir: cfg.stateDir,
+        configPassword: cfg.proxy?.connectPassword ?? null,
+      }).enabled()
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * 判定用户是否已阅读条款并通过一次 Cloudflare Turnstile 人机验证。
+   * 一旦通过即在本机永久有效（不再因 30 天 passExp 过期或插件升级/重装而反复弹窗拦截隧道连接）。
+   */
+  #isPersistentVerified(gwCfg) {
+    return this.#isValidConsentRecord(gwCfg?.persistentConsent)
+  }
+
+  async #isFollowEnabled(gwCfg = null) {
+    const cfg = gwCfg ?? (await this.#readGatewayConfig())
+    if (typeof cfg.enabled === 'boolean') return cfg.enabled
+    // 首次未显式设置时：只要已经设过连接密码就默认跟随 DSH 网关启停
+    return this.#hasConnectPassword()
+  }
+
+  /** 总开关（滑动开关）：开启后随 DSH 网关自动启停；关闭后立即停止隧道且不再跟随重启。 */
+  async setEnabled({ enabled, source } = {}) {
+    const want = Boolean(enabled)
+    if (!want) {
+      await this.#writeGatewayConfig({ enabled: false })
+      const st = await this.down({ keepFollowState: true })
+      return { ok: true, enabled: false, status: st }
+    }
+    if (!this.#hasConnectPassword()) {
+      throw new Error('请先创建远程连接密码后再启用远程访问')
+    }
+    const mode = await this.#resolveRemoteMode()
+    const gwCfg = await this.#readGatewayConfig()
+    if (mode === 'worker' && this.hostManaged && !this.#isPersistentVerified(gwCfg)) {
+      return { ok: false, enabled: false, needsPersistentVerify: true, status: await this.status() }
+    }
+    await this.#writeGatewayConfig({ enabled: true })
+    const st = await this.up({ source, restart: false })
+    return { ok: true, enabled: true, status: st }
+  }
+
+  /** 持久模式启用门禁：核验声明勾选 + Cloudflare Turnstile 人机验证票据，通过后落盘并可选自动启用。 */
+  async confirmPersistent({ accepted, passToken, exp = null, verifiedAt = null, autoStart = true } = {}) {
+    if (!accepted) {
+      throw new Error('请先阅读并勾选同意《持久中继服务使用声明》')
+    }
+    const token = String(passToken ?? '').trim()
+    if (!token) {
+      throw new Error('请先完成 Cloudflare 人机检测验证')
+    }
+    const gwUrl = (await this.#effectiveGatewayUrl()) || DEFAULT_GATEWAY_URL
+    // 向中心 Worker 服务端复验 HMAC 票据，防止绕过 Cloudflare Turnstile
+    const verifyRes = await fetch(`${gwUrl}/__turnstile/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passToken: token }),
+      signal: AbortSignal.timeout(10_000),
+    }).catch((err) => {
+      throw new Error(`无法连接验证服务：${String(err?.message ?? err)}`)
+    })
+    const verifyData = await verifyRes.json().catch(() => null)
+    if (!verifyRes.ok || !verifyData?.verified) {
+      throw new Error('Cloudflare 人机验证票据无效或已过期，请重新点击人机检测')
+    }
+    const consent = {
+      accepted: true,
+      verified: true,
+      passToken: token,
+      passExp: Number(exp) > Date.now() ? Number(exp) : Date.now() + 30 * 86_400_000,
+      verifiedAt: verifiedAt || new Date().toISOString(),
+    }
+    await this.#writeGatewayConfig({
+      mode: 'worker',
+      gatewayUrl: gwUrl,
+      persistentConsent: consent,
+      ...(autoStart && this.#hasConnectPassword() ? { enabled: true } : {}),
+    })
+    // 确保 config.json 处于无 cloudflared 模式
+    await this.#ensureDefaultConfig().catch(() => {})
+    const cfg = (await readJson(this.configPath)) || {}
+    const nextCfg = {
+      ...cfg,
+      public: { ...(cfg.public || {}), mode: 'none', hostname: null, tunnelToken: null, refreshCommand: null },
+    }
+    await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
+    if (autoStart && this.#hasConnectPassword()) {
+      const st = await this.up({ restart: true })
+      return { ok: true, verified: true, status: st }
+    }
+    return { ok: true, verified: true, status: await this.status() }
+  }
+
+  /** 切换远程模式：'quick'（临时连接，自建 CF 临时隧道）或 'worker'（持久连接，云端中继固定隧道）。 */
   async setMode({ mode, source } = {}) {
     const normalized = mode === 'quick' ? 'quick' : (mode === 'worker' ? 'worker' : null)
     if (!normalized) {
-      throw new Error('模式仅支持 quick（临时使用）或 worker（长期使用）')
+      throw new Error('模式仅支持 quick（临时连接）或 worker（持久连接）')
     }
     const currentUrl = (await this.#effectiveGatewayUrl()) || DEFAULT_GATEWAY_URL
-    await atomicWriteFile(
-      this.gatewayConfigPath,
-      `${JSON.stringify({ mode: normalized, gatewayUrl: currentUrl, updatedAt: new Date().toISOString() }, null, 2)}\n`,
-      { mode: 0o600 },
-    )
+    const prevGwCfg = await this.#readGatewayConfig()
+    const followEnabled = await this.#isFollowEnabled(prevGwCfg)
+    const hasPassword = this.#hasConnectPassword()
+    await this.#writeGatewayConfig({ mode: normalized, gatewayUrl: currentUrl })
 
     // 同步更新本地 relay config.json 的 public.mode
     await this.#ensureDefaultConfig().catch(() => {})
@@ -482,9 +674,13 @@ export class RemoteGateway {
         },
       }
       await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 })
+      if (this.hostManaged && (!hasPassword || !followEnabled)) {
+        await this.down({ keepFollowState: true }).catch(() => {})
+        return { ok: true, mode: 'quick', status: await this.status() }
+      }
       const cf = await this.detectCloudflared()
       if (cf.needsDownload && !source) {
-        await this.down().catch(() => {})
+        await this.down({ keepFollowState: true }).catch(() => {})
         return { ok: true, mode: 'quick', needsCloudflared: true, status: await this.status() }
       }
       const status = await this.up({ source, restart: true })
@@ -503,6 +699,16 @@ export class RemoteGateway {
       },
     }
     await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 })
+    // 持久模式必须先同意声明 + 通过 Cloudflare 人机检测（宿主托管模式下生效）
+    if (this.hostManaged && (!hasPassword || !followEnabled || !this.#isPersistentVerified(prevGwCfg))) {
+      await this.down({ keepFollowState: true }).catch(() => {})
+      return {
+        ok: true,
+        mode: 'worker',
+        needsPersistentVerify: !this.#isPersistentVerified(prevGwCfg),
+        status: await this.status(),
+      }
+    }
     const runtime = await readJson(this.runtimePath)
     const needRelayRestart = Boolean(runtime?.tunnel?.mode && runtime.tunnel.mode !== 'none')
     const status = await this.up({ restart: needRelayRestart })
@@ -701,8 +907,38 @@ export class RemoteGateway {
     return homedir()
   }
 
+  async #stopExternalLegacyServices() {
+    // 宿主托管模式下禁止旧版独立常驻 relay（systemd / launchd / 孤儿 PID）抢占 44691 端口或脱离 DSH 存活
+    // 注意：若 runtime.json 标明 inProcess=true 且属于另一个存活的 DSH 宿主进程，严禁杀掉该宿主进程！
+    const runtime = await readJson(this.runtimePath)
+    if (runtime?.pid && runtime.pid !== process.pid && isAlive(runtime.pid)) {
+      if (runtime.inProcess === true) {
+        this.logger?.warn?.(`botmode: skipping stop of active in-process host relay (pid=${runtime.pid})`)
+      } else {
+        await this.#stopPid(runtime.pid)
+      }
+    }
+    if (this.home === DEFAULT_HOME) {
+      if (process.platform === 'linux' && this.serviceName) {
+        await execFileAsync('systemctl', ['--user', 'stop', this.serviceName], { timeout: 10_000 }).catch(() => {})
+      } else if (process.platform === 'darwin') {
+        const uid = typeof process.getuid === 'function' ? process.getuid() : null
+        if (uid !== null) {
+          await execFileAsync('launchctl', ['bootout', `gui/${uid}/com.deepseek-ai.dsh-remote`], { timeout: 10_000 }).catch(() => {})
+        }
+      }
+    }
+    await this.#stopTunnelProcess()
+    await rm(this.runtimePath, { force: true }).catch(() => {})
+  }
+
   async #runDetachedUp({ timeoutMs = 120_000 } = {}) {
     await this.#ensureDefaultConfig().catch(() => {})
+    if (this.hostManaged) {
+      await this.#stopExternalLegacyServices()
+      await this.#startInProcessSupervisor()
+      return
+    }
     if (await this.#ensureSystemdService()) {
       const startedAt = Date.now()
       await execFileAsync('systemctl', ['--user', 'start', this.serviceName], { timeout: 30_000 })
@@ -851,13 +1087,16 @@ export class RemoteGateway {
 
     await this.#stopGatewayAgent()
 
-    const runtime = await this.#resolveRuntime()
-    if (runtime.runnable === false) {
+    const runtime = this.hostManaged ? { runnable: false } : (await this.#resolveRuntime())
+    if (this.hostManaged || runtime.runnable === false) {
+      const cfg = this.#loadRemoteConfig()
       const agent = createGatewayAgent({
         gatewayUrl: identity.gatewayUrl,
         hostId: identity.hostId,
         secret: identity.secret,
         localPort,
+        e2eStrict: Boolean(cfg.e2e?.strict),
+        configPath: this.configPath,
         statusPath: this.gatewayAgentStatusPath,
         logger: this.logger,
       })
@@ -883,9 +1122,10 @@ export class RemoteGateway {
         env: { ...process.env, ...(runtime.extraEnv || {}), DSH_REMOTE_HOME: this.home },
       })
       child.unref()
+      this.#ownedExternalAgentPid = child.pid
       await atomicWriteFile(
         this.gatewayAgentPidPath,
-        `${JSON.stringify({ pid: child.pid, hostId: identity.hostId, gatewayUrl: identity.gatewayUrl, localPort })}\n`,
+        `${JSON.stringify({ pid: child.pid, hostId: identity.hostId, gatewayUrl: identity.gatewayUrl, localPort, ownerPid: process.pid })}\n`,
         { mode: 0o600 },
       )
       return { ok: true, pid: child.pid, reused: false, identity }
@@ -899,6 +1139,7 @@ export class RemoteGateway {
       try { this.#inProcessAgent.stop() } catch {}
       this.#inProcessAgent = null
     }
+    this.#ownedExternalAgentPid = null
     const meta = await readJson(this.gatewayAgentPidPath)
     if (meta?.pid > 0 && meta.pid !== process.pid && isAlive(meta.pid)) {
       await this.#stopPid(meta.pid)
@@ -912,8 +1153,43 @@ export class RemoteGateway {
     await rm(this.gatewayAgentStatusPath, { force: true }).catch(() => {})
   }
 
-  /** DSH 启动时自动恢复中心网关连接（若本机已有运行中的 relay 或已初始化网关身份）。 */
+  /** DSH 启动时自动恢复远程隧道（跟随 DSH 网关启停：网关启动/重启即自动拉起，手动关闭后不再跟随）。 */
+  async syncWithHostStart() {
+    const gwCfg = await this.#readGatewayConfig()
+    if (!this.#hasConnectPassword()) {
+      this.logger?.info?.('botmode: remote auto-start skipped (connect password not created yet)')
+      return false
+    }
+    if (!(await this.#isFollowEnabled(gwCfg))) {
+      this.logger?.info?.('botmode: remote auto-start skipped (manually disabled)')
+      return false
+    }
+    const mode = await this.#resolveRemoteMode()
+    if (mode === 'worker' && this.hostManaged && !this.#isPersistentVerified(gwCfg)) {
+      this.logger?.info?.('botmode: remote persistent auto-start skipped (awaiting declaration & Turnstile verification)')
+      return false
+    }
+    if (mode === 'quick') {
+      const cf = await this.detectCloudflared()
+      if (cf.needsDownload) {
+        this.logger?.info?.('botmode: remote quick auto-start skipped (cloudflared not installed)')
+        return false
+      }
+    }
+    try {
+      // 使用 restart: false：若隧道与当前偏好模式一致且健康在线则直接零中断复用（升级/重载不掉线）
+      await this.up({ restart: false })
+      this.logger?.info?.(`botmode: remote gateway auto-started with DSH host (mode=${mode})`)
+      return true
+    } catch (error) {
+      this.logger?.warn?.(`botmode: remote auto-start failed: ${String(error?.message ?? error)}`)
+      return false
+    }
+  }
+
+  /** 兼容旧调用名。 */
   async resumeGatewayAgent() {
+    if (this.hostManaged) return this.syncWithHostStart()
     if (!(await this.#usesWorkerRelay())) return false
     const runtime = await readJson(this.runtimePath)
     const relayAlive = Boolean(runtime && isAlive(runtime.pid))
@@ -928,15 +1204,11 @@ export class RemoteGateway {
     return false
   }
 
-  /** 设置自定义中转 Worker 地址（传空字符串恢复默认中心地址，同时切入长期使用模式）。 */
+  /** 设置自定义中转 Worker 地址（传空字符串恢复默认中心地址，同时切入长期使用模式，保留已有开关与验证状态）。 */
   async gatewaySetUrl({ gatewayUrl } = {}) {
     const raw = String(gatewayUrl ?? '').trim()
     const nextUrl = raw ? normalizeGatewayUrl(raw) : DEFAULT_GATEWAY_URL
-    await atomicWriteFile(
-      this.gatewayConfigPath,
-      `${JSON.stringify({ mode: 'worker', gatewayUrl: nextUrl, updatedAt: new Date().toISOString() }, null, 2)}\n`,
-      { mode: 0o600 },
-    )
+    await this.#writeGatewayConfig({ mode: 'worker', gatewayUrl: nextUrl })
     await this.ensureGatewayIdentity({ gatewayUrl: nextUrl })
     const runtime = await readJson(this.runtimePath)
     if (runtime && isAlive(runtime.pid)) {
@@ -946,10 +1218,63 @@ export class RemoteGateway {
     return { ok: true, gatewayUrl: nextUrl, status: await this.status() }
   }
 
-  /** 重置本机专属中转地址（生成全新 hostId + secret 并重连，旧地址立即失效）。 */
+  /** 切换严格零知识模式（开启后本机 relay 与中心 Worker 边缘均拒绝明文业务流量，仅允许 E2EE v2 密文通道）。 */
+  async setE2eStrict({ strict } = {}) {
+    const enabled = Boolean(strict)
+    const startedAt = Date.now()
+    await this.#ensureDefaultConfig().catch(() => {})
+    const cfg = (await readJson(this.configPath)) || {}
+    const nextCfg = {
+      ...cfg,
+      e2e: {
+        ...(cfg.e2e || {}),
+        enabled: true,
+        strict: enabled,
+      },
+    }
+    await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 })
+
+    const runtime = await readJson(this.runtimePath)
+    if (runtime) {
+      await atomicWriteFile(
+        this.runtimePath,
+        `${JSON.stringify({ ...runtime, e2eStrict: enabled }, null, 2)}\n`,
+        { mode: 0o600 },
+      ).catch(() => {})
+    }
+
+    // Worker 模式下同步重连 agent，让中心 Cloudflare Worker DO 边缘秒级切换严格拦截策略
+    if ((await this.#usesWorkerRelay()) && runtime && isAlive(runtime.pid)) {
+      await this.#ensureGatewayAgent({ localPort: runtime.listen?.port || 44691, forceRestart: true })
+      await this.#waitForAgent({ timeoutMs: 12_000 })
+    }
+
+    this.lastAction = {
+      args: ['e2e', enabled ? '--strict' : '--compat'],
+      ok: true,
+      at: new Date().toISOString(),
+      ms: Date.now() - startedAt,
+      mode: 'in-process',
+    }
+    return { ok: true, strict: enabled, status: await this.status() }
+  }
+
+  /** 重置本机专属中转地址（生成全新 hostId + secret 并轮换隧道加密身份，旧地址与旧隧道立即失效）。 */
   async gatewayReset() {
     await this.#stopGatewayAgent()
     const nextIdentity = await this.ensureGatewayIdentity({ reset: true })
+    // 同步轮换本机 E2E 长期身份与 tunnelId，杜绝旧隧道密文/密钥延续
+    try {
+      const cfg = this.#loadRemoteConfig()
+      await mkdir(cfg.stateDir, { recursive: true })
+      const keyring = new KeyRing({
+        statePath: keyRingPath(cfg.stateDir),
+        rotateHours: cfg.tokens.rotateHours,
+        graceMinutes: cfg.tokens.graceMinutes,
+        relayRotateHours: cfg.e2e.relayKeyRotateHours,
+      })
+      keyring.rotateIdentityAndTunnel(nextIdentity?.hostId ?? null)
+    } catch {}
     const runtime = await readJson(this.runtimePath)
     if (runtime && isAlive(runtime.pid)) {
       await this.#ensureGatewayAgent({ localPort: runtime.listen?.port || 44691, forceRestart: true })
@@ -975,9 +1300,40 @@ export class RemoteGateway {
     return false
   }
 
+  /** 读取当前 E2E 状态元数据（零 I/O 依赖远端网络，纯本地密钥环与配置）。 */
+  #readE2eMeta() {
+    const config = this.#loadRemoteConfig()
+    let tunnelId = null
+    let relayKid = null
+    let pskKid = null
+    let fingerprint = null
+    try {
+      const keyring = new KeyRing({
+        statePath: keyRingPath(config.stateDir),
+        rotateHours: config.tokens.rotateHours,
+        graceMinutes: config.tokens.graceMinutes,
+        relayRotateHours: config.e2e.relayKeyRotateHours,
+      })
+      tunnelId = keyring.tunnelId
+      relayKid = keyring.identity.kid
+      pskKid = keyring.activePsk()?.kid ?? null
+      fingerprint = keyring.fingerprint()
+    } catch {}
+    return {
+      enabled: Boolean(config.e2e?.enabled ?? true),
+      strict: Boolean(config.e2e?.strict),
+      protoMax: 2,
+      tunnelId,
+      relayKid,
+      pskKid,
+      fingerprint,
+    }
+  }
+
   /** 读取中心中转链接（基于本地密钥环与连接密码实时组装，不硬编码任何密码）。 */
   #buildGatewayLinks(gwBase) {
     const config = this.#loadRemoteConfig()
+    const strict = Boolean(config.e2e?.strict)
     let link = null
     let appLink = null
     let pskKid = null
@@ -990,7 +1346,8 @@ export class RemoteGateway {
       })
       link = keyring.link(gwBase)
       pskKid = keyring.activePsk()?.kid ?? null
-      if (config.proxy.appBridge) {
+      // 严格零知识模式下不再暴露明文 ?token= 链接
+      if (config.proxy.appBridge && !strict) {
         appLink = keyring.appLink(gwBase)
       }
     } catch {}
@@ -1029,6 +1386,12 @@ export class RemoteGateway {
     const hasGatewayIdentity = Boolean(identity?.hostId && identity?.secret && identity?.gatewayUrl)
     const workerRelayEnabled = remoteMode === 'worker'
     const configuredGatewayUrl = await this.#effectiveGatewayUrl()
+    const e2e = this.#readE2eMeta()
+    const gwCfg = await this.#readGatewayConfig()
+    const followEnabled = await this.#isFollowEnabled(gwCfg)
+    const hasPassword = this.#hasConnectPassword()
+    const persistentVerified = this.#isPersistentVerified(gwCfg)
+    const turnstileUrl = `${(configuredGatewayUrl || DEFAULT_GATEWAY_URL).replace(/\/+$/u, '')}/__turnstile`
 
     // 分支 A：长期使用模式（中心化 Cloudflare Workers 固定中转）
     // 无论是否已生成 gateway-identity，都严格走此分支，绝不落入分支 B 把旧的 trycloudflare.com 临时隧道地址泄露到长期模式
@@ -1065,6 +1428,7 @@ export class RemoteGateway {
       const activeLink = ready ? links.link : null
       const activeAppLink = ready ? links.appLink : null
       const activeConnectLink = ready ? links.connectLink : null
+      const cleanConnectUrl = ready && gwBase ? `${gwBase.replace(/\/+$/u, '')}/__dsh/connect` : null
       const parsed = parseGatewayLink(activeLink)
 
       const gateway = {
@@ -1084,6 +1448,11 @@ export class RemoteGateway {
       const payload = {
         ok: true,
         mode: 'worker',
+        hostManaged: this.hostManaged,
+        followEnabled,
+        hasPassword,
+        persistentVerified,
+        turnstileUrl,
         running,
         healthy: ready,
         localHealthy,
@@ -1091,15 +1460,18 @@ export class RemoteGateway {
         pid: runtime?.pid ?? null,
         port,
         publicUrl: ready ? gwBase : null,
-        link: activeLink,
-        appLink: activeAppLink,
-        appBridge: Boolean(activeAppLink),
-        connectLink: activeConnectLink,
-        connectEnabled: links.connectEnabled,
+        qrUrl: cleanConnectUrl,
+        // 宿主托管模式下严禁对外分发 token / #k= / 带明文密码的链接，只走隧道输入密码连接
+        link: this.hostManaged ? null : activeLink,
+        appLink: this.hostManaged ? null : activeAppLink,
+        appBridge: this.hostManaged ? false : Boolean(activeAppLink),
+        connectLink: this.hostManaged ? cleanConnectUrl : activeConnectLink,
+        connectEnabled: hasPassword,
+        e2e,
         gateway,
         cloudflared,
-        token: parsed?.key || parsed?.token || null,
-        keyKind: parsed?.key ? 'psk' : parsed?.token ? 'legacy-token' : null,
+        token: this.hostManaged ? null : (parsed?.key || parsed?.token || null),
+        keyKind: this.hostManaged ? 'password' : (parsed?.key ? 'psk' : parsed?.token ? 'legacy-token' : null),
         pskKid: links.pskKid ?? runtime?.pskKid ?? null,
         tunnel: {
           mode: 'worker-relay',
@@ -1144,11 +1516,15 @@ export class RemoteGateway {
       }
     }
     const activeLink = running && tunnelReady ? (runtime?.link || null) : null
-    const activeAppLink = running && tunnelReady ? (runtime?.appLink ?? null) : null
+    const activeAppLink = running && tunnelReady && !e2e.strict ? (runtime?.appLink ?? null) : null
     const activePublicUrl = running && tunnelReady ? (runtime?.publicUrl ?? null) : null
     const activeConnectLink = running && tunnelReady ? (runtime?.connectLink ?? null) : null
-    const health = localHealthy && tunnelReady
     const parsed = parseGatewayLink(activeLink)
+    const cleanPublicUrl = activePublicUrl ?? parsed?.origin ?? null
+    const cleanConnectUrl = running && tunnelReady && cleanPublicUrl
+      ? `${String(cleanPublicUrl).replace(/\/+$/u, '')}/__dsh/connect`
+      : null
+    const health = localHealthy && tunnelReady
     const effectiveTunnelState = running && tunnelManaged && !tunnelPidAlive
       ? 'exited'
       : (runtime?.tunnel?.state ?? null)
@@ -1156,18 +1532,25 @@ export class RemoteGateway {
     const payload = {
       ok: true,
       mode: publicMode,
+      hostManaged: this.hostManaged,
+      followEnabled,
+      hasPassword,
+      persistentVerified,
+      turnstileUrl,
       running,
       healthy: health,
       localHealthy,
       tunnelReady: running ? tunnelReady : false,
       pid: runtime?.pid ?? null,
       port,
-      publicUrl: activePublicUrl ?? parsed?.origin ?? null,
-      link: activeLink || null,
-      appLink: activeAppLink,
-      appBridge: Boolean(activeAppLink),
-      connectLink: activeConnectLink,
-      connectEnabled: Boolean(activeConnectLink && runtime?.connectEnabled),
+      publicUrl: cleanPublicUrl,
+      qrUrl: cleanConnectUrl,
+      link: this.hostManaged ? null : (activeLink || null),
+      appLink: this.hostManaged ? null : activeAppLink,
+      appBridge: this.hostManaged ? false : Boolean(activeAppLink),
+      connectLink: this.hostManaged ? cleanConnectUrl : activeConnectLink,
+      connectEnabled: this.hostManaged ? hasPassword : Boolean(activeConnectLink && runtime?.connectEnabled),
+      e2e,
       gateway: workerRelayEnabled ? {
         mode: 'worker-relay',
         gatewayUrl: configuredGatewayUrl,
@@ -1182,8 +1565,8 @@ export class RemoteGateway {
         lastError: null,
       } : null,
       cloudflared,
-      token: parsed?.key || parsed?.token || null,
-      keyKind: parsed?.key ? 'psk' : parsed?.token ? 'legacy-token' : null,
+      token: this.hostManaged ? null : (parsed?.key || parsed?.token || null),
+      keyKind: this.hostManaged ? 'password' : (parsed?.key ? 'psk' : parsed?.token ? 'legacy-token' : null),
       pskKid: runtime?.pskKid ?? null,
       tunnel: runtime?.tunnel
         ? {
@@ -1213,7 +1596,20 @@ export class RemoteGateway {
 
   #attachQrs(payload, { qr, activeLink }) {
     if (!qr) return
-    // 按需仅生成前端当前实际展示的那 1 张二维码（避免一次塞入 5 份 40KB+ SVG 拖慢远程接口）
+    // 宿主托管模式：二维码只编码无密码、无 token 的纯净隧道连接地址（/__dsh/connect），强制扫码后输入密码
+    if (this.hostManaged) {
+      if (payload.qrUrl) {
+        try {
+          payload.qrDataUrl = qrDataUrl(payload.qrUrl)
+          payload.connectQrDataUrl = payload.qrDataUrl
+        } catch (error) {
+          payload.qrError = String(error?.message ?? error)
+          payload.connectQrError = payload.qrError
+        }
+      }
+      return
+    }
+    // 兼容非宿主托管/单测路径
     if (payload.connectLink) {
       try {
         payload.connectQrDataUrl = qrDataUrl(payload.connectLink)
@@ -1251,15 +1647,30 @@ export class RemoteGateway {
   }
 
   async #doUp({ source, restart = false } = {}) {
+    if (this.hostManaged) {
+      if (!this.#hasConnectPassword()) {
+        return { ...(await this.status()), started: false, needsPassword: true, error: '请先创建远程连接密码' }
+      }
+      const useWorkerCheck = await this.#usesWorkerRelay()
+      const gwCfgCheck = await this.#readGatewayConfig()
+      if (useWorkerCheck && !this.#isPersistentVerified(gwCfgCheck)) {
+        return { ...(await this.status()), started: false, needsPersistentVerify: true, error: '启用持久连接前请先同意声明并完成 Cloudflare 人机验证' }
+      }
+      await this.#writeGatewayConfig({ enabled: true })
+    }
     let before = await this.status({ qr: false })
     const useWorker = await this.#usesWorkerRelay()
+    const strictE2e = Boolean(before.e2e?.strict)
+    const hasEndpoint = this.hostManaged
+      ? Boolean(before.publicUrl && before.qrUrl)
+      : Boolean(before.link && (strictE2e || before.appLink))
     const alreadyReady = useWorker
-      ? Boolean(before.running && before.localHealthy && before.gateway?.connected && before.link && before.appLink)
-      : Boolean(before.running && before.healthy && before.link && before.appLink)
+      ? Boolean(before.running && before.localHealthy && before.gateway?.connected && hasEndpoint)
+      : Boolean(before.running && before.healthy && hasEndpoint)
     if (!restart && alreadyReady) {
       return { ...(await this.status()), started: false, message: '网关已在线' }
     }
-    if (!this.bin || !existsSync(this.bin)) {
+    if (!this.hostManaged && (!this.bin || !existsSync(this.bin))) {
       await this.#run(['up'], { timeoutMs: 30_000 })
     }
     if (!useWorker && before.cloudflared?.needsDownload) {
@@ -1268,23 +1679,24 @@ export class RemoteGateway {
       }
       await this.installCloudflared(source)
       if (before.running) {
-        await this.down().catch(() => {})
+        await this.down({ keepFollowState: true }).catch(() => {})
         before = await this.status({ qr: false })
       }
     } else if (restart && before.running) {
-      await this.down().catch(() => {})
+      await this.down({ keepFollowState: true }).catch(() => {})
       before = await this.status({ qr: false })
     } else if (before.running) {
       const tunnelState = before.tunnel?.state
       const tunnelBroken = !useWorker && (tunnelState === 'backoff' || tunnelState === 'error' || tunnelState === 'exited')
       if (tunnelBroken || !before.localHealthy) {
         this.logger?.warn?.(`botmode: remote gateway running but unhealthy/degraded (tunnel=${tunnelState ?? 'unknown'}), restarting cleanly`)
-        await this.down().catch(() => {})
+        await this.down({ keepFollowState: true }).catch(() => {})
         before = await this.status({ qr: false })
       }
     }
 
-    // 1) 确保本地 relay（127.0.0.1:44691）在运行；长期使用模式下禁止残留旧的 cloudflared 临时隧道进程
+    // 1) 确保本地 relay（127.0.0.1:44691）配置与用户偏好的模式一致，防止重装后 config.json 漂移
+    const remoteMode = await this.#resolveRemoteMode()
     if (useWorker) {
       await this.#ensureDefaultConfig().catch(() => {})
       const cfg = (await readJson(this.configPath)) || {}
@@ -1295,7 +1707,30 @@ export class RemoteGateway {
         }
         await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
         if (before.running) {
-          await this.down().catch(() => {})
+          await this.down({ keepFollowState: true }).catch(() => {})
+          before = await this.status({ qr: false })
+        }
+      }
+    } else if (remoteMode === 'quick') {
+      await this.#ensureDefaultConfig().catch(() => {})
+      const cfg = (await readJson(this.configPath)) || {}
+      const isOfflineStub = cfg?.public?.mode === 'none' && Boolean(cfg?.proxy?.publicUrl)
+      if (!isOfflineStub && cfg?.public?.mode !== 'quick') {
+        const nextCfg = {
+          ...cfg,
+          public: {
+            ...(cfg.public || {}),
+            mode: 'quick',
+            protocol: cfg.public?.protocol || 'http2',
+            edgeIpVersion: cfg.public?.edgeIpVersion || '4',
+            hostname: null,
+            tunnelToken: null,
+            refreshCommand: null,
+          },
+        }
+        await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
+        if (before.running) {
+          await this.down({ keepFollowState: true }).catch(() => {})
           before = await this.status({ qr: false })
         }
       }
@@ -1330,7 +1765,11 @@ export class RemoteGateway {
     let last = null
     while (Date.now() < deadline) {
       last = await this.status({ qr: false })
-      if (last.running && last.healthy && last.link && last.appLink) return this.status()
+      const strictE2e = Boolean(last.e2e?.strict)
+      const readyEndpoint = this.hostManaged
+        ? Boolean(last.publicUrl && last.qrUrl)
+        : Boolean(last.link && (strictE2e || last.appLink))
+      if (last.running && last.healthy && readyEndpoint) return this.status()
       await sleep(1000)
     }
     return { ...(last ?? (await this.status())), timeout: true }
@@ -1427,6 +1866,9 @@ export class RemoteGateway {
     })
     try {
       if (typeof password !== 'string' || password.length === 0) {
+        if (this.hostManaged) {
+          throw new Error('远程连接密码不能为空')
+        }
         cp.set('')
         const runtime = await readJson(this.runtimePath)
         if (runtime) {
@@ -1439,12 +1881,15 @@ export class RemoteGateway {
         this.lastAction = { args: ['password', 'clear'], ok: true, at: new Date().toISOString(), ms: Date.now() - startedAt, mode: 'in-process' }
         return { ...(await this.status()), connectEnabled: false }
       }
+      if (this.hostManaged && password.trim().length < 4) {
+        throw new Error('远程连接密码长度不能少于 4 位')
+      }
       if (!cp.set(password)) throw new Error('写入连接密码失败')
       const before = await this.status({ qr: false })
       const runtime = await readJson(this.runtimePath)
       const base = before.publicUrl ?? runtime?.publicUrl ?? config.proxy?.publicUrl ?? null
       const secret = cp.plaintext()
-      const link = base && secret
+      const link = !this.hostManaged && base && secret
         ? `${String(base).replace(/\/+$/u, '')}/__dsh/connect?password=${encodeURIComponent(secret)}`
         : null
       if (runtime) {
@@ -1455,7 +1900,10 @@ export class RemoteGateway {
         )
       }
       this.lastAction = { args: ['password', 'set'], ok: true, at: new Date().toISOString(), ms: Date.now() - startedAt, mode: 'in-process' }
-      return { ...(await this.status()), connectEnabled: true, connectLink: link }
+      const st = await this.status()
+      return this.hostManaged
+        ? { ...st, connectEnabled: true, hasPassword: true }
+        : { ...st, connectEnabled: true, connectLink: link }
     } catch (error) {
       const detail = String(error?.message || error).slice(0, 500)
       this.lastAction = { args: ['password', 'set'], ok: false, at: new Date().toISOString(), ms: Date.now() - startedAt, error: detail, mode: 'in-process' }
@@ -1488,8 +1936,11 @@ export class RemoteGateway {
     await rm(this.tunnelStatePath, { force: true }).catch(() => {})
   }
 
-  async down() {
+  async down({ keepFollowState = false } = {}) {
     const startedAt = Date.now()
+    if (this.hostManaged && !keepFollowState) {
+      await this.#writeGatewayConfig({ enabled: false })
+    }
     const before = await this.status({ qr: false })
     const savedTunnel = await readJson(this.tunnelStatePath)
     const hasOrphanTunnel = Boolean(savedTunnel?.pid && savedTunnel.pid !== process.pid && isAlive(savedTunnel.pid))
@@ -1525,10 +1976,14 @@ export class RemoteGateway {
     } else {
       const runtime = await readJson(this.runtimePath)
       const pid = runtime?.pid
-      await this.#stopPid(pid)
-      await this.#stopTunnelProcess()
-      if (!pid || pid === process.pid || !isAlive(pid)) {
-        await rm(this.runtimePath, { force: true }).catch(() => {})
+      if (runtime?.inProcess === true && pid && pid !== process.pid && isAlive(pid)) {
+        this.logger?.warn?.(`botmode: refusing to kill another active DSH host process (pid=${pid}) during down()`)
+      } else {
+        await this.#stopPid(pid)
+        await this.#stopTunnelProcess()
+        if (!pid || pid === process.pid || !isAlive(pid)) {
+          await rm(this.runtimePath, { force: true }).catch(() => {})
+        }
       }
       this.lastAction = { args: ['stop'], ok: true, at: new Date().toISOString(), ms: Date.now() - startedAt, mode: 'in-process' }
     }
@@ -1537,19 +1992,41 @@ export class RemoteGateway {
     return { ...(await this.status()), stopped: true }
   }
 
-  /** 插件卸载 / 热重载时优雅释放进程内资源。 */
+  /** 插件卸载 / DSH 网关关闭时仅释放本实例/本进程托管的远程隧道与 relay，绝不误杀其他存活宿主进程的隧道。 */
   async dispose() {
     let changed = false
+    let ownedRuntime = false
     if (this.#inProcessAgent) {
       try { this.#inProcessAgent.stop() } catch {}
       this.#inProcessAgent = null
       changed = true
+      ownedRuntime = true
     }
     if (this.#inProcessSupervisor) {
       const supervisor = this.#inProcessSupervisor
       this.#inProcessSupervisor = null
-      await supervisor.shutdown('dispose').catch(() => {})
+      await supervisor.shutdown('dispose', { keepTunnel: false }).catch(() => {})
       changed = true
+      ownedRuntime = true
+    }
+    if (this.hostManaged) {
+      const runtime = await readJson(this.runtimePath)
+      const agentMeta = await readJson(this.gatewayAgentPidPath)
+      const ownsAgent = Boolean(
+        ownedRuntime
+        || (this.#ownedExternalAgentPid && agentMeta?.pid === this.#ownedExternalAgentPid)
+        || agentMeta?.pid === process.pid
+        || agentMeta?.ownerPid === process.pid,
+      )
+      const ownsRelay = Boolean(ownedRuntime || runtime?.pid === process.pid)
+      if (ownsAgent) {
+        await this.#stopGatewayAgent().catch(() => {})
+      }
+      if (ownsRelay) {
+        await this.#stopTunnelProcess().catch(() => {})
+        await rm(this.runtimePath, { force: true }).catch(() => {})
+        await rm(this.linkPath, { force: true }).catch(() => {})
+      }
     }
     return changed
   }

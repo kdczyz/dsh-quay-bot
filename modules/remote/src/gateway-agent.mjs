@@ -19,8 +19,10 @@ import { connectWebSocket } from './ws.mjs'
 const CHUNK_BYTES = 64 * 1024
 const HIGH_PRIO_MAX_RES = 32 * 1024
 const GZIP_MIN_BYTES = 1024
-const HEARTBEAT_INTERVAL_MS = 20_000
-const HEARTBEAT_TIMEOUT_MS = 50_000
+const HEARTBEAT_INTERVAL_MS = 15_000
+const HEARTBEAT_TIMEOUT_MS = 32_000
+const INITIAL_BACKOFF_MS = 300
+const MAX_BACKOFF_MS = 10_000
 const MAX_WS_QUEUE = 512
 const MAX_REQ_BODY_BYTES = 64 * 1024 * 1024
 
@@ -128,6 +130,9 @@ export function createGatewayAgent({
   secret,
   localHost = '127.0.0.1',
   localPort = 44691,
+  e2eStrict = false,
+  lanes = ['rt', 'bulk'],
+  configPath = null,
   statusPath = null,
   logger = console,
 } = {}) {
@@ -135,90 +140,123 @@ export function createGatewayAgent({
     throw new Error('gatewayUrl, hostId, secret are required')
   }
 
+  const laneNames = Array.isArray(lanes) && lanes.length > 0 ? [...new Set(lanes)] : ['rt', 'bulk']
   const wssUrl = toWssAgentUrl(gatewayUrl, hostId)
   const localHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 64, keepAliveMsecs: 30_000 })
   const bridges = new Map() // id -> { ws, queue, open, closed }
   const incomingReqs = new Map() // id -> { method, path, headers, chunks, totalBytes }
 
   let stopped = false
-  let tunnelWs = null
-  let reconnectTimer = null
-  let heartbeatTimer = null
-  let backoffMs = 1000
   let reconnects = 0
-  let lastPongAt = 0
   let connectedAt = null
   let lastError = null
+  let currentE2eStrict = Boolean(e2eStrict)
 
-  // 双优先级发送队列：实时 WS 帧与轻量响应永远优先于大块 HTTP 分片，消除队头阻塞
-  let highQueue = []
-  let bulkQueue = []
-  let draining = false
+  // 每条泳道独立的连接状态与双优先级发送队列，避免跨境单 TCP 丢包时大块传输拖垮实时 WS
+  const laneMap = new Map() // laneName -> laneObj
+  const wsToLane = new WeakMap() // ws -> laneObj
 
-  const clearSendQueues = () => {
-    highQueue = []
-    bulkQueue = []
-    draining = false
+  const readLatestE2eStrict = () => {
+    if (!configPath) return currentE2eStrict
+    try {
+      const cfg = JSON.parse(readFileSync(configPath, 'utf8'))
+      if (typeof cfg?.e2e?.strict === 'boolean') return cfg.e2e.strict
+    } catch {}
+    return currentE2eStrict
   }
 
-  const scheduleDrain = () => {
-    if (draining) return
-    draining = true
-    setImmediate(drainSendQueues)
+  const clearLaneQueues = (lane) => {
+    lane.highQueue = []
+    lane.bulkQueue = []
+    lane.draining = false
   }
 
-  const drainSendQueues = () => {
-    draining = false
-    const ws = tunnelWs
+  const scheduleLaneDrain = (lane) => {
+    if (lane.draining) return
+    lane.draining = true
+    setImmediate(() => drainLaneQueues(lane))
+  }
+
+  const drainLaneQueues = (lane) => {
+    lane.draining = false
+    const ws = lane.ws
     if (!ws || ws.closed) {
-      clearSendQueues()
+      clearLaneQueues(lane)
       return
     }
-    // 1) 优先清空全部实时/高优帧
-    while (highQueue.length > 0) {
-      const item = highQueue.shift()
+    while (lane.highQueue.length > 0) {
+      const item = lane.highQueue.shift()
       if (item.bin) ws.sendBinary(item.data)
       else ws.sendText(item.data)
     }
-    // 2) 每次仅发 1 个普通/大块分片即让出事件循环，让新到达的实时帧随时插队
-    if (bulkQueue.length > 0) {
-      const item = bulkQueue.shift()
+    if (lane.bulkQueue.length > 0) {
+      const item = lane.bulkQueue.shift()
       if (item.bin) ws.sendBinary(item.data)
       else ws.sendText(item.data)
     }
-    if (highQueue.length > 0 || bulkQueue.length > 0) {
-      scheduleDrain()
+    if (lane.highQueue.length > 0 || lane.bulkQueue.length > 0) {
+      scheduleLaneDrain(lane)
     }
+  }
+
+  const resolveOutboundLane = (ws) => {
+    if (ws && !ws.closed) {
+      const lane = wsToLane.get(ws)
+      if (lane && lane.ws === ws) return lane
+    }
+    // 故障热备：若原泳道瞬断，优先回退到 rt 或任意存活泳道
+    for (const pref of ['rt', 'bulk', ...laneNames]) {
+      const l = laneMap.get(pref)
+      if (l && l.ws && !l.ws.closed) return l
+    }
+    return null
   }
 
   const enqueueText = (ws, text, high = true) => {
-    if (!ws || ws.closed || ws !== tunnelWs) return false
-    if (high) highQueue.push({ bin: false, data: text })
-    else bulkQueue.push({ bin: false, data: text })
-    scheduleDrain()
+    const lane = resolveOutboundLane(ws)
+    if (!lane) return false
+    if (high) lane.highQueue.push({ bin: false, data: text })
+    else lane.bulkQueue.push({ bin: false, data: text })
+    scheduleLaneDrain(lane)
     return true
   }
 
   const enqueueBin = (ws, buf, high = true) => {
-    if (!ws || ws.closed || ws !== tunnelWs) return false
-    if (high) highQueue.push({ bin: true, data: buf })
-    else bulkQueue.push({ bin: true, data: buf })
-    scheduleDrain()
+    const lane = resolveOutboundLane(ws)
+    if (!lane) return false
+    if (high) lane.highQueue.push({ bin: true, data: buf })
+    else lane.bulkQueue.push({ bin: true, data: buf })
+    scheduleLaneDrain(lane)
     return true
   }
 
   const sendJson = (ws, obj, high = true) => enqueueText(ws, JSON.stringify(obj), high)
 
-  const writeStatus = (state) => {
+  const writeStatus = (overrideState = null) => {
     if (!statusPath) return
+    const lanesSummary = {}
+    let anyConnected = false
+    let anyConnecting = false
+    let allReplaced = laneMap.size > 0
+    for (const [name, lane] of laneMap.entries()) {
+      lanesSummary[name] = lane.state
+      if (lane.state === 'connected') anyConnected = true
+      if (lane.state === 'connecting' || lane.state === 'reconnecting') anyConnecting = true
+      if (lane.state !== 'replaced') allReplaced = false
+    }
+    const aggState = overrideState
+      ?? (stopped
+        ? (allReplaced ? 'replaced' : 'stopped')
+        : (anyConnected ? 'connected' : (anyConnecting ? 'reconnecting' : 'disconnected')))
     writeJsonAtomicSync(statusPath, {
       pid: process.pid,
       hostId,
       gatewayUrl,
       wssUrl,
       localPort,
-      state,
-      connected: state === 'connected',
+      state: aggState,
+      connected: aggState === 'connected',
+      lanes: lanesSummary,
       connectedAt,
       lastError,
       reconnects,
@@ -386,6 +424,7 @@ export function createGatewayAgent({
     if (hs.origin) wsHeaders.Origin = hs.origin
     if (hs['sec-websocket-protocol']) wsHeaders['Sec-WebSocket-Protocol'] = hs['sec-websocket-protocol']
     if (hs['user-agent']) wsHeaders['User-Agent'] = hs['user-agent']
+    if (hs['x-dsh-e2e-sid']) wsHeaders['X-DSH-E2E-Sid'] = hs['x-dsh-e2e-sid']
 
     let pathAndQuery = msg.path || '/'
     if (pathAndQuery === `/${hostId}` || pathAndQuery.startsWith(`/${hostId}/`)) {
@@ -450,8 +489,8 @@ export function createGatewayAgent({
     else bridge.ws.sendText(String(dataOrBuf ?? ''))
   }
 
-  const handleTunnelMessage = (ws, payload, isText) => {
-    lastPongAt = Date.now()
+  const handleTunnelMessage = (lane, ws, payload, isText) => {
+    lane.lastPongAt = Date.now()
 
     // v2 二进制快路径
     if (!isText) {
@@ -582,108 +621,167 @@ export function createGatewayAgent({
     }
     bridges.clear()
     incomingReqs.clear()
-    clearSendQueues()
+    for (const lane of laneMap.values()) clearLaneQueues(lane)
   }
 
-  const clearTimers = () => {
-    if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null }
-    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
+  const hasAnyLiveLane = () => {
+    for (const lane of laneMap.values()) {
+      if (lane.ws && !lane.ws.closed) return true
+    }
+    return false
   }
 
-  const scheduleReconnect = (delayMs) => {
+  const clearLaneTimers = (lane) => {
+    if (lane.heartbeatTimer) { clearInterval(lane.heartbeatTimer); lane.heartbeatTimer = null }
+    if (lane.reconnectTimer) { clearTimeout(lane.reconnectTimer); lane.reconnectTimer = null }
+  }
+
+  const scheduleLaneReconnect = (lane, delayMs) => {
     if (stopped) return
-    clearTimers()
+    clearLaneTimers(lane)
     reconnects += 1
-    writeStatus('reconnecting')
-    logger.log?.(`[agent] reconnecting in ${delayMs}ms (attempt #${reconnects})`)
-    reconnectTimer = setTimeout(() => { void connectOnce() }, delayMs)
+    lane.state = 'reconnecting'
+    writeStatus()
+    logger.log?.(`[agent:${lane.name}] reconnecting in ${delayMs}ms (attempt #${reconnects})`)
+    lane.reconnectTimer = setTimeout(() => { void connectLane(lane) }, delayMs)
   }
 
-  const connectOnce = async () => {
+  const connectLane = async (lane) => {
     if (stopped) return
-    clearTimers()
-    writeStatus(reconnects === 0 ? 'connecting' : 'reconnecting')
+    clearLaneTimers(lane)
+    lane.state = lane.attempts === 0 ? 'connecting' : 'reconnecting'
+    lane.attempts += 1
+    writeStatus()
     try {
+      currentE2eStrict = readLatestE2eStrict()
+      const headers = {
+        'X-Agent-Secret': secret,
+        'X-Agent-Proto': '2',
+        'X-Agent-E2E': currentE2eStrict ? 'strict' : 'optional',
+        'X-Agent-Lane': lane.name,
+      }
       const ws = await connectWebSocket(wssUrl, {
-        headers: {
-          'X-Agent-Secret': secret,
-          'X-Agent-Proto': '2',
-        },
+        headers,
         timeoutMs: 15_000,
       })
       if (stopped) {
         ws.close(1000, 'stopped')
         return
       }
-      tunnelWs = ws
-      backoffMs = 1000
+      lane.ws = ws
+      wsToLane.set(ws, lane)
+      lane.backoffMs = INITIAL_BACKOFF_MS
+      lane.state = 'connected'
+      lane.lastPongAt = Date.now()
       lastError = null
-      connectedAt = new Date().toISOString()
-      lastPongAt = Date.now()
-      writeStatus('connected')
-      logger.log?.(`[agent] connected v2 ${wssUrl} -> ${localHost}:${localPort}`)
+      connectedAt = connectedAt || new Date().toISOString()
+      writeStatus()
+      logger.log?.(`[agent:${lane.name}] connected v2 ${wssUrl} -> ${localHost}:${localPort} (e2e=${currentE2eStrict ? 'strict' : 'optional'})`)
 
-      ws.on('message', (payload, isText) => handleTunnelMessage(ws, payload, isText))
-      ws.on('pong', () => { lastPongAt = Date.now() })
+      ws.on('message', (payload, isText) => handleTunnelMessage(lane, ws, payload, isText))
+      ws.on('pong', () => { lane.lastPongAt = Date.now() })
 
-      heartbeatTimer = setInterval(() => {
+      lane.heartbeatTimer = setInterval(() => {
         if (ws.closed) return
-        if (Date.now() - lastPongAt > HEARTBEAT_TIMEOUT_MS) {
-          lastError = 'heartbeat timeout'
-          logger.warn?.('[agent] heartbeat timeout, reconnecting')
+        if (Date.now() - lane.lastPongAt > HEARTBEAT_TIMEOUT_MS) {
+          lastError = `${lane.name}: heartbeat timeout`
+          logger.warn?.(`[agent:${lane.name}] heartbeat timeout, reconnecting`)
           ws.close(4001, 'heartbeat timeout')
           return
+        }
+        const latestStrict = readLatestE2eStrict()
+        if (latestStrict !== currentE2eStrict) {
+          currentE2eStrict = latestStrict
+          sendJson(ws, { type: 'agent-policy', e2eStrict: currentE2eStrict }, true)
         }
         ws.sendText('ping')
       }, HEARTBEAT_INTERVAL_MS)
 
       ws.on('close', (code, reason) => {
-        if (tunnelWs === ws) tunnelWs = null
-        clearTimers()
-        cleanupBridges()
+        if (lane.ws === ws) lane.ws = null
+        clearLaneTimers(lane)
+        clearLaneQueues(lane)
+        if (!hasAnyLiveLane()) {
+          cleanupBridges()
+        }
         if (stopped) {
+          lane.state = 'stopped'
           writeStatus('stopped')
           return
         }
         if (code === 4000) {
+          lane.state = 'replaced'
           lastError = 'replaced by newer agent'
-          writeStatus('replaced')
-          logger.log?.('[agent] replaced by newer agent instance, exiting')
-          stopped = true
+          logger.log?.(`[agent:${lane.name}] replaced by newer agent instance`)
+          // 仅当全部泳道均被新实例接管时彻底退出
+          const allReplaced = [...laneMap.values()].every((l) => l.state === 'replaced' || !l.ws)
+          if (allReplaced) {
+            stopped = true
+            for (const other of laneMap.values()) {
+              clearLaneTimers(other)
+              try { other.ws?.close(1000, 'replaced') } catch {}
+              other.ws = null
+            }
+            writeStatus('replaced')
+          } else {
+            writeStatus()
+          }
           return
         }
-        lastError = `closed (${code}${reason ? `: ${reason}` : ''})`
-        const delay = backoffMs
-        backoffMs = Math.min(backoffMs * 2, 15_000)
-        scheduleReconnect(delay)
+        lastError = `${lane.name}: closed (${code}${reason ? `: ${reason}` : ''})`
+        const delay = lane.backoffMs
+        lane.backoffMs = Math.min(lane.backoffMs * 2, MAX_BACKOFF_MS)
+        scheduleLaneReconnect(lane, delay)
       })
 
       ws.on('error', (err) => {
-        lastError = String(err?.message || err)
-        logger.error?.(`[agent] ws error: ${lastError}`)
+        lastError = `${lane.name}: ${String(err?.message || err)}`
+        logger.error?.(`[agent:${lane.name}] ws error: ${lastError}`)
       })
     } catch (err) {
-      lastError = String(err?.message || err)
-      logger.error?.(`[agent] connect failed: ${lastError}`)
+      lastError = `${lane.name}: ${String(err?.message || err)}`
+      logger.error?.(`[agent:${lane.name}] connect failed: ${lastError}`)
       if (stopped) return
       const isAuthRejected = /\b403\b/.test(lastError)
-      const delay = isAuthRejected ? 30_000 : backoffMs
-      backoffMs = Math.min(backoffMs * 2, 15_000)
-      scheduleReconnect(delay)
+      const delay = isAuthRejected ? 30_000 : lane.backoffMs
+      lane.backoffMs = Math.min(lane.backoffMs * 2, MAX_BACKOFF_MS)
+      scheduleLaneReconnect(lane, delay)
     }
+  }
+
+  for (const name of laneNames) {
+    laneMap.set(name, {
+      name,
+      ws: null,
+      state: 'idle',
+      attempts: 0,
+      backoffMs: INITIAL_BACKOFF_MS,
+      lastPongAt: 0,
+      heartbeatTimer: null,
+      reconnectTimer: null,
+      highQueue: [],
+      bulkQueue: [],
+      draining: false,
+    })
   }
 
   return {
     start() {
       stopped = false
-      void connectOnce()
+      for (const lane of laneMap.values()) {
+        void connectLane(lane)
+      }
     },
     stop() {
       stopped = true
-      clearTimers()
+      for (const lane of laneMap.values()) {
+        clearLaneTimers(lane)
+        clearLaneQueues(lane)
+        try { lane.ws?.close(1000, 'shutdown') } catch {}
+        lane.ws = null
+        lane.state = 'stopped'
+      }
       cleanupBridges()
-      try { tunnelWs?.close(1000, 'shutdown') } catch {}
-      tunnelWs = null
       try { localHttpAgent.destroy() } catch {}
       writeStatus('stopped')
     },
@@ -708,13 +806,21 @@ if (isMain) {
   const hostId = (process.env.DSH_GATEWAY_HOST_ID || identity.hostId || '').trim()
   const secret = (process.env.DSH_GATEWAY_SECRET || identity.secret || '').trim()
   const statusPath = HOME ? join(HOME, 'state', 'gateway-agent-status.json') : null
+  const configPath = HOME ? join(HOME, 'config.json') : null
+  let e2eStrict = process.env.DSH_REMOTE_E2E_STRICT === '1' || process.env.DSH_REMOTE_E2E_STRICT === 'true'
+  if (configPath) {
+    try {
+      const cfg = JSON.parse(readFileSync(configPath, 'utf8'))
+      if (typeof cfg?.e2e?.strict === 'boolean') e2eStrict = cfg.e2e.strict
+    } catch {}
+  }
 
   if (!gatewayUrl || !hostId || !secret) {
     console.error('usage: gateway-agent.mjs <home> [localPort] (missing gateway-identity.json)')
     process.exit(2)
   }
 
-  const agent = createGatewayAgent({ gatewayUrl, hostId, secret, localPort: LOCAL_PORT, statusPath })
+  const agent = createGatewayAgent({ gatewayUrl, hostId, secret, localPort: LOCAL_PORT, e2eStrict, configPath, statusPath })
   process.on('SIGTERM', () => { agent.stop(); process.exit(0) })
   process.on('SIGINT', () => { agent.stop(); process.exit(0) })
   agent.start()

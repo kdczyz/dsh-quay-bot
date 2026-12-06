@@ -680,28 +680,33 @@
             const recent = new Set(turns.filter(turn => turn.kind === 'user').slice(-16).map(turn => turn.text))
             setEchoed(current => (current.length === 0 ? current : current.filter(item => !recent.has(item.text))))
           }, [turns])
-          const send = async (event) => {
+          const [busyMode, setBusyMode] = useState('queue')
+          const send = async (event, modeOverride = '') => {
             if (event && typeof event.preventDefault === 'function') event.preventDefault()
             const value = text.trim()
             if (busy) return
             if (value === '' && images.length === 0) return
+            const mode = modeOverride === 'steer' || modeOverride === 'queue' ? modeOverride : busyMode
             setBusy(true)
             setError('')
             try {
               const attachments = []
               for (const image of images) attachments.push(await uploadImage(image.file))
-              // Every Bot turn goes through the Host FIFO so a teammate message
-              // or Routine can never write the same Session concurrently.
+              // Every Bot turn goes through the Host dispatcher; while running,
+              // `steer` injects directly into DSH `agent.steer` (next-step) and
+              // `queue` injects into DSH `agent.followup` (next-turn native inbox).
               await hostCommand('bot.dispatch', {
                 botId: props.bot.id,
                 text: value,
                 chatId,
+                mode,
+                source: 'chat',
                 ...attachments.length > 0 ? { images: attachments } : {},
               })
               releaseImages(images)
               setImages([])
               setText('')
-              if (value !== '') setEchoed(current => [...current, { id: newId(), text: value, at: Date.now() }])
+              if (value !== '' && !running) setEchoed(current => [...current, { id: newId(), text: value, at: Date.now() }])
               if (inputRef.current) inputRef.current.focus()
               void refreshFeed(true)
               window.setTimeout(() => { void refreshFeed(true) }, 900)
@@ -899,7 +904,31 @@
                       onError: setError,
                     }),
                     running
-                      ? h('button', { type: 'button', className: 'bm-stop-btn', onClick: stop, title: t('chat.stop') }, '■')
+                      ? h(React.Fragment, null,
+                        (text.trim() !== '' || images.length > 0)
+                          ? h(React.Fragment, null,
+                            h('button', {
+                              type: 'button',
+                              className: 'bm-btn small',
+                              disabled: busy,
+                              title: t('chat.queueHint'),
+                              onClick: (e) => { void send(e, 'queue') },
+                            }, t('chat.queue')),
+                            h('button', {
+                              type: 'button',
+                              className: 'bm-btn small primary',
+                              disabled: busy,
+                              title: t('chat.steerHint'),
+                              onClick: (e) => { void send(e, 'steer') },
+                            }, t('chat.steer')))
+                          : h('button', {
+                            type: 'button',
+                            className: 'bm-btn small',
+                            disabled: busy,
+                            title: busyMode === 'steer' ? t('chat.steerHint') : t('chat.queueHint'),
+                            onClick: () => setBusyMode(m => (m === 'steer' ? 'queue' : 'steer')),
+                          }, busyMode === 'steer' ? t('chat.steer') : t('chat.queue')),
+                        h('button', { type: 'button', className: 'bm-stop-btn', onClick: stop, title: t('chat.stop') }, '■'))
                       : h('button', { type: 'submit', className: 'bm-send-btn', disabled: busy || (text.trim() === '' && images.length === 0), title: t('chat.send') },
                         h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
                           h('path', { d: 'M10 16V4M4 10l6-6 6 6', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }))))))))

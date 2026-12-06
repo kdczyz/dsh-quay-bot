@@ -175,7 +175,7 @@ function audit(action, extra = {}) {
 
 // ------------------------------------------------------------------ inject
 
-async function injectSecret(botId, secret, pressEnter = false) {
+async function injectSecret(botId, secret, pressEnter = false, actor = 'bot') {
   const target = `${BOTSCREEN}/api/screens/${encodeURIComponent(botId)}/human_input`
   const headers = { 'content-type': 'application/json' }
   if (BOTSCREEN_ADMIN_TOKEN) headers['x-admin-token'] = BOTSCREEN_ADMIN_TOKEN
@@ -184,7 +184,12 @@ async function injectSecret(botId, secret, pressEnter = false) {
     response = await fetch(target, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ kind: 'secret_type', text: secret, press_enter: Boolean(pressEnter) }),
+      body: JSON.stringify({
+        kind: 'secret_type',
+        text: secret,
+        press_enter: Boolean(pressEnter),
+        actor: String(actor || 'bot'),
+      }),
       signal: AbortSignal.timeout(30000),
     })
   } catch (error) {
@@ -378,7 +383,8 @@ async function handleFill(body) {
     await saveState()
     return [500, { ok: false, error: 'decrypt_failed' }]
   }
-  const result = await injectSecret(String(body.botId || ''), String(payload.password || ''), Boolean(body.pressEnter))
+  const actor = String(body.actor || 'bot')
+  const result = await injectSecret(String(body.botId || ''), String(payload.password || ''), Boolean(body.pressEnter), actor)
   if (!result.ok) {
     audit('fill_failed', { originHash: hash, entryId: entry.id, botId: String(body.botId || ''), error: result.error })
     await saveState()

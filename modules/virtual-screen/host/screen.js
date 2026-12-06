@@ -32,6 +32,11 @@ import {
   DEFAULT_WSL_RELEASE_TAG,
   probeMirrors as probeVmMirrors,
 } from './vm-mirrors.js'
+import {
+  InterventionTracker,
+  buildPostTakeoverNotice,
+  formatTakeoverCard,
+} from './intervention-policy.js'
 
 const execFileAsync = promisify(execFile)
 const DEFAULT_GATEWAY = 'http://127.0.0.1:6200'
@@ -692,8 +697,9 @@ export class ScreenBridge {
   #winVm = null
   #lastMirrorProbe = null
 
-  constructor({ approvals, logger, gatewayUrl, adminToken, autoSpawn, botscreenRoot, pythonBin, logDir, platformInfo, macVm, winPlatformInfo, winVm } = {}) {
+  constructor({ approvals, interventionTracker, logger, gatewayUrl, adminToken, autoSpawn, botscreenRoot, pythonBin, logDir, platformInfo, macVm, winPlatformInfo, winVm } = {}) {
     this.approvals = approvals || null
+    this.interventionTracker = interventionTracker || new InterventionTracker()
     this.logger = logger || null
     this.#defaultGatewayUrl = String(gatewayUrl || process.env.BOTSCREEN_GATEWAY || DEFAULT_GATEWAY).replace(/\/$/, '')
     this.#defaultAdminToken = String(adminToken ?? process.env.BOTSCREEN_ADMIN_TOKEN ?? '').trim()
@@ -715,6 +721,14 @@ export class ScreenBridge {
     }
 
     this.#refreshAutoSpawn()
+  }
+
+  setInterventionTracker(tracker) {
+    this.interventionTracker = tracker || new InterventionTracker()
+  }
+
+  isHumanControlling(botId) {
+    return this.interventionTracker?.isHumanControlling?.(botId) === true
   }
 
   #isMacMode() {
@@ -1719,6 +1733,7 @@ export class ScreenBridge {
   }
 
   async stop(botId) {
+    this.interventionTracker?.clearHumanControl?.(botId)
     return this.#json(`/api/screens/${encodeURIComponent(botId)}/stop`, {
       method: 'POST',
       headers: this.#adminHeaders(),
@@ -1752,6 +1767,7 @@ export class ScreenBridge {
       headers: this.#adminHeaders(),
       timeoutMs: 25_000,
     }))
+    this.interventionTracker?.markHumanControl?.(botId, { state: data?.state || 'HUMAN_TAKEOVER', reason })
     if (data?.stream_url && data.stream_url.startsWith('/')) {
       data.gateway_stream_url = `${this.gatewayUrl}${data.stream_url}`
     }
@@ -1768,11 +1784,13 @@ export class ScreenBridge {
   }
 
   async release(botId) {
-    return this.#json(`/api/screens/${encodeURIComponent(botId)}/release`, {
+    const data = await this.#json(`/api/screens/${encodeURIComponent(botId)}/release`, {
       method: 'POST',
       headers: this.#adminHeaders(),
       timeoutMs: 10_000,
     })
+    this.interventionTracker?.clearHumanControl?.(botId)
+    return data
   }
 
   async brake(botId) {
@@ -1781,6 +1799,7 @@ export class ScreenBridge {
       headers: this.#adminHeaders(),
       timeoutMs: 10_000,
     })
+    this.interventionTracker?.clearHumanControl?.(botId)
     this.#tokens.delete(botId)
     return data
   }
@@ -1792,10 +1811,12 @@ export class ScreenBridge {
         headers: this.#adminHeaders(),
         timeoutMs: 15_000,
       })
+      this.interventionTracker?.clearHumanControl?.(botId)
       this.#tokens.delete(botId)
       this.#epochs.delete(botId)
       return data
     } catch (_error) {
+      this.interventionTracker?.clearHumanControl?.(botId)
       return { deleted: botId, skipped: true }
     }
   }
@@ -1804,6 +1825,7 @@ export class ScreenBridge {
     // 键鼠事件**不走** per-bot 互斥锁：状态轮询/截图会长时间持锁，一旦排在输入前面，
     // 拖拽和悬停就会整段卡住（实测 p90 从 8ms 抬到数百 ms）。网关侧 XTest 本身是毫秒级、
     // 且浏览器端按顺序发送，去掉这把锁不会让事件乱序。
+    this.interventionTracker?.markHumanControl?.(botId, { state: 'HUMAN_TAKEOVER', reason: 'human input' })
     const send = () => this.#json(`/api/screens/${encodeURIComponent(botId)}/human_input`, {
       method: 'POST',
       headers: this.#adminHeaders({ 'content-type': 'application/json' }),
@@ -2197,7 +2219,20 @@ export class ScreenBridge {
     return ensured.agent_token
   }
 
-  async #agentCall(bot, path, { method = 'GET', jsonBody, signal, retryOn401 = true, retryOn409 = true } = {}) {
+  async #agentCall(
+    bot,
+    path,
+    {
+      method = 'GET',
+      jsonBody,
+      signal,
+      retryOn401 = true,
+      retryOn409 = true,
+      takeoverAllowed = true,
+      roomId = '',
+      mutating = false,
+    } = {},
+  ) {
     if (this.isMacVmLocal()) {
       await this.#prepareMacVmForScreenStart({ force: false })
     }
@@ -2233,45 +2268,104 @@ export class ScreenBridge {
       if (isMemBlocked) {
         const recovered = await this.#prepareMacVmForScreenStart({ force: true })
         if (recovered?.restored) {
-          return this.#agentCall(bot, path, { method, jsonBody, signal, retryOn401, retryOn409: false })
+          return this.#agentCall(bot, path, {
+            method,
+            jsonBody,
+            signal,
+            retryOn401,
+            retryOn409: false,
+            takeoverAllowed,
+            roomId,
+            mutating,
+          })
         }
       }
     }
 
     if (res.status === 423) {
       const body = await res.json().catch(() => ({}))
+      this.interventionTracker?.markHumanControl?.(botId, {
+        state: body.state || 'HUMAN_TAKEOVER',
+        reason: body.hint || 'Human in control (423 Locked)',
+      })
+      // Rules 3 & 5: unattended/non-chat tasks must NEVER open a takeover card or hold the browser.
+      if (takeoverAllowed === false) {
+        return {
+          ok: false,
+          blockedByHuman: true,
+          takeoverNotAllowed: true,
+          code: 'human_in_control',
+          message:
+            '人类正在接管该虚拟屏，且当前定时/后台/网页应用任务严禁申请接管。'
+            + '请立即停止操作并在结果中回报「需要你处理」。',
+        }
+      }
       if (!this.approvals) {
         const err = new Error(body.hint || 'Human in control (423 Locked)')
         err.status = 423
         throw err
       }
       const previewDataUrl = await this.previewDataUrl(botId)
+      const actionMatch = /\/api\/agent\/[^/]+\/([^/?]+)/.exec(String(path || ''))
+      const failedAction = actionMatch ? actionMatch[1] : ''
+      const card = formatTakeoverCard({
+        category: 'human_takeover',
+        lane: 'human_takeover',
+        reason: body.hint || '',
+        failedAction,
+      })
       const outcome = await this.approvals.askScreenHelp(bot, {
         category: 'human_takeover',
-        reason: body.hint || '人类正在接管该虚拟屏，请等待人类完成操作并交还控制权。',
+        lane: 'human_takeover',
+        reasonLabel: card.reasonLabel,
+        reasonSummary: card.reasonSummary,
+        actionRequired: card.actionRequired,
+        tried: card.tried,
+        reason: card.displayReason,
         previewDataUrl,
         state: body.state || 'HUMAN_TAKEOVER',
+        roomId,
         signal,
       })
       if (!outcome?.released) {
         return { abortedByHuman: true, note: outcome?.note || 'Cancelled by human' }
       }
-      // Retry once after human released control
-      return this.#agentCall(bot, path, { method, jsonBody, signal, retryOn401: false })
+      this.interventionTracker?.clearHumanControl?.(botId)
+      // Rule 4 & 5: never blindly replay a stale mutating click/type/key after the human
+      // edited the screen; return cleanly with a fresh screenshot so the Bot re-observes first.
+      if (mutating) {
+        return {
+          resumedAfterTakeover: true,
+          actionSkipped: true,
+          authorizationGranted: false,
+          note: outcome?.note || '',
+          postTakeoverNotice: buildPostTakeoverNotice(),
+        }
+      }
+      // Read-only calls (screenshot / windows) are safe to re-fetch after control returns.
+      return this.#agentCall(bot, path, {
+        method,
+        jsonBody,
+        signal,
+        retryOn401: false,
+        takeoverAllowed,
+        roomId,
+        mutating,
+      })
     }
 
     return res
   }
 
-  async screenshot(bot, { format = 'jpeg', includeFocus = false, signal } = {}) {
+  async screenshot(bot, { format = 'jpeg', includeFocus = false, signal, takeoverAllowed = true, roomId = '' } = {}) {
     return this.#withLock(bot.id, async () => {
       await this.ensure(bot.id)
       const res = await this.#agentCall(
         bot,
         `/api/agent/${encodeURIComponent(bot.id)}/screenshot?fmt=${encodeURIComponent(format)}&include_focus=${includeFocus ? '1' : '0'}`,
-        { signal },
+        { signal, takeoverAllowed, roomId, mutating: false },
       )
-      if (res?.abortedByHuman) return res
+      if (res?.abortedByHuman || res?.blockedByHuman) return res
       if (!res.ok) throw new Error(`screenshot failed (${res.status}): ${await res.text()}`)
       const buffer = Buffer.from(await res.arrayBuffer())
       const epoch = Number(res.headers.get('x-lease-epoch') || 0)
@@ -2292,15 +2386,42 @@ export class ScreenBridge {
     })
   }
 
-  async #postAction(bot, endpoint, payload, { signal, observe = false } = {}) {
+  async #postAction(bot, endpoint, payload, { signal, observe = false, takeoverAllowed = true, roomId = '' } = {}) {
     return this.#withLock(bot.id, async () => {
       await this.ensure(bot.id)
       const res = await this.#agentCall(bot, `/api/agent/${encodeURIComponent(bot.id)}/${endpoint}`, {
         method: 'POST',
         jsonBody: payload,
         signal,
+        takeoverAllowed,
+        roomId,
+        mutating: true,
       })
-      if (res?.abortedByHuman) return res
+      if (res?.abortedByHuman || res?.blockedByHuman) return res
+      if (res?.resumedAfterTakeover) {
+        const shotRes = await this.#agentCall(
+          bot,
+          `/api/agent/${encodeURIComponent(bot.id)}/screenshot?fmt=jpeg&include_focus=1`,
+          { signal, takeoverAllowed, roomId, mutating: false },
+        ).catch(() => null)
+        const screenshot = shotRes?.ok
+          ? {
+            buffer: Buffer.from(await shotRes.arrayBuffer()),
+            mimeType: (shotRes.headers.get('content-type') || 'image/jpeg').split(';')[0],
+            width: Number(shotRes.headers.get('x-screen-width') || 1280),
+            height: Number(shotRes.headers.get('x-screen-height') || 720),
+          }
+          : null
+        return {
+          ok: true,
+          resumedAfterTakeover: true,
+          actionSkipped: true,
+          authorizationGranted: false,
+          note: res.note || '',
+          postTakeoverNotice: res.postTakeoverNotice || buildPostTakeoverNotice(),
+          ...(screenshot ? { screenshot } : {}),
+        }
+      }
       if (!res.ok) throw new Error(`${endpoint} failed (${res.status}): ${await res.text()}`)
       const data = await res.json()
       if (Number.isFinite(Number(data?.epoch))) this.#epochs.set(bot.id, Number(data.epoch))
@@ -2309,7 +2430,7 @@ export class ScreenBridge {
         const shotRes = await this.#agentCall(
           bot,
           `/api/agent/${encodeURIComponent(bot.id)}/screenshot?fmt=jpeg&include_focus=1`,
-          { signal },
+          { signal, takeoverAllowed, roomId, mutating: false },
         )
         if (shotRes?.ok) {
           data.screenshot = {
@@ -2324,48 +2445,79 @@ export class ScreenBridge {
     })
   }
 
-  click(bot, { x, y, button = 1, double = false, observe = false, signal }) {
-    return this.#postAction(bot, 'click', { x, y, button, double }, { observe, signal })
+  click(bot, { x, y, button = 1, double = false, observe = false, signal, takeoverAllowed = true, roomId = '' }) {
+    return this.#postAction(bot, 'click', { x, y, button, double }, { observe, signal, takeoverAllowed, roomId })
   }
 
-  type(bot, { text = '', press_enter = false, paste_key = 'ctrl+v', observe = false, signal }) {
-    return this.#postAction(bot, 'type', { text, press_enter, paste_key }, { observe, signal })
+  type(bot, { text = '', press_enter = false, paste_key = 'ctrl+v', observe = false, signal, takeoverAllowed = true, roomId = '' }) {
+    return this.#postAction(bot, 'type', { text, press_enter, paste_key }, { observe, signal, takeoverAllowed, roomId })
   }
 
-  key(bot, { combo, observe = false, signal }) {
-    return this.#postAction(bot, 'key', { combo }, { observe, signal })
+  key(bot, { combo, observe = false, signal, takeoverAllowed = true, roomId = '' }) {
+    return this.#postAction(bot, 'key', { combo }, { observe, signal, takeoverAllowed, roomId })
   }
 
-  scroll(bot, { x = 640, y = 360, clicks = 3, observe = false, signal }) {
-    return this.#postAction(bot, 'scroll', { x, y, clicks }, { observe, signal })
+  scroll(bot, { x = 640, y = 360, clicks = 3, observe = false, signal, takeoverAllowed = true, roomId = '' }) {
+    return this.#postAction(bot, 'scroll', { x, y, clicks }, { observe, signal, takeoverAllowed, roomId })
   }
 
-  drag(bot, { x1, y1, x2, y2, button = 1, observe = false, signal }) {
-    return this.#postAction(bot, 'drag', { x1, y1, x2, y2, button }, { observe, signal })
+  drag(bot, { x1, y1, x2, y2, button = 1, observe = false, signal, takeoverAllowed = true, roomId = '' }) {
+    return this.#postAction(bot, 'drag', { x1, y1, x2, y2, button }, { observe, signal, takeoverAllowed, roomId })
   }
 
-  openApp(bot, { app = 'chrome', url, observe = true, signal }) {
-    return this.#postAction(bot, 'open_app', { app, url: url || null }, { observe, signal })
+  openApp(bot, { app = 'chrome', url, observe = true, signal, takeoverAllowed = true, roomId = '' }) {
+    return this.#postAction(bot, 'open_app', { app, url: url || null }, { observe, signal, takeoverAllowed, roomId })
   }
 
-  async windows(bot, { signal } = {}) {
+  async windows(bot, { signal, takeoverAllowed = true, roomId = '' } = {}) {
     return this.#withLock(bot.id, async () => {
       await this.ensure(bot.id)
-      const res = await this.#agentCall(bot, `/api/agent/${encodeURIComponent(bot.id)}/windows`, { signal })
-      if (res?.abortedByHuman) return res
+      const res = await this.#agentCall(bot, `/api/agent/${encodeURIComponent(bot.id)}/windows`, {
+        signal,
+        takeoverAllowed,
+        roomId,
+        mutating: false,
+      })
+      if (res?.abortedByHuman || res?.blockedByHuman) return res
       if (!res.ok) throw new Error(`windows failed (${res.status}): ${await res.text()}`)
       return res.json()
     })
   }
 
-  async requestHelp(bot, { category = 'manual', reason, roomId = '', signal } = {}) {
+  async requestHelp(
+    bot,
+    {
+      category = 'manual',
+      lane = '',
+      source = '',
+      reason,
+      reasonLabel = '',
+      reasonSummary = '',
+      actionRequired = '',
+      tried = '',
+      roomId = '',
+      signal,
+    } = {},
+  ) {
     await this.ensure(bot.id)
     const token = await this.#agentToken(bot.id)
+    const card = formatTakeoverCard({
+      category,
+      lane,
+      reason: reasonSummary || reason,
+      actionRequired,
+      tried,
+    })
+    const effectiveReasonLabel = reasonLabel || card.reasonLabel
+    const effectiveReasonSummary = reasonSummary || card.reasonSummary
+    const effectiveActionRequired = actionRequired || card.actionRequired
+    const effectiveTried = tried || card.tried
+    const effectiveReason = card.displayReason
     // Capture screenshot BEFORE switching to NEED_HUMAN (or right after, NEED_HUMAN allows screenshots)
     const reqRes = await this.#req(`/api/agent/${encodeURIComponent(bot.id)}/request_help`, {
       method: 'POST',
       headers: { 'X-Agent-Token': token, 'content-type': 'application/json' },
-      body: JSON.stringify({ reason: `[${category}] ${reason}` }),
+      body: JSON.stringify({ reason: `[${effectiveReasonLabel}] ${effectiveReasonSummary}` }),
       timeoutMs: 15_000,
     })
     if (!reqRes.ok) throw new Error(`request_help failed (${reqRes.status}): ${await reqRes.text()}`)
@@ -2374,30 +2526,51 @@ export class ScreenBridge {
     if (!this.approvals) {
       throw new Error('Human takeover bridge is unavailable.')
     }
-    const outcome = await this.approvals.askScreenHelp(bot, {
-      category,
-      reason,
-      previewDataUrl,
-      state: 'NEED_HUMAN',
-      roomId,
-      signal,
-    })
+    // Rule 5: once control is handed over to the human, block all concurrent Bot browser/GUI activity.
+    this.interventionTracker?.markHumanControl?.(bot.id, { state: 'NEED_HUMAN', reason: effectiveReasonSummary })
+    let outcome
+    try {
+      outcome = await this.approvals.askScreenHelp(bot, {
+        category: card.category,
+        lane,
+        source,
+        reasonLabel: effectiveReasonLabel,
+        reasonSummary: effectiveReasonSummary,
+        actionRequired: effectiveActionRequired,
+        tried: effectiveTried,
+        reason: effectiveReason,
+        previewDataUrl,
+        state: 'NEED_HUMAN',
+        roomId,
+        signal,
+      })
+    } catch (error) {
+      await this.release(bot.id).catch(() => undefined)
+      this.interventionTracker?.clearHumanControl?.(bot.id)
+      throw error
+    }
 
     // Ensure screen is released on gateway and capture post-human screenshot
     if (outcome?.released) {
       await this.release(bot.id).catch(() => undefined)
+      this.interventionTracker?.clearHumanControl?.(bot.id)
       const shot = await this.screenshot(bot, { format: 'jpeg', includeFocus: true, signal }).catch(() => null)
       return {
         ok: true,
         released: true,
+        authorizationGranted: false,
         note: outcome.note || '',
+        postTakeoverNotice: buildPostTakeoverNotice(),
         screenshot: shot?.ok ? shot : null,
       }
     }
+    await this.release(bot.id).catch(() => undefined)
+    this.interventionTracker?.clearHumanControl?.(bot.id)
     return {
       ok: false,
       released: false,
       cancelled: true,
+      authorizationGranted: false,
       note: outcome?.note || 'Human cancelled takeover request.',
     }
   }

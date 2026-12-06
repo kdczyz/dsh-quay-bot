@@ -53,6 +53,8 @@ export class Approvals {
       toolName: item.toolName,
       callId: item.callId,
       reason: item.reason,
+      onceOnly: item.onceOnly === true,
+      actionKind: item.actionKind || '',
       createdAt: item.createdAt,
     }))
   }
@@ -76,6 +78,12 @@ export class Approvals {
       botName: item.botName,
       roomId: item.roomId || '',
       category: item.category,
+      lane: item.lane || '',
+      source: item.source || '',
+      reasonLabel: item.reasonLabel || '',
+      reasonSummary: item.reasonSummary || '',
+      actionRequired: item.actionRequired || '',
+      tried: item.tried || '',
       reason: item.reason,
       previewDataUrl: item.previewDataUrl || '',
       state: item.state || 'NEED_HUMAN',
@@ -103,18 +111,25 @@ export class Approvals {
   ask(bot, request, meta = {}) {
     const roomId = typeof meta.roomId === 'string' ? meta.roomId : ''
     const toolName = String(request?.toolName ?? 'tool')
+    const forceCard = meta.forceCard === true
+    const onceOnly = meta.onceOnly === true || forceCard || roomId !== ''
+    const actionKind = typeof meta.actionKind === 'string' ? meta.actionKind : ''
     const sessionId = typeof meta.sessionId === 'string' && meta.sessionId !== ''
       ? meta.sessionId
       : (request?.agent?.session?.id ?? (roomId !== '' ? `room:${roomId}:${bot.id}` : (bot.sessionId || `bot:${bot.id}`)))
     const grantKey = `${sessionId}:${toolName}`
-    if (bot.approvalPolicy === 'always' && roomId === '') return 'allowed-once'
-    if (roomId === '' && this.#sessionGrants.has(grantKey)) return 'allowed-once'
-    if (bot.approvalPolicy === 'never') return 'rejected'
+    // High-risk explicit confirmation cards (Rule 4: purchase, disclosure, ambiguous retry)
+    // ALWAYS require a fresh human card decision even when approvalPolicy === 'always'.
+    if (!forceCard) {
+      if (bot.approvalPolicy === 'always' && roomId === '') return 'allowed-once'
+      if (roomId === '' && this.#sessionGrants.has(grantKey)) return 'allowed-once'
+      if (bot.approvalPolicy === 'never') return 'rejected'
+    }
 
     const id = `ap_${randomUUID().replace(/-/g, '').slice(0, 10)}`
     const timeoutMs = Number.isFinite(meta.timeoutMs)
       ? meta.timeoutMs
-      : (roomId !== '' ? 0 : PRIMARY_DECISION_TIMEOUT_MS)
+      : (roomId !== '' || forceCard ? 0 : PRIMARY_DECISION_TIMEOUT_MS)
 
     return new Promise((resolve) => {
       let timer = null
@@ -137,6 +152,8 @@ export class Approvals {
         toolName,
         callId: request?.callId,
         reason: typeof request?.reason === 'string' ? request.reason : '',
+        onceOnly,
+        actionKind,
         createdAt: new Date().toISOString(),
         settle: (value) => {
           if (timer) clearTimeout(timer)
@@ -147,7 +164,23 @@ export class Approvals {
         },
       })
 
-      this.#emit({ kind: 'approval_pending', id, botId: bot.id, roomId, toolName })
+      this.#emit({
+        kind: 'approval_pending',
+        id,
+        botId: bot.id,
+        roomId,
+        toolName,
+        approval: {
+          id,
+          botId: bot.id,
+          botName: bot.name,
+          roomId,
+          toolName,
+          reason: typeof request?.reason === 'string' ? request.reason : '',
+          onceOnly,
+          actionKind,
+        },
+      })
 
       request?.signal?.addEventListener?.('abort', () => {
         const entry = this.#pending.get(id)
@@ -222,7 +255,20 @@ export class Approvals {
         },
       })
 
-      this.#emit({ kind: 'question_pending', id, botId: bot.id, roomId, questions })
+      this.#emit({
+        kind: 'question_pending',
+        id,
+        botId: bot.id,
+        roomId,
+        questions,
+        question: {
+          id,
+          botId: bot.id,
+          botName: bot.name,
+          roomId,
+          prompt: questions.map(q => q.question).filter(Boolean).join(' / '),
+        },
+      })
 
       request?.signal?.addEventListener?.('abort', () => {
         const entry = this.#questions.get(id)
@@ -248,6 +294,9 @@ export class Approvals {
     if (!entry) throw new Error('This approval is no longer pending.')
     if (entry.roomId && (decision === 'session' || decision === 'always')) {
       throw new Error('Group Room approvals only allow "once" or "deny".')
+    }
+    if (entry.onceOnly && (decision === 'session' || decision === 'always')) {
+      throw new Error('This confirmation card only allows "once" or "deny".')
     }
     const bot = this.store.bot(entry.botId)
     if (decision === 'deny') {
@@ -320,7 +369,13 @@ export class Approvals {
   askScreenHelp(bot, meta = {}) {
     const roomId = typeof meta.roomId === 'string' ? meta.roomId : ''
     const category = String(meta.category ?? 'manual').trim() || 'manual'
-    const reason = String(meta.reason ?? 'Need human assistance on virtual screen').trim()
+    const lane = typeof meta.lane === 'string' ? meta.lane.trim() : ''
+    const source = typeof meta.source === 'string' ? meta.source.trim() : ''
+    const reasonLabel = typeof meta.reasonLabel === 'string' ? meta.reasonLabel.trim() : ''
+    const reasonSummary = typeof meta.reasonSummary === 'string' ? meta.reasonSummary.trim() : ''
+    const actionRequired = typeof meta.actionRequired === 'string' ? meta.actionRequired.trim() : ''
+    const tried = typeof meta.tried === 'string' ? meta.tried.trim() : ''
+    const reason = String(meta.reason ?? reasonSummary ?? 'Need human assistance on virtual screen').trim()
     const previewDataUrl = typeof meta.previewDataUrl === 'string' ? meta.previewDataUrl : ''
     const state = typeof meta.state === 'string' && meta.state !== '' ? meta.state : 'NEED_HUMAN'
 
@@ -329,6 +384,10 @@ export class Approvals {
       if (existing.botId === bot.id && existing.roomId === roomId) {
         if (previewDataUrl) existing.previewDataUrl = previewDataUrl
         if (reason) existing.reason = reason
+        if (reasonLabel) existing.reasonLabel = reasonLabel
+        if (reasonSummary) existing.reasonSummary = reasonSummary
+        if (actionRequired) existing.actionRequired = actionRequired
+        if (tried) existing.tried = tried
         return existing.promise
       }
     }
@@ -369,6 +428,12 @@ export class Approvals {
         botName: bot.name,
         roomId,
         category,
+        lane,
+        source,
+        reasonLabel,
+        reasonSummary,
+        actionRequired,
+        tried,
         reason,
         previewDataUrl,
         state,
@@ -378,7 +443,27 @@ export class Approvals {
       }
       this.#screenHelps.set(id, entry)
 
-      this.#emit({ kind: 'screen_help_pending', id, botId: bot.id, roomId, category, reason })
+      this.#emit({
+        kind: 'screen_help_pending',
+        id,
+        botId: bot.id,
+        roomId,
+        category,
+        reasonLabel,
+        reason,
+        help: {
+          id,
+          botId: bot.id,
+          botName: bot.name,
+          roomId,
+          category,
+          reasonLabel,
+          reasonSummary,
+          actionRequired,
+          tried,
+          reason,
+        },
+      })
 
       meta.signal?.addEventListener?.('abort', () => {
         const cur = this.#screenHelps.get(id)

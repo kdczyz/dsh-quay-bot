@@ -517,7 +517,7 @@
             setBusy(true)
             setError('')
             try {
-              await hostCommand('room.send', { roomId: group.id, text: value })
+              await hostCommand('room.send', { roomId: group.id, text: value, source: 'room' })
               setText('')
             } catch (failure) {
               setError(failure && failure.message ? failure.message : String(failure))

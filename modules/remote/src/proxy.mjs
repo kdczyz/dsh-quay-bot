@@ -14,15 +14,21 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createGzip, gunzipSync, gzipSync } from 'node:zlib'
 import {
   FRAME_CLOSE,
   FRAME_CONTROL,
   FRAME_DATA,
   FrameDecoder,
+  PASSWORD_KDF_ITERATIONS,
+  PROTO_VERSION_V2,
   deriveKeys,
+  derivePasswordKey,
   encodeLengthPrefixed,
+  frameAadExtra,
   newSessionId,
   openFrame,
+  passwordKdfSalt,
   sealFrame,
   sharedSecret,
   verifyBindProof,
@@ -88,6 +94,46 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
   const shimBuild = createHash('sha256').update(shim).digest('hex').slice(0, 12)
   const plainSessions = new Map()
   const sessions_ttl = config.e2e.sessionTtlHours * 3_600_000
+  // 密码防爆破冷却器：连续错误 >= 3 次后每次冷却 30s（覆盖零知识 /__dsh/bind 与兼容 /__dsh/connect）
+  const passwordCooldownMs = Number(config.proxy?.passwordCooldownMs ?? 30_000)
+  const passwordMaxFailures = Number(config.proxy?.passwordMaxFailures ?? 3)
+  const passwordAttempts = new Map() // clientKey -> { failures, lockedUntil }
+
+  function passwordClientKey(req) {
+    const ip = clientAddr(req)
+    return ip || 'unknown'
+  }
+
+  function checkPasswordCooldown(req) {
+    const key = passwordClientKey(req)
+    const rec = passwordAttempts.get(key)
+    if (!rec) return null
+    const now = Date.now()
+    if (rec.lockedUntil && rec.lockedUntil > now) {
+      const retryAfterSec = Math.max(1, Math.ceil((rec.lockedUntil - now) / 1000))
+      return { retryAfterSec, failures: rec.failures }
+    }
+    return null
+  }
+
+  function recordPasswordFailure(req) {
+    const key = passwordClientKey(req)
+    const now = Date.now()
+    const prev = passwordAttempts.get(key) || { failures: 0, lockedUntil: 0 }
+    const failures = prev.failures + 1
+    let cooldownSec = 0
+    let lockedUntil = 0
+    if (failures >= passwordMaxFailures) {
+      lockedUntil = now + passwordCooldownMs
+      cooldownSec = Math.max(1, Math.ceil(passwordCooldownMs / 1000))
+    }
+    passwordAttempts.set(key, { failures, lockedUntil })
+    return { failures, cooldownSec }
+  }
+
+  function clearPasswordFailures(req) {
+    passwordAttempts.delete(passwordClientKey(req))
+  }
   // 自托管连接密码：未显式传入时按 config 构造（向后兼容老调用方/测试）
   const password = connectPassword ?? new ConnectPassword({
     stateDir: config.stateDir,
@@ -125,12 +171,41 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
 
   // ───────────────────────────── 路由 ─────────────────────────────
 
+  function isStrictE2e() {
+    return Boolean(config.e2e?.enabled && config.e2e?.strict)
+  }
+
+  function isPlaintextBusinessPath(pathname) {
+    return (
+      pathname === '/api'
+      || pathname.startsWith('/api/')
+      || pathname === '/botmode/api'
+      || pathname.startsWith('/botmode/api/')
+      || pathname === GATEWAY_PREFIX
+      || pathname.startsWith(`${GATEWAY_PREFIX}/`)
+    )
+  }
+
   async function route(req, res) {
     const url = new URL(normalizePath(req.url), 'http://relay.invalid')
     if (url.pathname === `${E2E_PREFIX}/health`) return sendJson(res, 200, healthPayload())
     if (url.pathname === `${E2E_PREFIX}/shim.js`) return sendShim(req, res)
-    // 自托管连接入口：手机只提交连接密码，relay 用实时 upstream token 换会话（token 永不落到手机）
-    if (url.pathname === `${E2E_PREFIX}/connect`) return handleConnect(req, res, url)
+
+    // 严格零知识模式：拒绝明文密码连接与明文 token 握手
+    if (url.pathname === `${E2E_PREFIX}/connect`) {
+      // 扫码无密码参数且浏览器打开时，直接展示零知识密码解锁页（二维码不含密码也不含 token）
+      if (req.method === 'GET' && !url.searchParams.has('password') && wantsHtml(req)) {
+        return sendUnlockPage(req, res)
+      }
+      if (isStrictE2e()) {
+        stats.rejected += 1
+        return sendJson(res, 403, {
+          error: 'e2e_strict_required',
+          hint: '严格零知识模式已开启，禁止明文 /__dsh/connect；请使用支持 E2EE v2 零知识口令绑定的客户端',
+        })
+      }
+      return handleConnect(req, res, url)
+    }
 
     if (config.e2e.enabled) {
       if (url.pathname === `${E2E_PREFIX}/handshake`) return handleHandshake(req, res)
@@ -141,8 +216,15 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
 
     // /gw/* —— 直通本机 botscreen 网关（画面流 / 预览 / 健康检查）；必须在 ?token= 兼容分支之前拦截
     if (url.pathname === GATEWAY_PREFIX || url.pathname.startsWith(`${GATEWAY_PREFIX}/`)) {
+      if (isStrictE2e()) {
+        stats.rejected += 1
+        return sendJson(res, 403, {
+          error: 'e2e_strict_required',
+          hint: '严格零知识模式下 /gw/* 必须经 /__dsh/e2e 或 /__dsh/ws 端到端加密访问',
+        })
+      }
       const plain = plainSessionFromRequest(req)
-      const session = sessionFromRequest(req)
+      const session = sessionFromRequest(req, url)
       if (!plain && !session) {
         stats.rejected += 1
         return sendJson(res, 401, { error: 'unauthorized', hint: 'gateway route needs the relay session cookie' })
@@ -155,16 +237,33 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       return proxyStatic(req, res, rewritten, { injectE2eShim: false, retried: true, target: gatewayTarget })
     }
 
-    // 旧式 ?token= 链接（兼容 / 备用通道，默认关闭）
+    // 旧式 ?token= 链接（兼容 / 备用通道，严格模式下禁用）
     if ((config.proxy.legacyToken || config.proxy.appBridge) && url.searchParams.has('token')) {
+      if (isStrictE2e()) {
+        stats.rejected += 1
+        return sendJson(res, 403, {
+          error: 'e2e_strict_required',
+          hint: '严格零知识模式已开启，禁止明文 ?token= 通道',
+        })
+      }
       return handleLegacyToken(req, res, url)
     }
 
-    const session = sessionFromRequest(req)
-    const plain = plainSessionFromRequest(req)
+    const session = sessionFromRequest(req, url)
+    const plain = isStrictE2e() ? null : plainSessionFromRequest(req)
+    if (isStrictE2e() && isPlaintextBusinessPath(url.pathname)) {
+      stats.rejected += 1
+      return sendJson(res, 403, {
+        error: 'e2e_strict_required',
+        hint: '严格零知识模式下业务接口必须经 /__dsh/e2e 密文帧发送',
+      })
+    }
     if (!session && !plain) {
       if (wantsHtml(req)) return sendUnlockPage(req, res)
       stats.rejected += 1
+      if (isStrictE2e()) {
+        return sendJson(res, 403, { error: 'e2e_strict_required', hint: 'open the link with #k=<key> or bind via /__dsh/bind' })
+      }
       return sendJson(res, 401, { error: 'unauthorized', hint: 'open the link that contains #k=<key>' })
     }
     // 只有 E2E 加密会话（dshr_sid）才注入 shim.js；明文/App 直连通道（?token=）直接走普通 cookie，
@@ -174,10 +273,18 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
 
   // ───────────────────────────── 会话 ─────────────────────────────
 
-  function sessionFromRequest(req) {
+  function sessionFromRequest(req, url = null) {
     const cookies = parseCookies(req.headers.cookie)
-    const sid = cookies[SESSION_COOKIE]
-    if (!sid) return null
+    const cookieSid = cookies[SESSION_COOKIE] || ''
+    const headerSid = String(req.headers['x-dsh-e2e-sid'] ?? '').trim()
+    const querySid = url ? String(url.searchParams.get('sid') ?? '').trim() : ''
+    // 防会话混淆：若同时提供多个 sid 来源且不一致，直接拒绝
+    const provided = [cookieSid, headerSid, querySid].filter(Boolean)
+    if (provided.length === 0) return null
+    const sid = provided[0]
+    for (const candidate of provided) {
+      if (candidate !== sid) return null
+    }
     return sessions.get(sid)
   }
 
@@ -214,11 +321,16 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
   }
 
   function healthPayload() {
+    keys.reload()
     return {
       ok: true,
       service: 'dsh-remote',
       e2e: config.e2e.enabled,
+      e2eStrict: isStrictE2e(),
       version: 1,
+      protoMax: PROTO_VERSION_V2,
+      tunnelId: keys.tunnelId,
+      fingerprint: keys.fingerprint(),
       upstream: upstream.ready,
       sessions: sessions.size,
       ws: stats.ws,
@@ -231,19 +343,31 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
 
   function handleHandshake(req, res) {
     if (req.method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' })
+    keys.reload()
     const identity = keys.identity
-    const challenge = sessions.issueChallenge(identity)
+    const tunnelId = keys.tunnelId
+    const challenge = sessions.issueChallenge(identity, { tunnelId })
+    const pwEnabled = Boolean(password.enabled() && password.plaintext())
+    const authModes = pwEnabled ? ['psk', 'password'] : ['psk']
     sendJson(
       res,
       200,
       {
         v: 1,
+        protoMax: PROTO_VERSION_V2,
         kid: challenge.kid,
         spk: challenge.spk,
         nonce: challenge.nonce,
         exp: challenge.expiresAt,
         algo: 'ECDH-P256+HKDF-SHA256+AES-256-GCM',
         sid_len: 16,
+        tunnelId,
+        fingerprint: keys.fingerprint(),
+        e2eStrict: isStrictE2e(),
+        authModes,
+        pwKdf: pwEnabled
+          ? { algo: 'PBKDF2-SHA256', iterations: PASSWORD_KDF_ITERATIONS, salt: passwordKdfSalt(tunnelId) }
+          : null,
       },
       { 'cache-control': 'no-store' },
     )
@@ -253,28 +377,123 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' })
     if (!sameOrigin(req)) return deny(res, 403, 'bad_origin')
     const body = await readJsonBody(req, 8 * 1024)
-    if (!body || body.v !== 1) return sendJson(res, 400, { error: 'bad_request' })
+    if (!body || (body.v !== 1 && body.v !== PROTO_VERSION_V2)) return sendJson(res, 400, { error: 'bad_request' })
+    const protoVersion = body.v === PROTO_VERSION_V2 ? PROTO_VERSION_V2 : 1
+    if (isStrictE2e() && protoVersion < PROTO_VERSION_V2) {
+      stats.rejected += 1
+      return deny(res, 403, 'e2e_v2_required')
+    }
     const { kid, cpk, nonce, proof } = body
+    const authMode = body.auth === 'password' ? 'password' : 'psk'
     if (typeof kid !== 'string' || typeof cpk !== 'string' || typeof nonce !== 'string' || typeof proof !== 'string') {
       return sendJson(res, 400, { error: 'bad_request' })
     }
     const challenge = sessions.consumeChallenge(nonce, kid)
     if (!challenge) return deny(res, 401, 'challenge_expired')
     keys.reload()
-    const identity = keys.identityById(kid) ?? keys.identity
-    const proofBuffer = unb64u(proof)
-    let matched = null
-    for (const candidate of keys.candidates()) {
-      if (verifyBindProof(candidate.psk, { kid, spk: identity.spki, cpk, nonce: challenge.nonce, proof: proofBuffer })) {
-        matched = candidate
-        break
+    const expectedTunnelId = challenge.tunnelId || keys.tunnelId
+    if (protoVersion >= PROTO_VERSION_V2) {
+      if (typeof body.tunnelId === 'string' && body.tunnelId.length > 0 && body.tunnelId !== expectedTunnelId) {
+        stats.rejected += 1
+        logger.warn('bind rejected: tunnel mismatch', { expected: expectedTunnelId, got: body.tunnelId, remote: clientAddr(req) })
+        return deny(res, 403, 'tunnel_mismatch')
       }
     }
-    if (!matched) {
+    const identity = keys.identityById(kid) ?? keys.identity
+    const proofBuffer = unb64u(proof)
+    const effectiveTunnelId = protoVersion >= PROTO_VERSION_V2 ? expectedTunnelId : null
+
+    let matchedPskKid = null
+    let verified = false
+    if (authMode === 'password') {
+      if (protoVersion < PROTO_VERSION_V2) {
+        stats.rejected += 1
+        return deny(res, 400, 'password_auth_requires_v2')
+      }
+      const cooldown = checkPasswordCooldown(req)
+      if (cooldown) {
+        stats.rejected += 1
+        return sendJson(
+          res,
+          429,
+          {
+            error: 'password_cooldown',
+            retryAfterSec: cooldown.retryAfterSec,
+            failures: cooldown.failures,
+            hint: `密码错误次数过多，请等待 ${cooldown.retryAfterSec} 秒后再试`,
+          },
+          { 'retry-after': String(cooldown.retryAfterSec) },
+        )
+      }
+      const pwPlain = password.plaintext()
+      if (!password.enabled() || !pwPlain) {
+        stats.rejected += 1
+        return deny(res, 503, 'connect_password_not_set')
+      }
+      const pwKey = derivePasswordKey(pwPlain, effectiveTunnelId)
+      verified = verifyBindProof(pwKey, {
+        kid,
+        spk: identity.spki,
+        cpk,
+        nonce: challenge.nonce,
+        tunnelId: effectiveTunnelId,
+        auth: 'password',
+        proof: proofBuffer,
+      })
+      matchedPskKid = 'password'
+    } else {
+      for (const candidate of keys.candidates()) {
+        if (verifyBindProof(candidate.psk, {
+          kid,
+          spk: identity.spki,
+          cpk,
+          nonce: challenge.nonce,
+          tunnelId: effectiveTunnelId,
+          auth: 'psk',
+          proof: proofBuffer,
+        })) {
+          matchedPskKid = candidate.kid
+          verified = true
+          break
+        }
+      }
+    }
+
+    if (!verified) {
       stats.rejected += 1
-      logger.warn('bind rejected: bad proof', { kid, remote: clientAddr(req) })
+      logger.warn('bind rejected: bad proof', { kid, authMode, remote: clientAddr(req) })
+      if (authMode === 'password') {
+        const failInfo = recordPasswordFailure(req)
+        const payload = {
+          error: 'bad_connect_password',
+          failures: failInfo.failures,
+          ...(failInfo.cooldownSec > 0
+            ? {
+              cooldownSec: failInfo.cooldownSec,
+              retryAfterSec: failInfo.cooldownSec,
+              hint: `密码错误，已连续失败 ${failInfo.failures} 次，请冷却 ${failInfo.cooldownSec} 秒后重试`,
+            }
+            : { remaining: Math.max(0, passwordMaxFailures - failInfo.failures) }),
+        }
+        return sendJson(res, 401, payload, failInfo.cooldownSec > 0 ? { 'retry-after': String(failInfo.cooldownSec) } : {})
+      }
       return deny(res, 401, 'bad_proof')
     }
+
+    // 零知识密码认证：成功即清零失败计数，并确保上游会话为最新 launch token
+    if (authMode === 'password') {
+      clearPasswordFailures(req)
+      try {
+        await upstream.ensure({ force: true })
+      } catch (error) {
+        logger.warn('e2e password bind upstream bootstrap failed', { error: String(error?.message ?? error) })
+        return sendJson(res, 502, { error: 'upstream_unavailable', detail: String(error?.message ?? error) })
+      }
+      if (!upstream.ready) {
+        return sendJson(res, 502, { error: 'upstream_unavailable' })
+      }
+    }
+
     let secret
     try {
       secret = sharedSecret(identity.privateJwk, cpk)
@@ -290,32 +509,50 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       spk: identity.spki,
       cpk,
       sessionId: sidBuffer,
+      tunnelId: effectiveTunnelId,
     })
     const session = sessions.create({
       sid: sidBuffer,
       kid,
       keys: derived,
-      pskKid: matched.kid,
+      pskKid: matchedPskKid,
+      protoVersion,
+      tunnelId: effectiveTunnelId,
+      authMode,
       remote: clientAddr(req),
       userAgent: req.headers['user-agent'] ?? null,
     })
     bindSessionCookie(res, req, sid, Math.floor(sessions_ttl / 1000))
-    logger.info('session bound', { sid: `${sid.slice(0, 8)}…`, kid, pskKid: matched.kid, remote: session.remote })
+    logger.info('session bound', {
+      sid: `${sid.slice(0, 8)}…`,
+      v: protoVersion,
+      auth: authMode,
+      tunnelId: effectiveTunnelId,
+      kid,
+      pskKid: matchedPskKid,
+      remote: session.remote,
+    })
     sendJson(
       res,
       200,
       {
-        v: 1,
+        v: protoVersion,
         sid,
+        tunnelId: effectiveTunnelId,
+        auth: authMode,
         ttl: Math.floor(sessions_ttl / 1000),
         renewAfter: Math.floor((sessions_ttl * 0.7) / 1000),
-        pskKid: matched.kid,
+        pskKid: matchedPskKid,
       },
       { 'cache-control': 'no-store' },
     )
   }
 
   // ───────────────────────────── 加密数据面 ─────────────────────────────
+
+  function sessionAad(session, direction) {
+    return frameAadExtra(direction, session.protoVersion >= PROTO_VERSION_V2 ? session.tunnelId : null)
+  }
 
   async function handleE2E(req, res) {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' })
@@ -324,9 +561,10 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     if (!sameOrigin(req)) return deny(res, 403, 'bad_origin')
     stats.e2e += 1
 
-    const body = await readBody(req, config.proxy.maxBodyBytes)
+    const maxE2eBytes = Math.max(config.e2e.maxFrameBytes, config.proxy.maxBodyBytes ?? 64 * 1024 * 1024)
+    const body = await readBody(req, maxE2eBytes)
     stats.bytesIn += body.length
-    const decoder = new FrameDecoder({ maxFrameBytes: config.e2e.maxFrameBytes })
+    const decoder = new FrameDecoder({ maxFrameBytes: maxE2eBytes })
     let frames
     try {
       frames = decoder.push(body)
@@ -335,12 +573,14 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     }
     if (frames.length === 0) return deny(res, 400, 'empty_body')
 
+    const c2sAad = sessionAad(session, 'c2s')
+    const s2cAad = sessionAad(session, 's2c')
     const requests = []
     for (const frame of frames) {
       if (!session.c2sWindow.allows(frame.readUInt32BE(2))) continue
       let opened
       try {
-        opened = openFrame({ key: session.keys.c2s, sid: session.sid, frame, aadExtra: Buffer.from('c2s') })
+        opened = openFrame({ key: session.keys.c2s, sid: session.sid, frame, aadExtra: c2sAad })
       } catch (error) {
         stats.rejected += 1
         return deny(res, 400, 'decrypt_failed', String(error?.message ?? error))
@@ -373,7 +613,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         seq: crypto.seq(),
         type,
         plaintext,
-        aadExtra: Buffer.from('s2c'),
+        aadExtra: s2cAad,
       })
       const wire = encodeLengthPrefixed(frame)
       const ok = res.write(wire)
@@ -402,9 +642,29 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     })
   }
 
+  const E2E_WS_GZIP_FLAG = 0x10
+  const E2E_GZIP_MIN_BYTES = 1024
+
+  function isE2eCompressible(status, headers, rawContentLength) {
+    if (status === 101 || status === 204 || status === 205 || status === 304) return false
+    if (headers['content-encoding']) return false
+    if (Number.isFinite(rawContentLength) && rawContentLength >= 0 && rawContentLength < 512) return false
+    const ct = String(headers['content-type'] ?? '').toLowerCase()
+    if (!ct || ct.includes('text/event-stream') || ct.includes('application/octet-stream')) return false
+    return (
+      ct.includes('json')
+      || ct.includes('javascript')
+      || ct.includes('ecmascript')
+      || ct.startsWith('text/')
+      || ct.includes('svg')
+      || ct.includes('xml')
+      || ct.includes('wasm')
+    )
+  }
+
   function validateEnvelope(envelope) {
     if (!envelope || typeof envelope !== 'object') return false
-    const { m, p, h, b } = envelope
+    const { m, p, h, b, z } = envelope
     if (typeof m !== 'string' || !/^[A-Z]+$/u.test(m)) return false
     if (typeof p !== 'string' || !p.startsWith('/') || p.length > 8192) return false
     if (p.startsWith('//')) return false
@@ -420,52 +680,108 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     }
     if (b !== undefined && b !== null && typeof b !== 'string') return false
     if (typeof b === 'string' && b.length > Math.ceil((config.proxy.maxBodyBytes * 4) / 3) + 8) return false
+    if (z !== undefined && z !== null && z !== 'gzip') return false
     return true
   }
 
   async function forwardToUpstream(envelope, { session, writeFrame, finish, res }) {
     const method = envelope.m
-    const path = envelope.p
-    const headers = scrubUpstreamHeaders(envelope.h ?? {}, { method })
+    let path = envelope.p
+    const clientAcceptsGzip = envelope.z === 'gzip'
+    let target = null
+    if (path === GATEWAY_PREFIX || path.startsWith(`${GATEWAY_PREFIX}/`)) {
+      const parsedGw = new URL(path, 'http://gateway.invalid')
+      const rewritten = rewriteGatewayUrl(parsedGw)
+      if (!gatewayPathAllowed(rewritten.pathname, method)) {
+        stats.rejected += 1
+        writeFrame(FRAME_CONTROL, Buffer.from(JSON.stringify({ s: 403, h: { 'content-type': 'application/json; charset=utf-8' } })))
+        writeFrame(FRAME_DATA, Buffer.from(JSON.stringify({ error: 'forbidden', hint: 'only screen stream / preview / state are exposed' })))
+        finish({ t: 'end' })
+        return
+      }
+      path = `${rewritten.pathname}${rewritten.search}`
+      target = gatewayTarget
+    }
+    const headers = scrubUpstreamHeaders(envelope.h ?? {}, { method, target })
     const bodyBuffer = typeof envelope.b === 'string' && envelope.b.length > 0 ? unb64u(envelope.b) : null
+    const dstHost = target ? target.host : upstream.info.host
+    const dstPort = target ? target.port : upstream.info.port
 
     const upstreamReq = http.request(
       {
-        host: upstream.info.host,
-        port: upstream.info.port,
+        host: dstHost,
+        port: dstPort,
         method,
         path,
         headers,
       },
       (upstreamRes) => {
+        const status = upstreamRes.statusCode ?? 502
         const responseHeaders = cleanResponseHeaders(upstreamRes.headers)
-        const meta = { s: upstreamRes.statusCode ?? 502, h: responseHeaders }
-        const renewal = sessions.takeRenewal(session, session.pskKid)
+        const rawLen = Number(upstreamRes.headers['content-length'])
+        const useGzip = clientAcceptsGzip && method !== 'HEAD' && isE2eCompressible(status, responseHeaders, rawLen)
+        const meta = { s: status, h: responseHeaders }
+        if (useGzip) meta.z = 'gzip'
+        const renewal = session.authMode === 'psk' ? sessions.takeRenewal(session, session.pskKid) : null
         if (renewal) meta.renew = renewal
         const primary = writeFrame(FRAME_CONTROL, Buffer.from(JSON.stringify(meta)))
         let closed = false
+        let gzipStream = null
         const abort = () => {
           closed = true
+          try { gzipStream?.destroy() } catch {}
           upstreamRes.destroy()
         }
         res.on('close', abort)
-        if (upstreamRes.statusCode === 401 || upstreamRes.statusCode === 403) {
+        if (!target && (status === 401 || status === 403)) {
           upstream.onUnauthorized().catch((error) => logger.warn('upstream rebootstrap failed', { error: String(error?.message ?? error) }))
         }
-        upstreamRes.on('data', (chunk) => {
-          if (closed) return
-          if (!writeFrame(FRAME_DATA, chunk)) {
-            upstreamRes.pause()
-            res.once('drain', () => upstreamRes.resume())
-          }
-          session.bytesIn += chunk.length
-        })
-        upstreamRes.on('end', () => {
-          finish({ t: 'end' })
-        })
-        upstreamRes.on('error', (error) => {
-          finish({ t: 'error', message: String(error?.message ?? error) })
-        })
+        if (useGzip) {
+          gzipStream = createGzip({ level: 1 })
+          gzipStream.on('data', (gzChunk) => {
+            if (closed) return
+            if (!writeFrame(FRAME_DATA, gzChunk)) {
+              gzipStream.pause()
+              res.once('drain', () => { if (!closed) gzipStream?.resume() })
+            }
+          })
+          gzipStream.on('end', () => {
+            finish({ t: 'end' })
+          })
+          gzipStream.on('error', (error) => {
+            finish({ t: 'error', message: String(error?.message ?? error) })
+          })
+          upstreamRes.on('data', (chunk) => {
+            if (closed) return
+            session.bytesIn += chunk.length
+            if (!gzipStream.write(chunk)) {
+              upstreamRes.pause()
+              gzipStream.once('drain', () => { if (!closed) upstreamRes.resume() })
+            }
+          })
+          upstreamRes.on('end', () => {
+            if (!closed) gzipStream.end()
+          })
+          upstreamRes.on('error', (error) => {
+            try { gzipStream.destroy() } catch {}
+            finish({ t: 'error', message: String(error?.message ?? error) })
+          })
+        } else {
+          upstreamRes.on('data', (chunk) => {
+            if (closed) return
+            if (!writeFrame(FRAME_DATA, chunk)) {
+              upstreamRes.pause()
+              res.once('drain', () => upstreamRes.resume())
+            }
+            session.bytesIn += chunk.length
+          })
+          upstreamRes.on('end', () => {
+            finish({ t: 'end' })
+          })
+          upstreamRes.on('error', (error) => {
+            finish({ t: 'error', message: String(error?.message ?? error) })
+          })
+        }
         if (!primary) upstreamRes.pause()
       },
     )
@@ -575,8 +891,13 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     const url = new URL(normalizePath(req.url), 'http://relay.invalid')
     // /gw/* —— 直连本机 botscreen 网关的 WS（画面下行 + 输入上行同链），不经过 DSH 主进程
     if (url.pathname.startsWith(`${GATEWAY_PREFIX}/`)) {
+      if (isStrictE2e()) {
+        stats.rejected += 1
+        socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+        return
+      }
       const plain = plainSessionFromRequest(req)
-      const session = sessionFromRequest(req)
+      const session = sessionFromRequest(req, url)
       if (!plain && !session) {
         socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n')
         return
@@ -590,6 +911,11 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       return
     }
     if (!url.pathname.startsWith(`${E2E_PREFIX}/`)) {
+      if (isStrictE2e()) {
+        stats.rejected += 1
+        socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+        return
+      }
       // App / 明文通道：直通上游 WS（cookie 由 relay 注入）
       const plain = plainSessionFromRequest(req)
       if (!plain) {
@@ -607,7 +933,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       socket.end('HTTP/1.1 404 Not Found\r\n\r\n')
       return
     }
-    const session = sessionFromRequest(req)
+    const session = sessionFromRequest(req, url)
     if (!session) {
       socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n')
       return
@@ -616,19 +942,23 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
       return
     }
-    const client = acceptUpgrade(req, socket, head, { maxPayload: config.e2e.maxFrameBytes })
+    const wsMaxPayload = Math.max(config.e2e.maxFrameBytes, 16 * 1024 * 1024)
+    const client = acceptUpgrade(req, socket, head, { maxPayload: wsMaxPayload })
     if (!client) return
     stats.ws += 1
     session.ws = client
     client.on('close', () => {
       if (session.ws === client) session.ws = null
     })
-    bridgeWebSocket(session, client)
+    bridgeWebSocket(session, client, wsMaxPayload)
   }
 
-  function bridgeWebSocket(session, client) {
-    const decoder = new FrameDecoder({ maxFrameBytes: config.e2e.maxFrameBytes })
+  function bridgeWebSocket(session, client, wsMaxPayload = config.e2e.maxFrameBytes) {
+    const decoder = new FrameDecoder({ maxFrameBytes: wsMaxPayload })
+    const c2sAad = sessionAad(session, 'c2s')
+    const s2cAad = sessionAad(session, 's2c')
     let upstreamWs = null
+    let wsCompress = false
     const queue = []
     let closed = false
 
@@ -639,25 +969,38 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         seq: sessions.nextSeq(session),
         type: FRAME_CONTROL,
         plaintext: Buffer.from(JSON.stringify(obj)),
-        aadExtra: Buffer.from('s2c'),
+        aadExtra: s2cAad,
       })
       client.sendBinary(encodeLengthPrefixed(frame))
     }
     const sendData = (opcode, payload, type = FRAME_DATA) => {
-      const plaintext = Buffer.concat([Buffer.from([opcode]), payload])
+      let wireOpcode = opcode
+      let wirePayload = payload
+      // E2EE WS 内层极速压缩：大文本 JSON 帧（如会话历史 snapshot）先 gzip 再加密，显著提速国内跨境弱网
+      if (wsCompress && opcode === 0x1 && payload.length >= E2E_GZIP_MIN_BYTES) {
+        try {
+          const compressed = gzipSync(payload, { level: 1 })
+          if (compressed.length < payload.length) {
+            wireOpcode = opcode | E2E_WS_GZIP_FLAG
+            wirePayload = compressed
+          }
+        } catch {}
+      }
+      const plaintext = Buffer.concat([Buffer.from([wireOpcode]), wirePayload])
       const frame = sealFrame({
         key: session.keys.s2c,
         sid: session.sid,
         seq: sessions.nextSeq(session),
         type,
         plaintext,
-        aadExtra: Buffer.from('s2c'),
+        aadExtra: s2cAad,
       })
       client.sendBinary(encodeLengthPrefixed(frame))
     }
     const shutdown = (code = 1000, reason = 'relay closed') => {
       if (closed) return
       closed = true
+      session.sockets?.delete(shutdown)
       try {
         upstreamWs?.close(code, reason)
       } catch {}
@@ -665,8 +1008,10 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         client.close(code, reason)
       } catch {}
     }
+    session.sockets?.add(shutdown)
 
     const openUpstream = async (init) => {
+      wsCompress = init?.z === 'gzip'
       const rawTargetPath = typeof init?.p === 'string' && init.p.startsWith('/') ? init.p : '/'
       const isGatewayWs = rawTargetPath.startsWith(`${GATEWAY_PREFIX}/`)
       let targetPath = rawTargetPath
@@ -683,20 +1028,20 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         wsTarget = gatewayTarget
       }
       const headers = scrubUpstreamHeaders(init?.h ?? {}, { method: 'GET', ws: true, target: wsTarget })
-      const renewal = sessions.takeRenewal(session, session.pskKid)
+      const renewal = session.authMode === 'psk' ? sessions.takeRenewal(session, session.pskKid) : null
       if (renewal) sendControl({ t: 'rotate', renew: renewal })
       const target = wsTarget
         ? `${gatewayWsBase}${targetPath}`
         : `ws://${upstream.info.host}:${upstream.info.port}${targetPath}`
       try {
-        upstreamWs = await connectWebSocket(target, { headers, maxPayload: config.e2e.maxFrameBytes })
+        upstreamWs = await connectWebSocket(target, { headers, maxPayload: wsMaxPayload })
       } catch (error) {
         const msg = String(error?.message ?? error)
         if (!wsTarget && /\b(401|403)\b/.test(msg)) {
           await upstream.onUnauthorized().catch(() => {})
           const retryHeaders = scrubUpstreamHeaders(init?.h ?? {}, { method: 'GET', ws: true })
           try {
-            upstreamWs = await connectWebSocket(target, { headers: retryHeaders, maxPayload: config.e2e.maxFrameBytes })
+            upstreamWs = await connectWebSocket(target, { headers: retryHeaders, maxPayload: wsMaxPayload })
           } catch (retryError) {
             logger.warn('upstream ws failed after reauth', { error: String(retryError?.message ?? retryError), target })
             sendControl({ t: 'error', message: `upstream ws: ${String(retryError?.message ?? retryError)}` })
@@ -756,7 +1101,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         if (!session.c2sWindow.allows(frame.readUInt32BE(2))) continue
         let opened
         try {
-          opened = openFrame({ key: session.keys.c2s, sid: session.sid, frame, aadExtra: Buffer.from('c2s') })
+          opened = openFrame({ key: session.keys.c2s, sid: session.sid, frame, aadExtra: c2sAad })
         } catch (error) {
           sendControl({ t: 'error', message: 'decrypt failed' })
           shutdown(1002, 'decrypt failed')
@@ -776,8 +1121,20 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
           continue
         }
         if (opened.type === FRAME_DATA) {
-          const opcode = opened.plaintext[0]
-          deliverUpstream({ opcode, payload: opened.plaintext.subarray(1) })
+          const rawOpcode = opened.plaintext[0]
+          const isCompressed = Boolean(rawOpcode & E2E_WS_GZIP_FLAG)
+          const opcode = rawOpcode & 0x0f
+          let msgPayload = opened.plaintext.subarray(1)
+          if (isCompressed) {
+            try {
+              msgPayload = gunzipSync(msgPayload)
+            } catch {
+              sendControl({ t: 'error', message: 'ws gunzip failed' })
+              shutdown(1002, 'gunzip failed')
+              return
+            }
+          }
+          deliverUpstream({ opcode, payload: msgPayload })
         }
       }
     })
@@ -962,25 +1319,43 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
   }
 
   function sendUnlockPage(req, res) {
+    const pwEnabled = Boolean(password.enabled() && password.plaintext())
+    const bodyContent = pwEnabled
+      ? `<h1>DSH 远程网关 · 密码验证</h1>
+<p>请输入在远程模块中设定的连接密码。密码仅在浏览器本地派生零知识证明，永不以明文传输；连续输入错误 3 次及以上将触发 30 秒冷却。</p>
+<form id="pw-form" class="pw-form">
+<div class="pw-row">
+<input id="pw-input" type="password" autocomplete="current-password" placeholder="输入远程连接密码" autofocus />
+<button type="submit" id="pw-btn">加密连接</button>
+</div>
+</form>
+<div id="state">等待验证…</div>
+<p class="compat">端到端加密通道已启用（兼容 <code>#k=&lt;key&gt;</code> 密钥链接）。</p>`
+      : `<h1>需要端到端加密密钥</h1>
+<p>当前尚未设置远程连接密码，请先在 DSH 远程模块中创建密码，或使用完整加密链接打开：<code>https://…/#k=&lt;key&gt;</code></p>
+<div id="state">等待握手…</div>`
     const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DSH Remote · 解锁</title>
+<title>DSH 远程网关 · 密码验证</title>
 <style>
 :root{color-scheme:dark}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111114;color:#e7e7ea;
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;box-sizing:border-box;background:#111114;color:#e7e7ea;
 font:15px/1.6 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
-.card{max-width:520px;padding:32px;border:1px solid #2a2a31;border-radius:16px;background:#17171c}
-h1{margin:0 0 8px;font-size:18px;letter-spacing:.2px}
-p{margin:0 0 12px;color:#9b9ba4}
-code{background:#22222a;padding:2px 6px;border-radius:6px;color:#cfcfe6}
+.card{width:100%;max-width:440px;padding:28px;border:1px solid #2a2a31;border-radius:16px;background:#17171c;box-sizing:border-box}
+h1{margin:0 0 10px;font-size:18px;letter-spacing:.2px}
+p{margin:0 0 14px;color:#9b9ba4;font-size:13.5px}
+code{background:#22222a;padding:2px 6px;border-radius:6px;color:#cfcfe6;font-size:12px}
+.pw-form{margin-top:8px}
+.pw-row{display:flex;gap:8px}
+.pw-row input{flex:1;min-width:0;padding:10px 12px;border:1px solid #32323d;border-radius:8px;background:#111116;color:#e7e7ea;font-size:14px}
+.pw-row button{padding:10px 18px;border:0;border-radius:8px;background:#4c7cff;color:#fff;font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap}
+.pw-row button:disabled{opacity:.6;cursor:default}
 #state{margin-top:14px;font-size:13px;color:#8fb7ff;min-height:20px}
 .fail{color:#ff9a9a !important}
+.compat{margin:16px 0 0;padding-top:12px;border-top:1px solid #24242c;font-size:11.5px;color:#6f6f7a}
 </style></head>
 <body><div class="card">
-<h1>需要端到端加密密钥</h1>
-<p>这个地址本身不含访问密钥。请使用完整链接打开：<code>https://…/#k=&lt;key&gt;</code></p>
-<p>密钥只存在于地址的 <code>#</code> 片段中，浏览器不会把它发送给 Cloudflare。</p>
-<div id="state">等待握手…</div>
+${bodyContent}
 </div>
 <script src="/__dsh/shim.js" data-dsh-remote="unlock"></script>
 </body></html>`
@@ -1076,6 +1451,21 @@ code{background:#22222a;padding:2px 6px;border-radius:6px;color:#cfcfe6}
       stats.rejected += 1
       return sendJson(res, 503, { error: 'connect_password_not_set', hint: '在远程模块设置连接密码后再连接' })
     }
+    const cooldown = checkPasswordCooldown(req)
+    if (cooldown) {
+      stats.rejected += 1
+      return sendJson(
+        res,
+        429,
+        {
+          error: 'password_cooldown',
+          retryAfterSec: cooldown.retryAfterSec,
+          failures: cooldown.failures,
+          hint: `密码错误次数过多，请等待 ${cooldown.retryAfterSec} 秒后再试`,
+        },
+        { 'retry-after': String(cooldown.retryAfterSec) },
+      )
+    }
     let submitted = url.searchParams.get('password')
     if (req.method === 'POST') {
       const body = await readJsonBody(req, 16 * 1024)
@@ -1084,8 +1474,25 @@ code{background:#22222a;padding:2px 6px;border-radius:6px;color:#cfcfe6}
     if (!password.verify(submitted)) {
       stats.rejected += 1
       logger.warn('connect password rejected', { remote: clientAddr(req) })
-      return sendJson(res, 401, { error: 'bad_connect_password' })
+      const failInfo = recordPasswordFailure(req)
+      return sendJson(
+        res,
+        401,
+        {
+          error: 'bad_connect_password',
+          failures: failInfo.failures,
+          ...(failInfo.cooldownSec > 0
+            ? {
+              cooldownSec: failInfo.cooldownSec,
+              retryAfterSec: failInfo.cooldownSec,
+              hint: `密码错误，已连续失败 ${failInfo.failures} 次，请冷却 ${failInfo.cooldownSec} 秒后重试`,
+            }
+            : { remaining: Math.max(0, passwordMaxFailures - failInfo.failures) }),
+        },
+        failInfo.cooldownSec > 0 ? { 'retry-after': String(failInfo.cooldownSec) } : {},
+      )
     }
+    clearPasswordFailures(req)
     // 关键：强制用当前实时 launch token 重新 bootstrap，兼容网关重启后 token 已变的情况
     try {
       await upstream.ensure({ force: true })
@@ -1132,18 +1539,18 @@ code{background:#22222a;padding:2px 6px;border-radius:6px;color:#cfcfe6}
     },
     /** 主动向在线会话推送新 PSK（WS 控制帧）。 */
     pushRenewal(session, payload) {
-      if (!session?.ws) return false
+      if (!session?.ws || session.authMode !== 'psk') return false
       const frame = sealFrame({
         key: session.keys.s2c,
         sid: session.sid,
         seq: sessions.nextSeq(session),
         type: FRAME_CONTROL,
         plaintext: Buffer.from(JSON.stringify({ t: 'rotate', renew: payload })),
-        aadExtra: Buffer.from('s2c'),
+        aadExtra: sessionAad(session, 's2c'),
       })
-      return session.ws.sendBinary(frame)
+      return session.ws.sendBinary(encodeLengthPrefixed(frame))
     },
-    /** 吊销明文/App 直连会话并断开其活跃 WS（令牌轮换后旧设备必须重新扫码；保留已用新令牌登录的会话）。 */
+    /** 吊销明文/App 直连会话并断开其活跃 WS（令牌轮换或开启严格模式后旧设备必须升级/重连）。 */
     revokePlainSessions(channel = null, { keepToken = null } = {}) {
       let revoked = 0
       for (const [sid, entry] of plainSessions.entries()) {
@@ -1161,6 +1568,10 @@ code{background:#22222a;padding:2px 6px;border-radius:6px;color:#cfcfe6}
       }
       return revoked
     },
+    /** 吊销 E2E 加密会话（例如修改连接密码或重置隧道身份时立即生效）。 */
+    revokeE2eSessions(options = {}) {
+      return sessions.revoke(options)
+    },
     close() {
       return new Promise((resolve) => {
         try { server.closeIdleConnections?.() } catch {}
@@ -1175,6 +1586,8 @@ code{background:#22222a;padding:2px 6px;border-radius:6px;color:#cfcfe6}
         sessions: sessions.size,
         plainSessions: plainSessions.size,
         e2e: config.e2e.enabled,
+        e2eStrict: isStrictE2e(),
+        tunnelId: keys.tunnelId,
       }
     },
   }

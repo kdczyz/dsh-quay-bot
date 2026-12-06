@@ -80,7 +80,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "request_human_help",
-        "description": "仅在遇到必须人类完成的硬性阻塞（如验证码、扫码/短信登录、MFA、支付确认）时才可调用；常规 UI 失败或可重试操作严禁调用。",
+        "description": "仅限用户在对话里亲自发起的任务调用。验证码和人机挑战必须先由浏览器自己解，解题期间不得打扰用户，只有在多轮尝试路线彻底走不通或网站明确封锁自动化时才可调用；不支持的 Passkey/生物识别/扫码/个人二次验证等本人登录因素可直接交由用户接管；定时/后台/网页应用任务严禁调用；购买/披露信息/重试结果未知操作严禁用接管替代授权卡片。",
         "inputSchema": {
             "type": "object",
             "properties": {"bot_id": {"type": "string"}, "reason": {"type": "string"}},

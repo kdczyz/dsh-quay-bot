@@ -34,6 +34,13 @@ import { personaBlock, seedInitialMemoryHub, syncBotFiles, syncTeamFiles } from 
 import { botModelCatalog, modelAcceptsImages, resolveBotSelection } from './modules/bot-core/persona/models.js'
 import { checkRoomWriteSoftLock, extractMutatedPathsFromTool } from './modules/bot-core/rooms/room-locks.js'
 import { ScreenBridge } from './modules/virtual-screen/host/screen.js'
+import {
+  InterventionTracker,
+  evaluateTakeoverRequest,
+  formatTakeoverCard,
+  isBrowserOrScreenToolCall,
+  isCaptchaOrChallengeQuestion,
+} from './modules/virtual-screen/host/intervention-policy.js'
 import { buildVaultTools } from './modules/bot-core/security/vault-card.js'
 import {
   createBotScopedSkillTool,
@@ -69,6 +76,7 @@ const SCREEN_TOOLS = [
   'screen_open_app',
   'screen_windows',
   'screen_request_help',
+  'request_action_confirmation',
 ]
 const SYSTEM_TOOLS = ['system_info']
 const ARTIFACT_TOOLS = ['publish_artifact']
@@ -215,7 +223,9 @@ export function apply(ctx) {
   dispatcher.setMemoryReflector(memoryReflector)
   memory.setReflectionStatusProvider(() => memoryReflector.publicSummary())
   const approvals = new Approvals(store, logger)
-  const screen = new ScreenBridge({ approvals, logger, logDir: store.root })
+  const interventionTracker = new InterventionTracker()
+  dispatcher.setInterventionTracker(interventionTracker)
+  const screen = new ScreenBridge({ approvals, interventionTracker, logger, logDir: store.root })
   const rooms = new Rooms(store, dispatcher, logger, approvals)
   const notifications = new NotificationHub({ store, logger })
   const routines = new Routines(ctx, store, dispatcher, logger, { rooms, notifications })
@@ -284,12 +294,17 @@ export function apply(ctx) {
         meta: { questionId: ev.question.id },
       })
     } else if (ev.kind === 'screen_help_pending' && ev.help) {
+      const reasonTag = ev.help.reasonLabel ? `【${ev.help.reasonLabel}】` : ''
       void notifications.notify({
         kind: 'screen_help',
-        title: `Human screen takeover requested: ${ev.help.botName || 'Bot'}`,
-        summary: ev.help.reason || 'CAPTCHA / login / manual verification required.',
+        title: `Human screen takeover requested: ${ev.help.botName || 'Bot'} ${reasonTag}`.trim(),
+        summary: ev.help.reasonSummary || ev.help.reason || 'CAPTCHA / login / manual verification required.',
         botName: ev.help.botName || '',
-        meta: { helpId: ev.help.id },
+        meta: {
+          helpId: ev.help.id,
+          category: ev.help.category || '',
+          reasonLabel: ev.help.reasonLabel || '',
+        },
       })
     }
   })
@@ -328,13 +343,19 @@ export function apply(ctx) {
     })
 
   ctx.effect(() => routines.start(), 'botmode: persistent routines')
-  ctx.effect(() => () => approvals.clear(), 'botmode: approval cleanup')
+  ctx.effect(() => () => { approvals.clear(); interventionTracker.clear() }, 'botmode: approval cleanup')
   ctx.effect(() => async () => { await memoryReflector.shutdown() }, 'botmode: memory reflection shutdown')
   ctx.effect(() => () => { void memory.shutdown() }, 'botmode: memory hub shutdown')
   ctx.effect(() => () => mcp.dispose(), 'botmode: mcp registry shutdown')
   ctx.effect(() => async () => { await api.remote?.dispose?.() }, 'botmode: remote gateway shutdown')
-  // 进程启动后恢复已绑定的 gateway agent（workers.dev 反向连接，DSH 重启自动重连）
-  ctx.effect(() => { void api.remote?.resumeGatewayAgent?.().catch(() => {}) }, 'botmode: gateway agent resume')
+  // 远程模块跟随 DSH 网关启停：网关启动/重启自动拉起（除非用户手动关闭滑动开关），网关关闭自动停止
+  ctx.effect(() => {
+    const startTimer = setTimeout(() => {
+      void api.remote?.syncWithHostStart?.().catch(() => {})
+    }, 1500)
+    startTimer.unref?.()
+    return () => { clearTimeout(startTimer) }
+  }, 'botmode: remote gateway auto-follow host lifecycle')
   ctx.effect(() => installPurgeHungGuard(), 'botmode: purge hung-prompt isolation')
   ctx.effect(() => installSessionAndWorkspaceIsolation(ctx, store, ready, logger), 'botmode: session & workspace sidebar isolation')
 
@@ -413,6 +434,30 @@ export function apply(ctx) {
     const sessionId = sessionIdOf(request?.agent)
     const resolved = sessionId ? store.botByAnySession(sessionId) : undefined
     if (!resolved) return next()
+    const activeTurn = dispatcher.getActiveTurn(sessionId)
+    const interactiveAllowed = activeTurn
+      ? activeTurn.takeoverAllowed !== false
+      : resolved.kind !== 'routine'
+    // Rule 3: unattended / scheduled / background / web-app turns must not stall waiting for human answers.
+    if (!interactiveAllowed) {
+      const err = new Error(
+        'Unattended or non-chat task cannot ask interactive questions (Rules 2 & 3). '
+        + 'Finish the turn and report clearly what needs the user\'s attention.',
+      )
+      err.name = 'UserQuestionError'
+      err.code = 'ASK_ABORTED'
+      return Promise.reject(err)
+    }
+    // Rule 1: never interrupt the user mid-solve about CAPTCHAs or human-verification challenges.
+    if (isCaptchaOrChallengeQuestion(request?.questions) && (activeTurn?.selfSolveAttempts ?? 0) < 2) {
+      const err = new Error(
+        'Do not interrupt the user about CAPTCHAs or human-verification challenges (Rule 1: self-solve first). '
+        + 'Let the browser solve the challenge autonomously first; only escalate via `screen_request_help` if all viable paths fail or the site explicitly blocks automation.',
+      )
+      err.name = 'UserQuestionError'
+      err.code = 'ASK_ABORTED'
+      return Promise.reject(err)
+    }
     return approvals.askQuestion(resolved.bot, request, { roomId: resolved.roomId || '' })
   })
   ctx.effect(() => questionOff, 'botmode: user-questions bridge')
@@ -435,6 +480,12 @@ export function apply(ctx) {
     if (!sessionId) return undefined
     const resolved = store.botByAnySession(sessionId)
     if (!resolved) return undefined
+
+    // Rule 5 (Exclusive human control during takeover): while the human holds control
+    // of this Bot's browser/screen, block ALL concurrent Bot browser, GUI, and vault_fill calls.
+    if (screen.isHumanControlling(resolved.bot.id) && isBrowserOrScreenToolCall(toolName, exec?.arguments)) {
+      return 'Human is currently taking over this Bot\'s browser/screen (Rule 5: exclusive human control). Step aside completely — do NOT open or operate any browser, virtual screen, or vault injection until the human hands control back.'
+    }
 
     // Optional workspace write boundary guard for non-admin Bots in 1:1 sessions.
     if (
@@ -471,6 +522,10 @@ export function apply(ctx) {
   const preExecuteOff = ctx.on('tools/pre-execute', (exec, next) => {
     const denyReason = evaluateToolGuard(exec)
     if (denyReason) return { kind: 'deny', reason: denyReason }
+    const sessionId = sessionIdOf(exec?.agent)
+    if (sessionId) {
+      interventionTracker.recordToolAttempt(sessionId, exec?.name, exec?.arguments)
+    }
     return next()
   })
   ctx.effect(() => preExecuteOff, 'botmode: isolation & room soft-lock pre-execute')
@@ -727,7 +782,23 @@ export function apply(ctx) {
     const sessionId = sessionIdOf(exec?.agent)
     if (!sessionId) return undefined
     const resolved = store.botByAnySession(sessionId)
-    return resolved ? { ...resolved, sessionId } : undefined
+    if (!resolved) return undefined
+    const activeTurn = dispatcher.getActiveTurn(sessionId)
+    const fallbackSource = resolved.kind === 'routine'
+      ? 'routine'
+      : (resolved.kind === 'room' ? 'room' : 'chat')
+    const source = activeTurn?.source || fallbackSource
+    const takeoverAllowed = activeTurn
+      ? activeTurn.takeoverAllowed !== false
+      : resolved.kind !== 'routine'
+    return {
+      ...resolved,
+      sessionId,
+      source,
+      takeoverAllowed,
+      selfSolveAttempts: activeTurn?.selfSolveAttempts ?? 0,
+      activeTurn,
+    }
   }
 
   // Governance approval gate for high-impact Bot/Room lifecycle mutations (`bot_manage`, `room_manage`).
@@ -1213,7 +1284,7 @@ export function apply(ctx) {
               const roomId = String(args?.roomId ?? '')
               const text = String(args?.text ?? '').trim()
               if (!roomId || !text) return JSON.stringify({ ok: false, error: 'roomId and text are required for action="send".' })
-              await rooms.send(roomId, text)
+              await rooms.send(roomId, text, { source: caller.takeoverAllowed ? 'room' : (caller.source || 'agent') })
               return JSON.stringify({ ok: true, roomId, dispatched: true })
             }
             if (action === 'control') {
@@ -1469,9 +1540,11 @@ export function apply(ctx) {
           const shot = await screen.screenshot(caller.bot, {
             format: String(args?.format || 'jpeg'),
             includeFocus: args?.include_focus === true,
+            takeoverAllowed: caller.takeoverAllowed,
+            roomId: caller.roomId || '',
             signal: exec?.signal,
           })
-          if (shot?.abortedByHuman) return { text: JSON.stringify(shot) }
+          if (shot?.abortedByHuman || shot?.blockedByHuman) return { text: JSON.stringify(shot) }
           const meta = {
             ok: true,
             width: shot.width,
@@ -1511,6 +1584,8 @@ export function apply(ctx) {
             button: Number(args?.button ?? 1),
             double: args?.double === true,
             observe: args?.observe === true,
+            takeoverAllowed: caller.takeoverAllowed,
+            roomId: caller.roomId || '',
             signal: exec?.signal,
           })
           const shot = res?.screenshot
@@ -1541,6 +1616,8 @@ export function apply(ctx) {
             press_enter: args?.press_enter === true,
             paste_key: String(args?.paste_key || 'ctrl+v'),
             observe: args?.observe === true,
+            takeoverAllowed: caller.takeoverAllowed,
+            roomId: caller.roomId || '',
             signal: exec?.signal,
           })
           const shot = res?.screenshot
@@ -1567,6 +1644,8 @@ export function apply(ctx) {
           const res = await screen.key(caller.bot, {
             combo: String(args?.combo ?? ''),
             observe: args?.observe === true,
+            takeoverAllowed: caller.takeoverAllowed,
+            roomId: caller.roomId || '',
             signal: exec?.signal,
           })
           const shot = res?.screenshot
@@ -1597,6 +1676,8 @@ export function apply(ctx) {
             y: Number(args?.y ?? 360),
             clicks: Number(args?.clicks ?? 3),
             observe: args?.observe === true,
+            takeoverAllowed: caller.takeoverAllowed,
+            roomId: caller.roomId || '',
             signal: exec?.signal,
           })
           const shot = res?.screenshot
@@ -1631,6 +1712,8 @@ export function apply(ctx) {
             y2: Number(args?.y2 ?? 0),
             button: Number(args?.button ?? 1),
             observe: args?.observe === true,
+            takeoverAllowed: caller.takeoverAllowed,
+            roomId: caller.roomId || '',
             signal: exec?.signal,
           })
           const shot = res?.screenshot
@@ -1657,6 +1740,8 @@ export function apply(ctx) {
             app: String(args?.app || 'chrome'),
             url: args?.url ? String(args.url) : undefined,
             observe: true,
+            takeoverAllowed: caller.takeoverAllowed,
+            roomId: caller.roomId || '',
             signal: exec?.signal,
           })
           const shot = res?.screenshot
@@ -1675,23 +1760,52 @@ export function apply(ctx) {
         async execute(_args, exec) {
           const caller = await resolveCallerBot(exec)
           if (!caller) return JSON.stringify({ ok: false, error: 'This Session is not a Bot.' })
-          const res = await screen.windows(caller.bot, { signal: exec?.signal })
+          const res = await screen.windows(caller.bot, {
+            takeoverAllowed: caller.takeoverAllowed,
+            roomId: caller.roomId || '',
+            signal: exec?.signal,
+          })
           return JSON.stringify(res)
         },
       },
       {
         name: 'screen_request_help',
-        description: 'ONLY call this for hard human-only blockers that cannot be solved autonomously (real CAPTCHA/slider verification, QR/SMS/hardware-key login or MFA, real payment confirmation, or explicit irreversible authorization). Do NOT call this for normal UI misses, slow page loads, scrolling, popups, or tasks solvable via retry, shortcuts, or shell commands — exhaust autonomous retries first.',
+        description: 'Request live human browser/screen takeover ONLY when ALL rules hold: (1) CAPTCHAs & human-verification challenges MUST be attempted autonomously first without interrupting the user — call only after autonomous paths are exhausted or the site explicitly blocks automation (`automation_blocked: true`); (2) ONLY allowed for tasks initiated directly by the user in conversation (NEVER from scheduled routines, background/proactive jobs, webhooks, or web-app tasks — those must report "needs your attention"); (3) Unsupported personal login factors (passkey, biometric, QR login, personal MFA/2FA) go straight to the user without promising autonomous bypass; (4) NEVER use takeover to authorize purchases, sensitive disclosures, or ambiguous retries — use `request_action_confirmation` instead; (5) During takeover, step aside completely until control is handed back; (6) ALWAYS state clearly on the takeover card WHY takeover is needed (`reason` = specific site/page + blocker), WHAT exact step the user should do (`action_required`), and WHAT you already tried (`tried`). Vague reasons like "需要人工帮助" or "登录失败" are rejected.',
         parameters: {
           type: 'object',
           properties: {
             category: {
               type: 'string',
-              enum: ['captcha', 'login', 'mfa', 'payment', 'confirm', 'manual'],
-              description: 'Type of hard human-only blocker.',
+              enum: [
+                'captcha',
+                'challenge',
+                'automation_blocked',
+                'passkey',
+                'mfa',
+                'biometric',
+                'qr_login',
+                'sms_otp',
+                'hardware_key',
+                'login',
+                'manual',
+                'payment',
+                'purchase',
+                'confirm',
+                'disclosure',
+                'ambiguous_retry',
+              ],
+              description: 'Blocker category (rendered as the reason badge beside the takeover card). Use passkey/mfa/biometric/qr_login/sms_otp/hardware_key for unsupported personal auth factors; automation_blocked when the site explicitly blocks automation; captcha/challenge/manual ONLY after autonomous self-solve attempts failed. Payment/disclosure/ambiguous_retry/confirm will be rejected here (use request_action_confirmation).',
             },
-            reason: { type: 'string', description: 'Specific human-only blocker and exact action required from the human.' },
-            tried: { type: 'string', description: 'Autonomous steps already attempted before requesting human intervention.' },
+            reason: {
+              type: 'string',
+              description: 'Concise, specific Chinese/human-readable reason WHY takeover is requested (shown directly on the takeover card): include site/page name + exact blocker observed (e.g. "iCloud 登录页要求输入受信任设备 6 位双重认证码"). Never write vague text like "需要帮助" or "请接管".',
+            },
+            action_required: {
+              type: 'string',
+              description: 'Exact single-sentence step the user needs to perform before clicking Hand Back (e.g. "请在虚拟屏输入手机收到的 6 位 Apple 验证码并点击信任后，点击「已完成交还」").',
+            },
+            tried: { type: 'string', description: 'Concrete autonomous L2/L3 self-solve steps already attempted and why they failed (required for captcha/challenge/manual; include exact anti-bot error for automation_blocked).' },
+            automation_blocked: { type: 'boolean', description: 'Set true ONLY when the target site explicitly blocks automated browsers (e.g. WAF 403 / anti-bot deny page / environment attestation).' },
           },
           required: ['reason'],
           additionalProperties: false,
@@ -1701,26 +1815,130 @@ export function apply(ctx) {
           const caller = await resolveCallerBot(exec)
           if (!caller) return { text: JSON.stringify({ ok: false, error: 'This Session is not a Bot.' }) }
           const reasonText = String(args?.reason || '').trim()
+          const actionRequiredText = String(args?.action_required || '').trim()
           const category = String(args?.category || 'manual').trim() || 'manual'
-          if (reasonText.length < 8) {
+          const triedText = String(args?.tried || '').trim()
+          const evaluation = evaluateTakeoverRequest({
+            category,
+            reason: reasonText,
+            tried: triedText,
+            automationBlocked: args?.automation_blocked === true,
+            source: caller.source,
+            sessionKind: caller.kind,
+            takeoverAllowed: caller.takeoverAllowed,
+            selfSolveAttempts: caller.selfSolveAttempts,
+          })
+          if (!evaluation.allowed) {
             return {
               text: JSON.stringify({
                 ok: false,
-                error: 'Human intervention rejected: provide a specific hard blocker reason and exhaust autonomous retries first.',
+                code: evaluation.code,
+                lane: evaluation.lane,
+                fallback: evaluation.fallback,
+                ...(evaluation.attemptsObserved !== undefined ? { attemptsObserved: evaluation.attemptsObserved } : {}),
+                ...(evaluation.minAttemptsRequired !== undefined ? { minAttemptsRequired: evaluation.minAttemptsRequired } : {}),
+                error: evaluation.message,
               }),
             }
           }
-          const triedText = String(args?.tried || '').trim()
-          const fullReason = triedText ? `${reasonText}\n（已尝试：${triedText}）` : reasonText
+          const card = formatTakeoverCard({
+            category: evaluation.normalizedCategory || category,
+            lane: evaluation.lane,
+            reason: reasonText,
+            actionRequired: actionRequiredText,
+            tried: triedText,
+          })
           const res = await screen.requestHelp(caller.bot, {
-            category,
-            reason: fullReason,
+            category: card.category,
+            lane: evaluation.lane,
+            source: caller.source,
+            reasonLabel: card.reasonLabel,
+            reasonSummary: card.reasonSummary,
+            actionRequired: card.actionRequired,
+            tried: card.tried,
+            reason: card.displayReason,
             roomId: caller.roomId || '',
             signal: exec?.signal,
           })
           const shot = res?.screenshot
           if (res && typeof res === 'object' && 'screenshot' in res) delete res.screenshot
           return encodeShotResult(caller, res, shot)
+        },
+      },
+      {
+        name: 'request_action_confirmation',
+        description: 'Send a mandatory one-shot confirmation card to the user BEFORE performing a high-risk action: purchasing/paying, disclosing sensitive/private information externally, retrying an operation whose previous outcome is unknown (risk of duplicate charge/submission), or irreversible external authorization. Returning screen takeover control NEVER counts as authorization — always call this tool for explicit card confirmation.',
+        parameters: {
+          type: 'object',
+          properties: {
+            action_kind: {
+              type: 'string',
+              enum: ['purchase', 'disclosure', 'ambiguous_retry', 'irreversible'],
+              description: 'Type of high-risk action requiring explicit one-shot confirmation.',
+            },
+            summary: { type: 'string', description: 'Concise description of the exact action to confirm (e.g. amount/merchant, recipient & data fields, or previous uncertain action).' },
+            details: { type: 'string', description: 'Optional risk/impact details (price, target recipient, duplicate-execution risk).' },
+          },
+          required: ['action_kind', 'summary'],
+          additionalProperties: false,
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: String(value) }],
+        },
+        async execute(args, exec) {
+          const caller = await resolveCallerBot(exec)
+          if (!caller) return JSON.stringify({ ok: false, approved: false, error: 'This Session is not a Bot.' })
+          const actionKind = String(args?.action_kind || 'irreversible').trim() || 'irreversible'
+          const summary = String(args?.summary || '').trim()
+          const details = String(args?.details || '').trim()
+          if (summary.length < 4) {
+            return JSON.stringify({ ok: false, approved: false, error: 'Provide a clear summary of the action to confirm.' })
+          }
+          // Rule 3: Unattended / scheduled / background / web-app tasks cannot stall for interactive cards;
+          // they must never auto-approve either — report "needs your attention".
+          if (caller.takeoverAllowed === false) {
+            return JSON.stringify({
+              ok: false,
+              approved: false,
+              code: 'confirmation_required_unattended',
+              actionKind,
+              fallback: 'report_needs_attention',
+              error:
+                `当前为非对话任务（source=${caller.source}），不能无人值守自动批准「${actionKind}」操作，也不可挂起等待确认。`
+                + '请停止执行该高风险步骤，并在任务结果中清晰回报「需要你处理/确认」的详情。',
+            })
+          }
+          const labels = {
+            purchase: '购买/支付确认',
+            disclosure: '敏感信息披露确认',
+            ambiguous_retry: '结果未知操作重试确认',
+            irreversible: '不可逆操作确认',
+          }
+          const label = labels[actionKind] || '高风险操作确认'
+          const reason = details ? `[${label}] ${summary}\n详情：${details}` : `[${label}] ${summary}`
+          const decision = await approvals.ask(caller.bot, {
+            toolName: `confirm:${actionKind}`,
+            reason,
+            signal: exec?.signal,
+          }, {
+            roomId: caller.roomId || '',
+            sessionId: caller.sessionId,
+            forceCard: true,
+            onceOnly: true,
+            actionKind,
+          })
+          const approved = decision === 'allowed-once' || decision === 'allowed-session'
+          return JSON.stringify({
+            ok: true,
+            approved,
+            decision,
+            actionKind,
+            onceOnly: true,
+            note: approved
+              ? '用户已通过一次性确认卡片明确批准本次操作，请严格按确认范围执行一次。'
+              : '用户拒绝或取消了该操作确认，严禁继续执行购买、披露或重试操作。',
+          })
         },
       },
       {

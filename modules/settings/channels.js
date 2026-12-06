@@ -393,7 +393,7 @@ export class WebhookManager {
 
     let dispatchResult
     if (webhook.targetKind === 'room') {
-      await this.rooms.send(webhook.targetId, prompt)
+      await this.rooms.send(webhook.targetId, prompt, { source: 'webhook' })
       dispatchResult = { kind: 'room', roomId: webhook.targetId, accepted: true }
     } else {
       const res = this.dispatcher.dispatch(webhook.targetId, prompt, { source: 'webhook' })

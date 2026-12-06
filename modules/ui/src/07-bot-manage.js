@@ -280,7 +280,7 @@
             setNotice('')
             try {
               for (const bot of targets) {
-                await props.onCommand('bot.dispatch', { botId: bot.id, text: `[Team brief from the user] ${String(text).trim()}` })
+                await props.onCommand('bot.dispatch', { botId: bot.id, text: `[Team brief from the user] ${String(text).trim()}`, source: 'chat' })
               }
               setText('')
               setNotice(t('brief.sent', { n: targets.length }))

@@ -20,10 +20,14 @@
   const HANDSHAKE_ENDPOINT = `${E2E_PREFIX}/handshake`
   const BIND_ENDPOINT = `${E2E_PREFIX}/bind`
   const PSK_STORAGE = 'dshr.psk'
+  const PWKEY_STORAGE = 'dshr.pwk'
+  const PW_TUNNEL_STORAGE = 'dshr.pwt'
   const SID_STORAGE = 'dshr.sid'
   const FRAME_DATA = 1
   const FRAME_CONTROL = 2
   const FRAME_CLOSE = 3
+  const WS_GZIP_FLAG = 0x10
+  const SUPPORTS_GZIP = typeof DecompressionStream === 'function'
   const encoder = new TextEncoder()
   const decoder = new TextDecoder()
 
@@ -34,8 +38,13 @@
 
   const state = {
     psk: null,
+    pwKeyB64: null,
+    pwTunnelId: null,
     pskKid: null,
     sid: null,
+    tunnelId: null,
+    protoVersion: 1,
+    authMode: 'psk',
     keys: null,
     bindReady: null,
     seq: 0,
@@ -119,6 +128,55 @@
     try { localStorage.setItem(PSK_STORAGE, psk) } catch {}
   }
 
+  function currentPwKey(tunnelId) {
+    if (state.pwKeyB64 && (!tunnelId || state.pwTunnelId === tunnelId)) return state.pwKeyB64
+    try {
+      const k = sessionStorage.getItem(PWKEY_STORAGE)
+      const tid = sessionStorage.getItem(PW_TUNNEL_STORAGE)
+      if (k && (!tunnelId || tid === tunnelId)) {
+        state.pwKeyB64 = k
+        state.pwTunnelId = tid
+        return k
+      }
+    } catch {}
+    return null
+  }
+
+  function storePwKey(keyB64, tunnelId) {
+    state.pwKeyB64 = keyB64
+    state.pwTunnelId = tunnelId
+    try {
+      sessionStorage.setItem(PWKEY_STORAGE, keyB64)
+      sessionStorage.setItem(PW_TUNNEL_STORAGE, tunnelId)
+    } catch {}
+  }
+
+  function clearPwKey() {
+    state.pwKeyB64 = null
+    state.pwTunnelId = null
+    try {
+      sessionStorage.removeItem(PWKEY_STORAGE)
+      sessionStorage.removeItem(PW_TUNNEL_STORAGE)
+    } catch {}
+  }
+
+  async function derivePasswordKeyBytes(password, saltText, iterations = 100000) {
+    const baseKey = await crypto.subtle.importKey('raw', textBytes(password), 'PBKDF2', false, ['deriveBits'])
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', hash: 'SHA-256', salt: textBytes(saltText), iterations },
+      baseKey,
+      256,
+    )
+    return new Uint8Array(bits)
+  }
+
+  function aadExtraBytes(direction) {
+    if (state.protoVersion >= 2 && state.tunnelId) {
+      return concatBytes(textBytes(state.tunnelId), new Uint8Array([0]), textBytes(direction))
+    }
+    return textBytes(direction)
+  }
+
   function report(message, isError = false) {
     const el = document.getElementById('state')
     if (!el) return
@@ -154,7 +212,7 @@
     header[0] = 1
     header[1] = type
     new DataView(header.buffer).setUint32(2, seq)
-    const aad = concatBytes(header, unb64u(state.sid), textBytes(direction))
+    const aad = concatBytes(header, unb64u(state.sid), aadExtraBytes(direction))
     const key = direction === 'c2s' ? cachedAes.c2s : cachedAes.s2c
     const ciphertext = await crypto.subtle.encrypt(
       { name: 'AES-GCM', iv: counterNonce(seq), additionalData: aad, tagLength: 128 },
@@ -170,7 +228,7 @@
     const type = frame[1]
     const seq = new DataView(frame.buffer, frame.byteOffset, frame.byteLength).getUint32(2)
     const header = frame.subarray(0, 6)
-    const aad = concatBytes(header, unb64u(state.sid), textBytes('s2c'))
+    const aad = concatBytes(header, unb64u(state.sid), aadExtraBytes('s2c'))
     const ciphertext = frame.subarray(6)
     const plaintext = await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: counterNonce(seq), additionalData: aad, tagLength: 128 },
@@ -202,7 +260,7 @@
       }
       if (this.buffer.length < 4) return null
       const length = new DataView(this.buffer.buffer, this.buffer.byteOffset, 4).getUint32(0)
-      if (length > 8 * 1024 * 1024) throw new Error(`帧过大: ${length}`)
+      if (length > 64 * 1024 * 1024) throw new Error(`帧过大: ${length}`)
       if (this.buffer.length < 4 + length) return null
       const frame = this.buffer.slice(4, 4 + length)
       this.buffer = this.buffer.subarray(4 + length)
@@ -216,12 +274,40 @@
 
   // ───────────────────────── 握手 / 绑定 ─────────────────────────
 
-  async function bind() {
-    const psk = currentPsk()
-    if (!psk) throw new Error('地址缺少 #k=<key> 访问密钥')
+  async function bind({ password = null } = {}) {
     const handshake = await rawFetch(HANDSHAKE_ENDPOINT, { method: 'GET', credentials: 'same-origin', cache: 'no-store' })
     if (!handshake.ok) throw new Error(`握手失败: HTTP ${String(handshake.status)}`)
     const challenge = await handshake.json()
+    const useV2 = Number(challenge.protoMax || 1) >= 2 && typeof challenge.tunnelId === 'string' && challenge.tunnelId.length > 0
+    const tunnelId = useV2 ? challenge.tunnelId : null
+
+    let authMode = 'psk'
+    let secretKeyBytes = null
+    if (typeof password === 'string' && password.length > 0) {
+      if (!useV2 || !challenge.pwKdf) throw new Error('当前网关不支持零知识口令解锁')
+      authMode = 'password'
+      secretKeyBytes = await derivePasswordKeyBytes(
+        password,
+        challenge.pwKdf.salt || `dsh-e2e-pw:${tunnelId}`,
+        Number(challenge.pwKdf.iterations || 100000),
+      )
+      storePwKey(b64u(secretKeyBytes), tunnelId)
+    } else {
+      const psk = currentPsk()
+      if (psk) {
+        authMode = 'psk'
+        secretKeyBytes = unb64u(psk)
+      } else {
+        const savedPwKey = useV2 ? currentPwKey(tunnelId) : null
+        if (savedPwKey) {
+          authMode = 'password'
+          secretKeyBytes = unb64u(savedPwKey)
+        } else {
+          throw new Error('地址缺少 #k=<key> 访问密钥')
+        }
+      }
+    }
+
     const keyPair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])
     const clientPub = new Uint8Array(await crypto.subtle.exportKey('spki', keyPair.publicKey))
     const serverPub = await crypto.subtle.importKey(
@@ -232,52 +318,111 @@
       [],
     )
     const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: serverPub }, keyPair.privateKey, 256))
-    const pskBytes = unb64u(psk)
-    const hmacKey = await crypto.subtle.importKey('raw', pskBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-    const proofInput = concatBytes(
-      textBytes('dsh-remote/v1/bind'),
-      new Uint8Array([0]),
-      textBytes(challenge.kid),
-      new Uint8Array([0]),
-      textBytes(challenge.spk),
-      new Uint8Array([0]),
-      textBytes(b64u(clientPub)),
-      new Uint8Array([0]),
-      unb64u(challenge.nonce),
-    )
+    const hmacKey = await crypto.subtle.importKey('raw', secretKeyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+    const proofInput = useV2
+      ? concatBytes(
+        textBytes(authMode === 'password' ? 'dsh-remote/v2/bind-pw' : 'dsh-remote/v2/bind'),
+        new Uint8Array([0]),
+        textBytes(tunnelId),
+        new Uint8Array([0]),
+        textBytes(challenge.kid),
+        new Uint8Array([0]),
+        textBytes(challenge.spk),
+        new Uint8Array([0]),
+        textBytes(b64u(clientPub)),
+        new Uint8Array([0]),
+        unb64u(challenge.nonce),
+      )
+      : concatBytes(
+        textBytes('dsh-remote/v1/bind'),
+        new Uint8Array([0]),
+        textBytes(challenge.kid),
+        new Uint8Array([0]),
+        textBytes(challenge.spk),
+        new Uint8Array([0]),
+        textBytes(b64u(clientPub)),
+        new Uint8Array([0]),
+        unb64u(challenge.nonce),
+      )
     const proof = new Uint8Array(await crypto.subtle.sign('HMAC', hmacKey, proofInput))
+
+    const bindPayload = useV2
+      ? {
+        v: 2,
+        auth: authMode,
+        tunnelId,
+        kid: challenge.kid,
+        cpk: b64u(clientPub),
+        nonce: challenge.nonce,
+        proof: b64u(proof),
+      }
+      : {
+        v: 1,
+        kid: challenge.kid,
+        cpk: b64u(clientPub),
+        nonce: challenge.nonce,
+        proof: b64u(proof),
+      }
 
     const response = await rawFetch(BIND_ENDPOINT, {
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        v: 1,
-        kid: challenge.kid,
-        cpk: b64u(clientPub),
-        nonce: challenge.nonce,
-        proof: b64u(proof),
-      }),
+      body: JSON.stringify(bindPayload),
     })
-    if (response.status === 401) throw new Error('访问密钥被拒绝（可能已轮换，请使用最新链接）')
+    if (response.status === 429) {
+      let body = null
+      try { body = await response.json() } catch {}
+      const sec = Number(body?.retryAfterSec || 30)
+      const err = new Error(body?.hint || `密码错误次数过多，请等待 ${sec} 秒后重试`)
+      err.cooldownSec = sec
+      throw err
+    }
+    if (response.status === 401) {
+      let body = null
+      try { body = await response.json() } catch {}
+      if (authMode === 'password') {
+        clearPwKey()
+        const sec = Number(body?.cooldownSec || body?.retryAfterSec || 0)
+        const err = new Error(body?.hint || '连接密码错误，请重新输入')
+        if (sec > 0) err.cooldownSec = sec
+        throw err
+      }
+      throw new Error('访问密钥被拒绝（可能已轮换，请使用最新链接）')
+    }
     if (!response.ok) throw new Error(`绑定失败: HTTP ${String(response.status)}`)
     const result = await response.json()
     state.sid = result.sid
     state.pskKid = result.pskKid ?? null
+    state.tunnelId = useV2 ? (result.tunnelId || tunnelId) : null
+    state.protoVersion = useV2 ? 2 : 1
+    state.authMode = authMode
+    state.seq = 0
     try {
       sessionStorage.setItem(SID_STORAGE, result.sid)
     } catch {}
 
     const sidBytes = unb64u(result.sid)
-    const info = concatBytes(
-      textBytes('dsh-remote/v1/keys'),
-      new Uint8Array([0]),
-      textBytes(challenge.kid),
-      unb64u(challenge.spk),
-      clientPub,
-      sidBytes,
-    )
+    const info = useV2
+      ? concatBytes(
+        textBytes('dsh-remote/v2/keys'),
+        new Uint8Array([0]),
+        textBytes(state.tunnelId),
+        new Uint8Array([0]),
+        textBytes(challenge.kid),
+        unb64u(challenge.spk),
+        clientPub,
+        sidBytes,
+      )
+      : concatBytes(
+        textBytes('dsh-remote/v1/keys'),
+        new Uint8Array([0]),
+        textBytes(challenge.kid),
+        unb64u(challenge.spk),
+        clientPub,
+        sidBytes,
+      )
     const hkdfKey = await crypto.subtle.importKey('raw', shared, { name: 'HKDF' }, false, ['deriveBits'])
     const okm = new Uint8Array(
       await crypto.subtle.deriveBits(
@@ -368,6 +513,7 @@
         p: `${url.pathname}${url.search}`,
         h: headers,
         b: bytes && bytes.length > 0 ? b64u(bytes) : null,
+        ...(SUPPORTS_GZIP ? { z: 'gzip' } : {}),
       }
       const frame = await seal(FRAME_DATA, textBytes(JSON.stringify(envelope)), 'c2s')
       const response = await rawFetch(E2E_ENDPOINT, {
@@ -458,7 +604,10 @@
         if (Array.isArray(value)) for (const item of value) responseHeaders.append(name, item)
         else if (value !== undefined && value !== null) responseHeaders.set(name, String(value))
       }
-      return new Response(request.method === 'HEAD' ? null : stream, {
+      const bodyStream = (meta.z === 'gzip' && SUPPORTS_GZIP)
+        ? stream.pipeThrough(new DecompressionStream('gzip'))
+        : stream
+      return new Response(request.method === 'HEAD' ? null : bodyStream, {
         status: meta.s,
         statusText: '',
         headers: responseHeaders,
@@ -535,6 +684,7 @@
             t: 'init',
             p: `${this.#target.pathname}${this.#target.search}`,
             h: { origin: location.origin },
+            ...(SUPPORTS_GZIP ? { z: 'gzip' } : {}),
           }
           const frame = await seal(FRAME_CONTROL, textBytes(JSON.stringify(init)), 'c2s')
           socket.send(lengthPrefixed(frame))
@@ -623,8 +773,16 @@
         return
       }
       if (opened.type !== FRAME_DATA) return
-      const opcode = opened.plaintext[0]
-      const payload = opened.plaintext.slice(1)
+      const rawOpcode = opened.plaintext[0]
+      const isCompressed = Boolean(rawOpcode & WS_GZIP_FLAG)
+      const opcode = rawOpcode & 0x0f
+      let payload = opened.plaintext.slice(1)
+      if (isCompressed && SUPPORTS_GZIP) {
+        const decompressed = await new Response(
+          new Blob([payload]).stream().pipeThrough(new DecompressionStream('gzip')),
+        ).arrayBuffer()
+        payload = new Uint8Array(decompressed)
+      }
       let value
       if (opcode === 0x1) value = decoder.decode(payload)
       else if (this.binaryType === 'arraybuffer') value = payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength)
@@ -803,9 +961,62 @@
 
   async function boot() {
     const psk = currentPsk()
+    const pwForm = document.getElementById('pw-form')
+    if (pwForm) {
+      let cooldownTimer = null
+      const startCooldown = (seconds, btn, input) => {
+        if (cooldownTimer) clearInterval(cooldownTimer)
+        let left = Math.max(1, Math.ceil(Number(seconds) || 30))
+        if (btn) btn.disabled = true
+        if (input) input.disabled = true
+        const tick = () => {
+          if (left <= 0) {
+            clearInterval(cooldownTimer)
+            cooldownTimer = null
+            if (btn) btn.disabled = false
+            if (input) { input.disabled = false; input.focus() }
+            report('冷却结束，请重新输入连接密码。', false)
+            return
+          }
+          report(`密码错误次数过多，请冷却 ${left} 秒后再试…`, true)
+          left -= 1
+        }
+        tick()
+        cooldownTimer = setInterval(tick, 1000)
+      }
+      pwForm.addEventListener('submit', async (event) => {
+        event.preventDefault()
+        if (cooldownTimer) return
+        const input = document.getElementById('pw-input')
+        const btn = document.getElementById('pw-btn')
+        const value = input ? String(input.value || '') : ''
+        if (!value) {
+          report('请输入连接密码', true)
+          return
+        }
+        if (btn) btn.disabled = true
+        report('正在本地派生密钥并建立端到端加密会话…')
+        try {
+          state.keys = null
+          state.sid = null
+          await bind({ password: value })
+          report('已加密解锁，正在进入…')
+          location.replace('/')
+        } catch (error) {
+          if (error && Number(error.cooldownSec) > 0) {
+            startCooldown(error.cooldownSec, btn, input)
+          } else {
+            report(`解锁失败：${String(error?.message ?? error)}`, true)
+            if (btn) btn.disabled = false
+          }
+        }
+      })
+    }
+
     if (document.getElementById('state')) {
-      if (!psk) {
-        report('缺少 #k=<key> 访问密钥，请用完整链接打开。', true)
+      const hasPwKey = Boolean(currentPwKey(null))
+      if (!psk && !hasPwKey) {
+        report(pwForm ? '请输入远程连接密码进行加密解锁。' : '缺少 #k=<key> 访问密钥，请用完整链接打开。', !pwForm)
         return
       }
       report('正在建立端到端加密会话…')
@@ -818,7 +1029,7 @@
       }
       return
     }
-    if (!psk) return
+    if (!psk && !currentPwKey(null)) return
     ensureSession().catch((error) => {
       console.warn('[dsh-remote] session failed', error)
     })
@@ -826,10 +1037,13 @@
 
   window.__DSH_REMOTE__ = {
     state,
-    version: 1,
+    version: 2,
     wsStats,
     bind: ensureSession,
+    bindWithPassword: (password) => bind({ password }),
     pskKid: () => state.pskKid,
+    tunnelId: () => state.tunnelId,
+    protoVersion: () => state.protoVersion,
     handshakes: () => state.handshakes,
   }
 

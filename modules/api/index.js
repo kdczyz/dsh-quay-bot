@@ -29,7 +29,8 @@
 import { createHash } from 'node:crypto'
 import { completeImageRef, isCompleteImageRef } from '../bot-core/runtime/image-ref.js'
 import { readFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import {
   clampInt,
   defaultSettingsState,
@@ -109,6 +110,7 @@ const BOT_SCOPED_TOOL_NAMES = [
   'screen_open_app',
   'screen_windows',
   'screen_request_help',
+  'request_action_confirmation',
   'system_info',
   'publish_artifact',
   'skill',
@@ -219,7 +221,19 @@ export class BotApi {
     this.screen = screen ?? null
     this.notifications = notifications ?? null
     this.webhooks = webhooks ?? null
-    this.remote = remote ?? new RemoteGateway({ logger: logger ?? console })
+    const defaultBotRoot = resolve(join(homedir(), '.dsh', 'botmode'))
+    const storeRoot = store?.root ? resolve(store.root) : defaultBotRoot
+    const isCustomIsolatedHome = Boolean(store?.root && storeRoot !== defaultBotRoot)
+    const remoteHome = process.env.DSH_REMOTE_HOME
+      ? process.env.DSH_REMOTE_HOME
+      : (isCustomIsolatedHome ? join(dirname(storeRoot), 'remote') : undefined)
+    const backupPrefsPath = store?.root ? join(storeRoot, 'remote-preferences.json') : undefined
+    this.remote = remote ?? new RemoteGateway({
+      ...(remoteHome ? { home: remoteHome } : {}),
+      ...(backupPrefsPath ? { backupPrefsPath } : {}),
+      logger: logger ?? console,
+      hostManaged: true,
+    })
     this.logger = logger
   }
 
@@ -405,7 +419,7 @@ export class BotApi {
             + '请直接调用 vault_fill 填入当前窗口并继续原来的任务；不要再发卡片，也不用等用户再确认。'
           try {
             this.dispatcher.dispatch(card.botId, text, {
-              source: 'service',
+              source: card.roomId ? 'room' : 'chat',
               ...(card.roomId ? { roomId: card.roomId } : {}),
             })
           } catch (error) {
@@ -1715,7 +1729,9 @@ export class BotApi {
         idleRoundLimit: payload?.draft?.idleRoundLimit,
       })
       case 'room.delete': return this.rooms.remove(stringOr(payload.roomId))
-      case 'room.send': return this.rooms.send(stringOr(payload.roomId), stringOr(payload.text))
+      case 'room.send': return this.rooms.send(stringOr(payload.roomId), stringOr(payload.text), {
+        source: stringOr(payload.source || payload.origin, 'room'),
+      })
       case 'room.control': return this.rooms.control(stringOr(payload.roomId), stringOr(payload.action), {
         botId: stringOr(payload.botId),
       })
@@ -1740,12 +1756,24 @@ export class BotApi {
       case 'approval.decide': return this.approvals.decide(stringOr(payload.approvalId), stringOr(payload.decision))
       case 'question.decide': return this.approvals.decideQuestion(stringOr(payload.questionId), payload.answers)
       case 'remote.status': return this.remote.status({ qr: payload?.qr !== false })
+      case 'remote.setEnabled': return this.remote.setEnabled({
+        enabled: Boolean(payload?.enabled),
+        source: stringOr(payload?.source) || undefined,
+      })
+      case 'remote.confirmPersistent': return this.remote.confirmPersistent({
+        accepted: Boolean(payload?.accepted),
+        passToken: stringOr(payload?.passToken),
+        exp: Number(payload?.exp || 0) || null,
+        verifiedAt: stringOr(payload?.verifiedAt) || null,
+        autoStart: payload?.autoStart !== false,
+      })
       case 'remote.setMode': return this.remote.setMode({
         mode: stringOr(payload?.mode),
         source: stringOr(payload?.source) || undefined,
       })
       case 'remote.gatewayReset': return this.remote.gatewayReset()
       case 'remote.gatewaySetUrl': return this.remote.gatewaySetUrl({ gatewayUrl: stringOr(payload?.gatewayUrl) })
+      case 'remote.setE2eStrict': return this.remote.setE2eStrict({ strict: Boolean(payload?.strict) })
       case 'remote.up': return this.remote.up({
         source: stringOr(payload?.source) || undefined,
         restart: Boolean(payload?.restart),
@@ -1761,7 +1789,7 @@ export class BotApi {
         const decision = stringOr(payload.decision, 'release')
         const note = stringOr(payload.note)
         const result = await this.approvals.decideScreenHelp(helpId, decision, note)
-        if (result?.botId && this.screen && decision !== 'cancel') {
+        if (result?.botId && this.screen) {
           await this.screen.release(result.botId).catch(() => undefined)
           await this.#refreshScreenSnapshot().catch(() => undefined)
         }
@@ -3298,6 +3326,14 @@ export class BotApi {
     const botId = stringOr(payload.botId)
     const text = stringOr(payload.text).trim()
     const chatId = stringOr(payload.chatId).trim()
+    const rawMode = stringOr(payload.mode || payload.deliveryMode).trim().toLowerCase()
+    const mode = rawMode === 'steer' ? 'steer' : 'queue'
+    const requestId = stringOr(payload.requestId || payload.rpcId).trim()
+    const requestedSource = stringOr(payload.source || payload.origin).trim().toLowerCase()
+    // Default to `chat` for interactive UI / companion app chat messages, while preserving
+    // explicit non-interactive sources (e.g. `webapp`, `web_app`, `background`, `proactive`,
+    // `webhook`, `routine`, `service`) so Rules 2 & 3 enforce takeover boundaries accurately.
+    const source = requestedSource || 'chat'
     const images = Array.isArray(payload.images)
       ? payload.images.filter(image => image && typeof image === 'object'
         && typeof image.attachmentId === 'string' && image.attachmentId !== ''
@@ -3317,11 +3353,23 @@ export class BotApi {
       }
       ready.push(completed)
     }
-    const result = this.dispatcher.dispatch(botId, text, {
-      source: 'api', images: ready, ...(chatId ? { chatId } : {}),
-    })
-    if (!result.ok) throw new Error(result.error ?? 'dispatch failed')
-    return result
+    const deliver = typeof this.dispatcher.deliverLive === 'function'
+      ? await this.dispatcher.deliverLive(botId, text, {
+        source,
+        mode,
+        ...(requestId ? { requestId } : {}),
+        images: ready,
+        ...(chatId ? { chatId } : {}),
+      })
+      : this.dispatcher.dispatch(botId, text, {
+        source,
+        mode,
+        ...(requestId ? { requestId } : {}),
+        images: ready,
+        ...(chatId ? { chatId } : {}),
+      })
+    if (!deliver.ok) throw new Error(deliver.error ?? 'dispatch failed')
+    return deliver
   }
 
   /** Create a child chat slot for a Bot. Its Session is created lazily on first message. */

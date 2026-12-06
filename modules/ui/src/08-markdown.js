@@ -1123,10 +1123,10 @@
               approval.reason ? h('span', { className: 'bm-approval-reason' }, approval.reason) : null),
             h('div', { className: 'bm-approval-actions' },
               h('button', { type: 'button', className: 'bm-btn small primary', onClick: () => decide('once') }, t('approval.once')),
-              !approval.roomId
+              !approval.roomId && !approval.onceOnly
                 ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => decide('session') }, t('approval.session'))
                 : null,
-              !approval.roomId
+              !approval.roomId && !approval.onceOnly
                 ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => decide('always') }, t('approval.always'))
                 : null,
               h('button', { type: 'button', className: 'bm-btn small danger', onClick: () => decide('deny') }, t('approval.deny'))))

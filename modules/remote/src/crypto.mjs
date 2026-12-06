@@ -14,12 +14,14 @@ import {
   diffieHellman,
   generateKeyPairSync,
   hkdfSync,
+  pbkdf2Sync,
   randomBytes,
   timingSafeEqual,
 } from 'node:crypto'
 import { b64u, sha256, unb64u } from './util.mjs'
 
 export const PROTO_VERSION = 1
+export const PROTO_VERSION_V2 = 2
 export const FRAME_VERSION = 1
 export const FRAME_DATA = 1
 export const FRAME_CONTROL = 2
@@ -28,9 +30,44 @@ export const KEY_LEN = 32
 export const SID_LEN = 16
 export const HEADER_LEN = 6
 export const MAX_SEQ = 0xffffffff
+export const PASSWORD_KDF_ITERATIONS = 100_000
 
 const BIND_CONTEXT = 'dsh-remote/v1/bind'
+const BIND_CONTEXT_V2 = 'dsh-remote/v2/bind'
+const BIND_CONTEXT_V2_PW = 'dsh-remote/v2/bind-pw'
 const KEY_INFO_PREFIX = 'dsh-remote/v1/keys'
+const KEY_INFO_PREFIX_V2 = 'dsh-remote/v2/keys'
+
+/** 每个隧道独立的口令派生盐值：确保不同网关即使设相同密码也派生出完全不同的密钥。 */
+export function passwordKdfSalt(tunnelId) {
+  return `dsh-e2e-pw:${String(tunnelId ?? '')}`
+}
+
+/** 从连接密码与隧道 ID 派生 32 字节零知识绑定密钥（明文密码永不上网）。 */
+export function derivePasswordKey(password, tunnelId, iterations = PASSWORD_KDF_ITERATIONS) {
+  if (typeof password !== 'string' || password.length === 0) {
+    throw new TypeError('password 必须是非空字符串')
+  }
+  if (typeof tunnelId !== 'string' || tunnelId.length === 0) {
+    throw new TypeError('tunnelId 必须是非空字符串')
+  }
+  return pbkdf2Sync(
+    Buffer.from(password, 'utf8'),
+    Buffer.from(passwordKdfSalt(tunnelId), 'utf8'),
+    iterations,
+    KEY_LEN,
+    'sha256',
+  )
+}
+
+/** 构造帧 AAD 附加域：v2 将 tunnelId 强绑定进每帧 AES-GCM AAD，杜绝跨隧道密文混用。 */
+export function frameAadExtra(direction, tunnelId = null) {
+  const dir = String(direction || '')
+  if (typeof tunnelId === 'string' && tunnelId.length > 0) {
+    return Buffer.from(`${tunnelId}\0${dir}`, 'utf8')
+  }
+  return Buffer.from(dir, 'utf8')
+}
 
 /** 生成长期（relay 身份）ECDH 密钥对，JWK 可直接落盘。 */
 export function generateRelayIdentity() {
@@ -58,22 +95,56 @@ export function sharedSecret(privateJwk, clientPubDerB64) {
   return diffieHellman({ privateKey, publicKey })
 }
 
-export function deriveKeys({ secret, salt, kid, spk, cpk, sessionId }) {
-  const info = Buffer.concat([
-    Buffer.from(KEY_INFO_PREFIX),
-    Buffer.from([0]),
-    Buffer.from(kid, 'utf8'),
-    Buffer.from(unb64u(spk)),
-    Buffer.from(unb64u(cpk)),
-    Buffer.from(sessionId),
-  ])
+export function deriveKeys({ secret, salt, kid, spk, cpk, sessionId, tunnelId = null }) {
+  const hasTunnel = typeof tunnelId === 'string' && tunnelId.length > 0
+  const info = hasTunnel
+    ? Buffer.concat([
+      Buffer.from(KEY_INFO_PREFIX_V2),
+      Buffer.from([0]),
+      Buffer.from(tunnelId, 'utf8'),
+      Buffer.from([0]),
+      Buffer.from(kid, 'utf8'),
+      Buffer.from(unb64u(spk)),
+      Buffer.from(unb64u(cpk)),
+      Buffer.from(sessionId),
+    ])
+    : Buffer.concat([
+      Buffer.from(KEY_INFO_PREFIX),
+      Buffer.from([0]),
+      Buffer.from(kid, 'utf8'),
+      Buffer.from(unb64u(spk)),
+      Buffer.from(unb64u(cpk)),
+      Buffer.from(sessionId),
+    ])
   const okm = Buffer.from(hkdfSync('sha256', secret, salt, info, KEY_LEN * 2))
   return { c2s: okm.subarray(0, KEY_LEN), s2c: okm.subarray(KEY_LEN, KEY_LEN * 2) }
 }
 
-/** 客户端用 PSK 证明自己：HMAC(psk, "bind"|kid|spk|cpk|nonce)。 */
-export function bindProof(psk, { kid, spk, cpk, nonce }) {
-  return createHmac('sha256', normalizePsk(psk))
+/**
+ * 客户端绑定证明：
+ * - v1（兼容）：HMAC(psk, "dsh-remote/v1/bind"|kid|spk|cpk|nonce)
+ * - v2（按隧道隔离）：HMAC(secretKey, context|tunnelId|kid|spk|cpk|nonce)，支持 PSK 与零知识口令派生态。
+ */
+export function bindProof(psk, { kid, spk, cpk, nonce, tunnelId = null, auth = 'psk' }) {
+  const hasTunnel = typeof tunnelId === 'string' && tunnelId.length > 0
+  const h = createHmac('sha256', normalizePsk(psk))
+  if (hasTunnel) {
+    const context = auth === 'password' ? BIND_CONTEXT_V2_PW : BIND_CONTEXT_V2
+    return h
+      .update(context)
+      .update('\0')
+      .update(tunnelId)
+      .update('\0')
+      .update(kid)
+      .update('\0')
+      .update(spk)
+      .update('\0')
+      .update(cpk)
+      .update('\0')
+      .update(unb64u(nonce))
+      .digest()
+  }
+  return h
     .update(BIND_CONTEXT)
     .update('\0')
     .update(kid)

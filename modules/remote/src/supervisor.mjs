@@ -14,7 +14,7 @@ import { Upstream } from './upstream.mjs'
 import { createEdge } from './proxy.mjs'
 import { ConnectPassword } from './password.mjs'
 import { Tunnel } from './tunnel.mjs'
-import { ensureDir, httpRequest, writeJsonAtomic } from './util.mjs'
+import { ensureDir, httpRequest, readJson, writeJsonAtomic } from './util.mjs'
 
 export async function startSupervisor({ config, logger, registerSignals = true }) {
   assertConfig(config)
@@ -55,6 +55,7 @@ export async function startSupervisor({ config, logger, registerSignals = true }
 
   const runtime = {
     pid: process.pid,
+    inProcess: !registerSignals,
     startedAt: new Date().toISOString(),
     version: 1,
     listen: { host: config.listen.host, port: address.port },
@@ -63,12 +64,18 @@ export async function startSupervisor({ config, logger, registerSignals = true }
     appLink: null,
     tunnel: null,
     pskKid: keys.activePsk()?.kid ?? null,
+    tunnelId: keys.tunnelId,
+    fingerprint: keys.fingerprint(),
+    e2eStrict: Boolean(config.e2e.strict),
   }
 
   const persist = () => {
     const link = runtime.publicUrl ? keys.link(runtime.publicUrl) : null
     runtime.link = link
     runtime.pskKid = keys.activePsk()?.kid ?? null
+    runtime.tunnelId = keys.tunnelId
+    runtime.fingerprint = keys.fingerprint()
+    runtime.e2eStrict = Boolean(config.e2e.strict)
     runtime.tunnel = tunnel.status()
     // App 直连通道只在使用者显式开启时暴露；token 长期复用，避免已连接设备失效
     runtime.appLink = config.proxy.appBridge && runtime.publicUrl ? keys.appLink(runtime.publicUrl) : null
@@ -109,7 +116,27 @@ export async function startSupervisor({ config, logger, registerSignals = true }
   let renewTimer = null
 
   const syncKeyringChanges = ({ checkScheduled = false } = {}) => {
+    const prevTunnelId = runtime.tunnelId
     keys.reload()
+    const currentTunnelId = keys.tunnelId
+    if (prevTunnelId && currentTunnelId !== prevTunnelId) {
+      const revoked = edge.revokeE2eSessions?.({ tunnelId: prevTunnelId, reason: 'tunnel rotated' }) ?? 0
+      runtime.tunnelId = currentTunnelId
+      runtime.fingerprint = keys.fingerprint()
+      persist()
+      logger.info('tunnel identity changed', { prevTunnelId, currentTunnelId, revokedSessions: revoked })
+    }
+    // 监听 config.json 中 e2e.strict 热切换（1.5s 内即刻生效，无需重启 relay）
+    const cfgPath = config.configPath || join(config.home, 'config.json')
+    if (existsSync(cfgPath)) {
+      const latestCfg = readJson(cfgPath, null)
+      if (latestCfg && typeof latestCfg.e2e?.strict === 'boolean' && latestCfg.e2e.strict !== Boolean(config.e2e.strict)) {
+        config.e2e.strict = latestCfg.e2e.strict
+        const revokedPlain = config.e2e.strict ? (edge.revokePlainSessions?.() ?? 0) : 0
+        persist()
+        logger.info('e2e strict mode changed', { strict: config.e2e.strict, revokedPlain })
+      }
+    }
     // 连接密码由 CLI 写入 0600 文件，校验实时读取；这里刷新缓存的扫码深链
     const secret = connectPassword.plaintext()
     const nextConnectLink = runtime.publicUrl && secret
@@ -119,10 +146,11 @@ export async function startSupervisor({ config, logger, registerSignals = true }
     if (connectChanged) {
       runtime.connectLink = nextConnectLink
       runtime.connectEnabled = connectPassword.enabled()
-      // 密码变更即吊销旧的 connect 会话，防止已泄露旧密码的会话继续可用
-      const revoked = edge.revokePlainSessions?.('connect') ?? 0
+      // 密码变更即吊销旧的明文 connect 会话与密码模式 E2E 会话，防止已泄露旧密码的会话继续可用
+      const revokedPlain = edge.revokePlainSessions?.('connect') ?? 0
+      const revokedE2e = edge.revokeE2eSessions?.({ authMode: 'password', reason: 'password changed' }) ?? 0
       persist()
-      logger.info('connect password changed', { enabled: runtime.connectEnabled, revokedSessions: revoked })
+      logger.info('connect password changed', { enabled: runtime.connectEnabled, revokedPlain, revokedE2e })
     }
     if (config.proxy.appBridge && runtime.publicUrl) {
       const appLink = keys.appLink(runtime.publicUrl)

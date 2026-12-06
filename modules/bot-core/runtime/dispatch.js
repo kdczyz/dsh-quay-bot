@@ -19,6 +19,7 @@ import { modelAcceptsImages, resolveBotSelection } from '../persona/models.js'
 import { computeErrorFingerprint, isPassReply } from '../rooms/room-protocol.js'
 import { extractMutatedPathsFromTool } from '../rooms/room-locks.js'
 import { completeImageRef, isCompleteImageRef } from './image-ref.js'
+import { InterventionTracker } from '../../virtual-screen/host/intervention-policy.js'
 
 const TURN_TIMEOUT_MS = 15 * 60 * 1000
 const MAX_REPLY_CHARS = 16_000
@@ -47,17 +48,21 @@ const messageFingerprint = (senderId, targetId, message) => {
   return createHash('sha256').update(`${senderId}->${targetId}:${normalized}`).digest('hex').slice(0, 16)
 }
 
-export const makeUserMessage = (text, content) => ({
+export const makeUserMessage = (text, content, rpcId = '') => ({
   id: randomUUID(),
   role: 'user',
   content: content ?? [{ type: 'text', text }],
-  source: { kind: 'user' },
+  source: typeof rpcId === 'string' && rpcId.trim() !== ''
+    ? { kind: 'user', rpcId: rpcId.trim() }
+    : { kind: 'user' },
 })
 
 export class Dispatcher {
   #chains = new Map() // queueKey -> Promise
   #queue = new Map() // queueKey -> queued count
   #runningKeys = new Set() // active queueKeys
+  #activeAgents = new Map() // queueKey -> live Agent
+  #pendingLive = new Map() // queueKey -> Array<{ mode, message, rawPrompt, images, options }>
   #speakingRoomCounts = new Map() // botId -> active room turn count
   #roomSpeakers = new Map() // roomId -> Set<botId>
   #activeRooms = new Map() // roomId -> Set<botId>
@@ -73,6 +78,15 @@ export class Dispatcher {
     this.memoryReflector = null
     this.onReplyArtifacts = null
     this.onBudgetExceeded = null
+    this.interventionTracker = new InterventionTracker()
+  }
+
+  setInterventionTracker(tracker) {
+    this.interventionTracker = tracker ?? new InterventionTracker()
+  }
+
+  getActiveTurn(sessionId) {
+    return this.interventionTracker?.getActiveTurn?.(sessionId) ?? null
   }
 
   setMemoryManager(memory) {
@@ -158,15 +172,32 @@ export class Dispatcher {
   isRunning(botId) {
     if (this.#runningKeys.has(`bot:${botId}`)) return true
     for (const key of this.#runningKeys) {
-      if (key.endsWith(`:${botId}`)) return true
+      if (key.endsWith(`:${botId}`) || key.startsWith(`chat:${botId}:`)) return true
     }
     return false
+  }
+
+  #inboxCountForKey(key) {
+    const agent = this.#activeAgents.get(key)
+    const inbox = agent?.inbox
+    if (!inbox) return 0
+    const nextTurn = Array.isArray(inbox.nextTurn) ? inbox.nextTurn.length : 0
+    const nextStep = Array.isArray(inbox.nextStep) ? inbox.nextStep.length : 0
+    return nextTurn + nextStep
   }
 
   queueDepth(botId) {
     let total = 0
     for (const [key, depth] of this.#queue.entries()) {
-      if (key === `bot:${botId}` || key.endsWith(`:${botId}`)) total += depth
+      if (key === `bot:${botId}` || key.endsWith(`:${botId}`) || key.startsWith(`chat:${botId}:`)) total += depth
+    }
+    for (const [key, list] of this.#pendingLive.entries()) {
+      if (key === `bot:${botId}` || key.endsWith(`:${botId}`) || key.startsWith(`chat:${botId}:`)) total += list.length
+    }
+    for (const key of this.#activeAgents.keys()) {
+      if (key === `bot:${botId}` || key.endsWith(`:${botId}`) || key.startsWith(`chat:${botId}:`)) {
+        total += this.#inboxCountForKey(key)
+      }
     }
     return total
   }
@@ -247,7 +278,106 @@ export class Dispatcher {
     }
     const queued = this.queueDepth(botId)
     void this.enqueue(botId, text, options)
-    return { ok: true, accepted: true, queued }
+    return { ok: true, accepted: true, delivered: 'turn', queued }
+  }
+
+  /**
+   * Deliver an interactive user message to a Bot session with real DSH native
+   * `steer` (`next-step`) and `queue` (`next-turn`) semantics.
+   *
+   * When the target Agent is already running, bypass the plugin's private JS
+   * Promise chain and inject directly into the live DSH `agent.inbox`:
+   *  - `mode === 'steer'` -> `agent.steer(message)` (interrupts at the next step)
+   *  - `mode === 'queue'` -> `agent.followup(message)` (enters native `next-turn`
+   *    inbox so clients see it immediately in the queue dock and can edit/remove/steer it)
+   *
+   * When the target Agent is idle, falls back to normal `dispatch()` (full memory
+   * prefetch + turn lifecycle).
+   */
+  async deliverLive(botId, text, options = {}) {
+    await this.store.load()
+    const bot = this.store.bot(botId)
+    if (!bot) return { ok: false, error: 'unknown bot' }
+    const rawPrompt = String(text ?? '').trim()
+    const images = Array.isArray(options.images) ? options.images : []
+    if (rawPrompt === '' && images.length === 0) return { ok: false, error: 'empty message' }
+
+    const mode = options.mode === 'steer' ? 'steer' : 'queue'
+    const key = this.#queueKey(botId, options)
+    const chatId = typeof options.chatId === 'string' && options.chatId !== '' && options.chatId !== 'primary'
+      ? options.chatId
+      : ''
+    const expectedSessionId = chatId
+      ? (this.store.chat(botId, chatId)?.sessionId || '')
+      : (bot.sessionId || '')
+
+    let liveAgent = this.#activeAgents.get(key) ?? null
+    if (!liveAgent && expectedSessionId) {
+      liveAgent = this.ctx.get('agents')?.get?.(expectedSessionId) ?? null
+    }
+
+    const isAgentRunning = Boolean(
+      liveAgent
+      && (liveAgent.status === 'running' || (typeof liveAgent.isIdle === 'function' && !liveAgent.isIdle())),
+    )
+
+    if (isAgentRunning) {
+      const selection = this.#applyModel(bot, liveAgent)
+      const content = await this.#promptContent(rawPrompt, images, selection)
+      const message = makeUserMessage(rawPrompt, content, options.requestId || '')
+      if (options.source === 'api' || options.source === 'command' || options.source === 'chat' || options.source === 'service') {
+        this.#dmChains.set(botId, { chainId: newId('chain'), hops: 0, lastSenderId: '', seen: new Set() })
+      }
+      if (mode === 'steer' && typeof liveAgent.steer === 'function') {
+        liveAgent.steer(message)
+      } else if (typeof liveAgent.followup === 'function') {
+        liveAgent.followup(message)
+      } else {
+        return this.dispatch(botId, text, options)
+      }
+      if (liveAgent.session) {
+        void Promise.resolve(this.ctx.sessions?.flush?.(liveAgent.session)).catch(() => undefined)
+      }
+      return {
+        ok: true,
+        accepted: true,
+        delivered: mode,
+        mode,
+        messageId: message.id,
+        sessionId: liveAgent.session?.id || expectedSessionId,
+        queued: this.queueDepth(botId),
+      }
+    }
+
+    // If #runTurn has already started for this key (e.g. resolving agent or prefetching memory
+    // right before `agent.followup`), buffer the live delivery so it enters native `agent.inbox`
+    // immediately after the initial turn starts instead of blocking behind `#chains`.
+    if (this.#runningKeys.has(key)) {
+      const selection = resolveBotSelection(this.ctx, bot)
+      const content = await this.#promptContent(rawPrompt, images, selection)
+      const message = makeUserMessage(rawPrompt, content, options.requestId || '')
+      if (options.source === 'api' || options.source === 'command' || options.source === 'chat' || options.source === 'service') {
+        this.#dmChains.set(botId, { chainId: newId('chain'), hops: 0, lastSenderId: '', seen: new Set() })
+      }
+      let pending = this.#pendingLive.get(key)
+      if (!pending) {
+        pending = []
+        this.#pendingLive.set(key, pending)
+      }
+      pending.push({ mode, message, rawPrompt, images, options })
+      return {
+        ok: true,
+        accepted: true,
+        delivered: mode,
+        mode,
+        messageId: message.id,
+        sessionId: expectedSessionId,
+        queued: this.queueDepth(botId),
+      }
+    }
+
+    const res = this.dispatch(botId, text, options)
+    return { ...res, mode }
   }
 
   /** Create or resume the Bot's canonical primary Session and return its id. */
@@ -510,11 +640,33 @@ export class Dispatcher {
       set.add(botId)
     }
     const startedAt = new Date().toISOString()
+    let activeTurnSessionId = ''
+    let activeTurnId = ''
+    let activeAgentRef = null
     try {
       const agent = await this.#resolveAgent(bot, options)
+      activeAgentRef = agent
+      this.#activeAgents.set(queueKey, agent)
       const selection = this.#applyModel(bot, agent)
       const session = agent.session
       options.onSessionResolved?.(session.id)
+      const turnKind = options.roomId
+        ? 'room'
+        : (options.routineId || options.source === 'routine' ? 'routine' : 'primary')
+      const trackedTurn = this.interventionTracker?.beginTurn?.({
+        sessionId: session.id,
+        botId: bot.id,
+        roomId: options.roomId ?? '',
+        source: options.source ?? 'chat',
+        kind: turnKind,
+        routineId: options.routineId ?? '',
+        runId: options.runId ?? '',
+        takeoverAllowed: typeof options.takeoverAllowed === 'boolean' ? options.takeoverAllowed : undefined,
+      })
+      if (trackedTurn) {
+        activeTurnSessionId = session.id
+        activeTurnId = trackedTurn.turnId
+      }
 
       // Hermes-style memory prefetch (skipped for trivial prompts or if explicitly disabled).
       let finalPrompt = rawPrompt
@@ -534,8 +686,19 @@ export class Dispatcher {
 
       const content = await this.#promptContent(finalPrompt, images, selection)
       const beforeSeq = (session.ownEvents().at(-1)?.seq ?? -1) + 1
-      const message = makeUserMessage(finalPrompt, content)
+      const message = makeUserMessage(finalPrompt, content, options.requestId || '')
       agent.followup(message)
+      const deferredLive = this.#pendingLive.get(queueKey)
+      if (deferredLive && deferredLive.length > 0) {
+        this.#pendingLive.delete(queueKey)
+        for (const item of deferredLive) {
+          if (item.mode === 'steer' && typeof agent.steer === 'function') {
+            agent.steer(item.message)
+          } else if (typeof agent.followup === 'function') {
+            agent.followup(item.message)
+          }
+        }
+      }
       await this.#waitIdle(agent, options.timeoutMs)
       try { await this.ctx.sessions.flush(session) } catch (_error) { /* durability is best effort here */ }
       const { reply, allTexts } = this.#replySince(session, beforeSeq)
@@ -656,7 +819,20 @@ export class Dispatcher {
       this.#remember(botId, result, options)
       return result
     } finally {
+      if (activeAgentRef && this.#activeAgents.get(queueKey) === activeAgentRef) {
+        this.#activeAgents.delete(queueKey)
+      }
+      if (activeTurnSessionId) {
+        this.interventionTracker?.endTurn?.(activeTurnSessionId, activeTurnId)
+      }
       this.#runningKeys.delete(queueKey)
+      const leftoverLive = this.#pendingLive.get(queueKey)
+      if (leftoverLive && leftoverLive.length > 0) {
+        this.#pendingLive.delete(queueKey)
+        for (const item of leftoverLive) {
+          void this.dispatch(botId, item.rawPrompt, { ...item.options, images: item.images })
+        }
+      }
       if (options.roomId) {
         const nextCount = (this.#speakingRoomCounts.get(botId) ?? 1) - 1
         if (nextCount <= 0) this.#speakingRoomCounts.delete(botId)

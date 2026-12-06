@@ -6,9 +6,9 @@
  *   - grace 结束后旧 PSK 失效，已建立会话不受影响（会话密钥独立于 PSK）；
  *   - 新 PSK 通过已加密的会话回传（会话内 renew 帧 + 响应元数据），浏览器自动续期。
  */
-import { join } from 'node:path'
-import { statSync } from 'node:fs'
-import { b64u, randomBytes, randomToken, readJson, safeEqual, writeJsonAtomic } from './util.mjs'
+import { dirname, join } from 'node:path'
+import { existsSync, statSync } from 'node:fs'
+import { b64u, randomBytes, randomToken, readJson, safeEqual, sha256, writeJsonAtomic } from './util.mjs'
 import { generateRelayIdentity, normalizePsk } from './crypto.mjs'
 
 const ROTATE_HOURS = 12
@@ -45,14 +45,74 @@ export class KeyRing {
   #load() {
     const raw = readJson(this.statePath, null)
     if (raw && Array.isArray(raw.psks) && Array.isArray(raw.identities) && raw.identities.length > 0) {
+      if (typeof raw.tunnelId !== 'string' || raw.tunnelId.length < 8) {
+        raw.tunnelId = this.#initialTunnelId()
+        writeJsonAtomic(this.statePath, raw)
+      }
       return raw
     }
     const identity = generateRelayIdentity()
-    const state = { version: 1, identities: [identity], psks: [], legacy: [], createdAt: Date.now() }
+    const state = {
+      version: 1,
+      tunnelId: this.#initialTunnelId(),
+      identities: [identity],
+      psks: [],
+      legacy: [],
+      createdAt: Date.now(),
+    }
     const psk = this.#mintPsk(Date.now())
     state.psks.push(psk)
     writeJsonAtomic(this.statePath, state)
     return state
+  }
+
+  #initialTunnelId() {
+    const gwId = this.#readGatewayHostId()
+    if (gwId) return gwId
+    return `t${randomBytes(8).toString('hex')}`
+  }
+
+  #readGatewayHostId() {
+    try {
+      const gwPath = join(dirname(this.statePath), 'gateway-identity.json')
+      if (!existsSync(gwPath)) return null
+      const gw = readJson(gwPath, null)
+      if (gw && typeof gw.hostId === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(gw.hostId)) {
+        return gw.hostId
+      }
+    } catch {}
+    return null
+  }
+
+  /**
+   * 当前网关的唯一隧道隔离 ID：
+   * - Worker 固定中转模式下自动锚定到 gateway-identity.json 的 hostId（与 Cloudflare DO 1:1 绑定）；
+   * - 临时隧道模式下使用本机 keyring.json 持久化的独立 tunnelId。
+   */
+  get tunnelId() {
+    const gwId = this.#readGatewayHostId()
+    if (gwId) return gwId
+    if (typeof this.state.tunnelId === 'string' && this.state.tunnelId.length >= 8) {
+      return this.state.tunnelId
+    }
+    return this.identity.kid
+  }
+
+  /** 隧道加密指纹（用于 UI 展示与端到端人工核验）。 */
+  fingerprint() {
+    return sha256(Buffer.from(`${this.tunnelId}:${this.identity.spki}`, 'utf8')).toString('hex').slice(0, 12)
+  }
+
+  /** 重置隧道身份时强制轮换长期 ECDH 密钥对并更新 tunnelId，确保旧隧道彻底作废。 */
+  rotateIdentityAndTunnel(nextTunnelId = null) {
+    const next = generateRelayIdentity()
+    this.state.identities = [next]
+    this.state.tunnelId = (typeof nextTunnelId === 'string' && nextTunnelId.length >= 8)
+      ? nextTunnelId
+      : `t${randomBytes(8).toString('hex')}`
+    this.save()
+    this.logger?.info?.('relay identity & tunnel rotated', { kid: next.kid, tunnelId: this.state.tunnelId })
+    return { kid: next.kid, tunnelId: this.tunnelId }
   }
 
   #mintPsk(now) {
@@ -203,6 +263,8 @@ export class KeyRing {
     const active = this.activePsk()
     return {
       path: this.statePath,
+      tunnelId: this.tunnelId,
+      fingerprint: this.fingerprint(),
       relayKid: this.identity.kid,
       pskKid: active?.kid ?? null,
       pskExpiresAt: active ? new Date(active.expiresAt).toISOString() : null,

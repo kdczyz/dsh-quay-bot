@@ -88,12 +88,39 @@
               : null)
         }
 
+        const HELP_CATEGORY_LABELS = {
+          passkey: 'Passkey / 本机密钥验证',
+          hardware_key: '硬件安全密钥验证',
+          mfa: '二次验证 (MFA / 2FA)',
+          sms_otp: '短信 / 手机验证码',
+          biometric: '生物识别验证',
+          qr_login: '扫码登录',
+          automation_blocked: '网站拦截自动化',
+          captcha: '验证码自解未通过',
+          challenge: '人机挑战自解未通过',
+          login: '登录验证受阻',
+          manual: '页面交互受阻',
+          human_takeover: '屏幕正由你接管中',
+        }
+
+        function resolveHelpReasonLabel(item) {
+          if (!item) return HELP_CATEGORY_LABELS.manual
+          if (item.reasonLabel && String(item.reasonLabel).trim() !== '') return String(item.reasonLabel).trim()
+          const cat = String(item.category || 'manual').trim().toLowerCase()
+          return HELP_CATEGORY_LABELS[cat] || item.category || HELP_CATEGORY_LABELS.manual
+        }
+
         function ScreenHelpCard(props) {
           const t = useT()
           const item = props.entry
           const [note, setNote] = useState('')
           const [busy, setBusy] = useState(false)
           const previewUrl = item.previewDataUrl || botmodeApi(`screen/preview?botId=${encodeURIComponent(item.botId)}&cached=1`)
+          const reasonLabel = resolveHelpReasonLabel(item)
+          const reasonSummary = (item.reasonSummary && String(item.reasonSummary).trim()) || ''
+          const actionRequired = (item.actionRequired && String(item.actionRequired).trim()) || ''
+          const triedText = (item.tried && String(item.tried).trim()) || ''
+          const hasStructured = Boolean(reasonSummary || actionRequired || triedText)
           const decide = async (decision) => {
             setBusy(true)
             try {
@@ -113,9 +140,27 @@
             h('div', { className: 'bm-help-body' },
               h('div', { className: 'bm-help-head' },
                 h('span', { className: 'bm-approval-name' }, item.botName || item.botId),
-                h('span', { className: 'bm-help-badge' }, item.category || 'manual'),
+                h('span', { className: 'bm-help-badge', title: item.category || 'manual' }, `${t('screen.helpReasonPrefix')} · ${reasonLabel}`),
                 h('span', { className: 'bm-muted' }, t('screen.helpTitle'))),
-              h('div', { className: 'bm-help-reason' }, item.reason),
+              hasStructured
+                ? h('div', { className: 'bm-help-details' },
+                  reasonSummary
+                    ? h('div', { className: 'bm-help-row' },
+                      h('span', { className: 'bm-help-row-label' }, t('screen.helpReasonLabel')),
+                      h('span', { className: 'bm-help-reason' }, reasonSummary))
+                    : null,
+                  actionRequired
+                    ? h('div', { className: 'bm-help-row' },
+                      h('span', { className: 'bm-help-row-label' }, t('screen.helpActionLabel')),
+                      h('span', { className: 'bm-help-reason' }, actionRequired))
+                    : null,
+                  triedText
+                    ? h('div', { className: 'bm-help-row bm-help-row-muted' },
+                      h('span', { className: 'bm-help-row-label' }, t('screen.helpTriedLabel')),
+                      h('span', null, triedText))
+                    : null)
+                : h('div', { className: 'bm-help-reason' }, item.reason),
+              h('div', { className: 'bm-muted', style: { fontSize: '11.5px', marginTop: '2px' } }, t('screen.helpBoundaryHint')),
               h('div', { className: 'bm-help-controls' },
                 h('button', {
                   type: 'button', className: 'bm-btn small primary', disabled: busy,
@@ -1336,6 +1381,18 @@
             h('button', { type: 'button', className: 'bm-btn small', onClick: () => void sendInput({ kind: 'open_app', app: 'files' }) }, t('screen.filesApp')))
           const errEl = err ? h('div', { className: 'bm-error', style: { margin: '0 14px 8px' } }, err) : null
 
+          const modalReasonLabel = modal.reasonLabel || (modal.category ? resolveHelpReasonLabel(modal) : '')
+          const modalReasonText = modal.reasonSummary || modal.reason || ''
+          const modalHeadReason = modalReasonLabel || modalReasonText
+            ? h('div', { className: 'bm-help-head', style: { flex: 1, minWidth: 0, overflow: 'hidden' } },
+              modalReasonLabel
+                ? h('span', { className: 'bm-help-badge' }, `${t('screen.helpReasonPrefix')} · ${modalReasonLabel}`)
+                : null,
+              modalReasonText
+                ? h('span', { className: 'bm-muted', style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: modalReasonText }, modalReasonText)
+                : null)
+            : h('span', { style: { flex: 1 } })
+
           if (inline) {
             // 内嵌到“屏幕”标签页：不再用遮罩弹层，直接铺满标签内容区。
             return h('div', {
@@ -1345,9 +1402,7 @@
             h('div', { className: 'bm-modal-head' },
               h('span', { className: 'bm-screen-dot', 'data-state': (screen && screen.state) || 'HUMAN_TAKEOVER' }),
               h('strong', { style: { fontSize: '13px' } }, `${modal.botName || modal.botId} · ${t('screen.takeoverState')}`),
-              modal.reason
-                ? h('span', { className: 'bm-muted', style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, modal.reason)
-                : h('span', { style: { flex: 1 } }),
+              modalHeadReason,
               popoutUrl
                 ? h('button', { type: 'button', className: 'bm-btn small', onClick: () => { try { if (onPopout) onPopout(popoutUrl) } catch (_e) { /* ignore */ } } }, t('screen.popout'))
                 : null,
@@ -1364,7 +1419,7 @@
               h('div', { className: 'bm-modal-head' },
                 h('span', { className: 'bm-screen-dot', 'data-state': (screen && screen.state) || 'HUMAN_TAKEOVER' }),
                 h('strong', { style: { fontSize: '13px' } }, `${modal.botName || modal.botId} · ${t('screen.takeoverState')}`),
-                modal.reason ? h('span', { className: 'bm-muted', style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, modal.reason) : h('span', { style: { flex: 1 } }),
+                modalHeadReason,
                 (() => {
                   const raw = modal.gatewayStreamUrl
                   if (!raw) return null

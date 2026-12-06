@@ -293,8 +293,11 @@ export class Rooms {
    *   their current step and pick up the new message immediately via snapshot watermark.
    * - Idle Bots matching the routing filter wake up concurrently right away.
    */
-  async send(roomId, text) {
+  async send(roomId, text, options = {}) {
     const value = String(text ?? '').trim()
+    const triggerSource = typeof options?.source === 'string' && options.source.trim() !== ''
+      ? options.source.trim()
+      : 'room'
     if (value === '') throw new Error('Write a message first.')
     const room = this.store.room(roomId)
     if (!room) throw new Error('Unknown Group Room.')
@@ -397,6 +400,7 @@ export class Rooms {
       })
     }
     bus.epoch = newEpoch
+    bus.triggerSource = triggerSource
     bus.active = true
     bus.stopping = false
     bus.finished = false
@@ -1272,7 +1276,7 @@ export class Rooms {
     try {
       const memoryQuery = delta.lines.slice(-3).join('\n') || liveRoom.purpose || liveRoom.name
       let result = await this.dispatcher.enqueue(speaker.id, prompt, {
-        source: 'room',
+        source: bus.triggerSource || 'room',
         roomId: bus.roomId,
         memoryQuery,
         memoryUserText: delta.lines.join('\n') || liveRoom.name,
@@ -1306,7 +1310,7 @@ export class Rooms {
         && !bus.finished
       ) {
         result = await this.dispatcher.enqueue(speaker.id, `${prompt}\n${GROUP_ADDRESSED_NUDGE_SUFFIX}`, {
-          source: 'room',
+          source: bus.triggerSource || 'room',
           roomId: bus.roomId,
           memoryQuery,
           memoryUserText: delta.lines.join('\n') || liveRoom.name,

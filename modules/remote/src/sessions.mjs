@@ -16,12 +16,13 @@ export class SessionStore {
     this.timer.unref?.()
   }
 
-  issueChallenge(identity) {
+  issueChallenge(identity, { tunnelId = null } = {}) {
     const nonce = randomBytes(16)
     const record = {
       nonce: b64u(nonce),
       kid: identity.kid,
       spk: identity.spki,
+      tunnelId: typeof tunnelId === 'string' && tunnelId.length > 0 ? tunnelId : null,
       createdAt: Date.now(),
       expiresAt: Date.now() + this.challengeTtlMs,
       used: false,
@@ -45,13 +46,26 @@ export class SessionStore {
     return record
   }
 
-  create({ sid = newSessionId(), kid, keys, pskKid, remote = null, userAgent = null }) {
+  create({
+    sid = newSessionId(),
+    kid,
+    keys,
+    pskKid,
+    protoVersion = 1,
+    tunnelId = null,
+    authMode = 'psk',
+    remote = null,
+    userAgent = null,
+  }) {
     const now = Date.now()
     const session = {
       sid,
       sidB64: b64u(sid),
       kid,
       pskKid,
+      protoVersion,
+      tunnelId: typeof tunnelId === 'string' && tunnelId.length > 0 ? tunnelId : null,
+      authMode,
       keys,
       c2sWindow: new ReplayWindow(1024),
       s2cSeq: 0,
@@ -62,6 +76,7 @@ export class SessionStore {
       remote,
       userAgent,
       ws: null,
+      sockets: new Set(),
       bytesIn: 0,
       bytesOut: 0,
     }
@@ -85,13 +100,31 @@ export class SessionStore {
     return this.get(b64u(sid))
   }
 
-  delete(sidB64) {
+  delete(sidB64, { code = 1000, reason = 'session closed' } = {}) {
     const session = this.sessions.get(sidB64)
     if (!session) return
     try {
-      session.ws?.close?.(1000, 'session closed')
+      session.ws?.close?.(code, reason)
     } catch {}
+    if (session.sockets) {
+      for (const closeSocket of [...session.sockets]) {
+        try { closeSocket(code, reason) } catch {}
+      }
+      session.sockets.clear()
+    }
     this.sessions.delete(sidB64)
+  }
+
+  /** 按认证方式（或全部）吊销加密会话并断开活跃 WS。 */
+  revoke({ authMode = null, tunnelId = null, code = 4001, reason = 'session revoked' } = {}) {
+    let count = 0
+    for (const [sidB64, session] of [...this.sessions.entries()]) {
+      if (authMode && session.authMode !== authMode) continue
+      if (tunnelId && session.tunnelId !== tunnelId) continue
+      this.delete(sidB64, { code, reason })
+      count += 1
+    }
+    return count
   }
 
   setRenewal(session, next) {

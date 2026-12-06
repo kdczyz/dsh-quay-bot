@@ -1054,13 +1054,23 @@ class HumanInputBody(BaseModel):
     combo: str = ""
     app: str = ""
     url: Optional[str] = None
+    actor: str = "human"
 
 
-async def _apply_human_input(worker: ScreenWorker, body: HumanInputBody) -> dict:
-    if not worker.healthy() or worker.lock.state is not State.HUMAN_TAKEOVER or worker.cg.is_frozen(worker.bot_id):
+async def _apply_human_input(worker: ScreenWorker, body: HumanInputBody):
+    actor = (body.actor or "human").strip().lower()
+    if actor == "bot":
+        # Bot 发起的密码箱注入（secret_type）遵守人机互斥：人类接管期间一律 423 拒绝，且不抢占控制权
+        try:
+            worker.lock.guard_agent()
+        except HumanInControl as exc:
+            return locked_response(exc)
         await worker.ensure_awake()
-    # 人类介入即刻挂起 Bot 输入锁（PAUSE 语义），防止人机争抢光标与焦点
-    worker.lock.touch_human()
+    else:
+        if not worker.healthy() or worker.lock.state is not State.HUMAN_TAKEOVER or worker.cg.is_frozen(worker.bot_id):
+            await worker.ensure_awake()
+        # 人类介入即刻挂起 Bot 输入锁（PAUSE 语义），防止人机争抢光标与焦点
+        worker.lock.touch_human()
     kind = body.kind.strip().lower()
     px, py = worker.driver.resolve_xy(body.x, body.y, body.rx, body.ry)
     if kind == "click":
@@ -1099,7 +1109,7 @@ async def _apply_human_input(worker: ScreenWorker, body: HumanInputBody) -> dict
 
 
 @app.post("/api/screens/{bot_id}/human_input", dependencies=[Depends(require_admin)])
-async def screen_human_input(bot_id: str, body: HumanInputBody) -> dict:
+async def screen_human_input(bot_id: str, body: HumanInputBody):
     """供内嵌插件 UI 在人工接管期间向虚拟屏发送键鼠事件（支持比例坐标 + 免 Root XTest）。"""
     worker = registry().ensure(bot_id)
     return await _apply_human_input(worker, body)

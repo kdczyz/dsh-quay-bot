@@ -41,6 +41,14 @@ export function buildVaultTools(resolveCallerBot) {
     async execute(args, exec) {
       const caller = await resolveCallerBot(exec)
       if (!caller) return JSON.stringify({ ok: false, error: 'This Session is not a Bot.' })
+      if (caller.takeoverAllowed === false) {
+        return JSON.stringify({
+          ok: false,
+          code: 'vault_card_not_allowed_unattended',
+          fallback: 'report_needs_attention',
+          error: '定时/后台/网页应用任务不能弹出交互式密码卡，请在结果中回报「需要你处理」（例如需要预先在密码箱保存该站点凭据）。',
+        })
+      }
       const origin = String(args.origin || '').trim()
       if (origin === '') return JSON.stringify({ ok: false, error: 'origin is required' })
       const res = await vault.createCard({
@@ -95,9 +103,13 @@ export function buildVaultTools(resolveCallerBot) {
       if (!res.ok) {
         const code = res.error || 'fill_failed'
         const hint = code === 'no_entry'
-          ? 'No shared-vault entry matches this exact origin. Check the current login URL; offer vault_card_create only after confirming the user wants to save it.'
+          ? (caller.takeoverAllowed === false
+            ? 'No shared-vault entry matches this exact origin. Because this is an unattended/non-chat task, stop and report that the user needs to save credentials for this origin.'
+            : 'No shared-vault entry matches this exact origin. Check the current login URL; offer vault_card_create only after confirming the user wants to save it.')
           : code === 'inject_rejected'
-            ? 'The screen rejected secret_type. Ensure this bot virtual screen is running, click the password field, then retry once; if it still fails, ask the user to take over.'
+            ? (caller.takeoverAllowed === false
+              ? 'The screen rejected secret_type (possibly human is in control or screen unavailable). Do not request takeover in unattended/non-chat tasks; report that user attention is needed.'
+              : 'The screen rejected secret_type. Ensure this bot virtual screen is running, click the password field, then retry once; if it still fails, ask the user to take over.')
             : code === 'botscreen_unreachable'
               ? 'The bot virtual screen is unavailable. Start it and retry once; do not ask for the password in chat.'
               : 'Inspect the included detail, fix focus/screen state, and never ask the user to paste the password here.'

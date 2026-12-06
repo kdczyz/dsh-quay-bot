@@ -280,7 +280,7 @@
           const refreshFiles = async () => {
             if (!bot) return
             try {
-              const res = await fetch(`/botmode/api/screen/files?botId=${encodeURIComponent(bot.id)}`, { credentials: 'include', cache: 'no-store' })
+              const res = await fetch(botmodeApi(`screen/files?botId=${encodeURIComponent(bot.id)}`), { credentials: 'include', cache: 'no-store' })
               const data = await res.json()
               if (data && data.ok) setFiles(data.files || [])
             } catch (_e) { /* ignore */ }
@@ -344,7 +344,7 @@
 
           const showPreviewImg = isRunning || (gatewayAvailable && hasCachedPreview)
           const previewUrl = showPreviewImg
-            ? `/botmode/api/screen/preview?botId=${encodeURIComponent(bot.id)}&cached=1&onlyCached=1&t=${screenRev}`
+            ? botmodeApi(`screen/preview?botId=${encodeURIComponent(bot.id)}&cached=1&onlyCached=1&t=${screenRev}`)
             : ''
 
           const saveNewRoutine = async (draft) => {
@@ -368,7 +368,7 @@
             setBusy(true)
             try {
               const buf = await file.arrayBuffer()
-              await fetch(`/botmode/api/screen/files?botId=${encodeURIComponent(bot.id)}&name=${encodeURIComponent(file.name)}`, {
+              await fetch(botmodeApi(`screen/files?botId=${encodeURIComponent(bot.id)}&name=${encodeURIComponent(file.name)}`), {
                 method: 'POST',
                 credentials: 'include',
                 headers: { 'content-type': file.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name) },
@@ -740,7 +740,7 @@
                         h('span', { className: 'bm-routine-meta' }, `${Math.max(1, Math.round((f.size || 0) / 1024))} KB`)),
                       h('a', {
                         className: 'bm-btn small',
-                        href: `/botmode/api/screen/file?botId=${encodeURIComponent(bot.id)}&name=${encodeURIComponent(f.name)}`,
+                        href: botmodeApi(`screen/file?botId=${encodeURIComponent(bot.id)}&name=${encodeURIComponent(f.name)}`),
                         download: f.name,
                         style: { textDecoration: 'none' },
                       }, t('rich.download')))))))

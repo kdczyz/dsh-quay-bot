@@ -60,6 +60,31 @@
 .bm-remote-source-name { font-size: 13px; font-weight: 600; }
 .bm-remote-source-sub { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary, #9b9ba4); word-break: break-word; }
 .bm-remote-setup-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+ .bm-remote-mode-wrap { display: flex; flex-direction: column; gap: 9px; }
+ .bm-remote-mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+ .bm-remote-mode-card { appearance: none; text-align: left; display: flex; flex-direction: column; gap: 5px; padding: 12px 13px;
+   border-radius: 11px; border: 1px solid var(--dsw-alias-border-l2, #2a2a31); background: var(--dsw-alias-bg-layer-1, #1d1d24);
+   color: var(--dsw-alias-label-primary, #e8e8ec); cursor: pointer; transition: border-color .15s, background .15s; }
+ .bm-remote-mode-card:hover { background: var(--dsw-alias-interactive-bg-hover, #26262f); }
+ .bm-remote-mode-card[data-selected='true'] { border-color: #4d6bfe; box-shadow: inset 0 0 0 1px #4d6bfe; }
+ .bm-remote-mode-card:disabled { opacity: 0.55; cursor: default; }
+ .bm-remote-mode-head { display: flex; align-items: center; gap: 7px; }
+ .bm-remote-mode-name { font-size: 13px; font-weight: 650; }
+ .bm-remote-mode-badge { font-size: 10px; padding: 1px 7px; border-radius: 999px; background: #16a34a; color: #fff; }
+ .bm-remote-mode-desc { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary, #9b9ba4); }
+ .bm-remote-named-box { display: flex; flex-direction: column; gap: 8px; padding: 11px 12px; border-radius: 12px;
+   border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31); background: var(--dsw-alias-bg-layer-1, #1d1d24); }
+ .bm-remote-named-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+ .bm-remote-named-input { width: 100%; flex: 0 0 auto; min-width: 0; min-height: 34px; height: 34px; resize: none; }
+ .bm-remote-login-state { font-size: 11.5px; }
+ .bm-remote-login-state[data-ok='true'] { color: #16a34a; }
+ .bm-remote-login-state[data-ok='false'] { color: #d97706; }
+ .bm-remote-cf-section { display: flex; flex-direction: column; gap: 8px; }
+ .bm-remote-local-login { margin-top: 6px; padding-top: 10px; border-top: 0.5px dashed var(--dsw-alias-border-l2, #2a2a31); }
+ .bm-remote-local-auth { padding-bottom: 10px; border-bottom: 1px solid var(--dsw-alias-border-l2, #2a2a31); }
+ .bm-remote-login-url { font-size: 11px; line-height: 15px; word-break: break-all; padding: 8px 10px; border-radius: 10px;
+   background: var(--dsw-alias-bg-layer-0, #141419); border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31);
+   color: var(--dsw-alias-brand-primary, #4d6bfe); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 90px; overflow: auto; }
     `
 
     const CSS = `

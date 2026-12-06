@@ -93,7 +93,7 @@
           const item = props.entry
           const [note, setNote] = useState('')
           const [busy, setBusy] = useState(false)
-          const previewUrl = item.previewDataUrl || `/botmode/api/screen/preview?botId=${encodeURIComponent(item.botId)}&cached=1`
+          const previewUrl = item.previewDataUrl || botmodeApi(`screen/preview?botId=${encodeURIComponent(item.botId)}&cached=1`)
           const decide = async (decision) => {
             setBusy(true)
             try {
@@ -476,7 +476,7 @@
               try {
                 const headers = (!ignoreEtag && lastPreviewEtag) ? { 'If-None-Match': lastPreviewEtag } : undefined
                 const res = await fetch(
-                  `/botmode/api/screen/preview?botId=${encodeURIComponent(modal.botId)}&cached=1&t=${Date.now()}`,
+                  botmodeApi(`screen/preview?botId=${encodeURIComponent(modal.botId)}&cached=1&t=${Date.now()}`),
                   { credentials: 'include', cache: 'no-store', headers, signal: ac ? ac.signal : undefined },
                 )
                 if (cancelled) return false
@@ -577,7 +577,7 @@
             // 一条 fetch 流跑到黑，DSH1 组帧、tile 原始字节直出，不 base64 不 JSON；
             // 读取循环里 await reader.read() 就是反压：客户端读得慢，TCP 窗口自然压住服务端，
             // 服务端再丢旧帧记脏区，不会排队也不会整屏重传。
-            const binUrl = `/botmode/api/screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=webp&bin=1`
+            const binUrl = botmodeApi(`screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=webp&bin=1`)
             let binCtrl = null
             let binFailStreak = 0
             const binRetryTimer = { current: null }
@@ -727,7 +727,7 @@
 
             // 按需接入增量帧 SSE 流（老网关/二进制通道不可用时的第二选择）；
             // 若经 Cloudflare/反代缓冲导致假活无首帧，才降级为 HTTP 条件轮询
-            const streamUrl = `/botmode/api/screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=webp`
+            const streamUrl = botmodeApi(`screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=webp`)
             let sseMetaSeen = false
             let sseRetryTimer = null
 

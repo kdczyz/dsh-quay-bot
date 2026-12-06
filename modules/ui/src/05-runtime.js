@@ -1,6 +1,31 @@
     return {
       inject: ['slots', 'layout', 'locale', 'sessions', 'uiWorkspace'],
       apply(ctx) {
+        const resolveBotmodeBase = () => {
+          try {
+            if (typeof document !== 'undefined') {
+              const pluginScript = document.querySelector('script[src*="plugins/??"], link[href*="plugins/??"]')
+              const rawUrl = pluginScript && (pluginScript.src || pluginScript.href)
+              if (rawUrl) {
+                const parsed = new URL(rawUrl, document.baseURI)
+                const idx = parsed.pathname.indexOf('/plugins/')
+                if (idx >= 0) return parsed.pathname.slice(0, idx).replace(/\/+$/, '')
+              }
+              const assetScript = document.querySelector('script[src*="/assets/index-"]')
+              if (assetScript && assetScript.src) {
+                const parsed = new URL(assetScript.src, document.baseURI)
+                const idx = parsed.pathname.indexOf('/assets/')
+                if (idx >= 0) return parsed.pathname.slice(0, idx).replace(/\/+$/, '')
+              }
+              if (document.baseURI) {
+                return new URL('./', document.baseURI).pathname.replace(/\/+$/, '')
+              }
+            }
+          } catch {}
+          return ''
+        }
+        const BOTMODE_BASE = resolveBotmodeBase()
+        const botmodeApi = (subPath) => `${BOTMODE_BASE}/botmode/api/${String(subPath || '').replace(/^\/+/, '')}`
         const sessions = ctx.get('sessions')
         let workspaceStore
         try { workspaceStore = ctx.get('workspaces') } catch (_error) { workspaceStore = undefined }
@@ -23,7 +48,7 @@
           avatarEngineStore.set({ status: 'loading', engine: null })
           avatarEnginePromise = new Promise((resolve) => {
             const script = document.createElement('script')
-            script.src = '/botmode/api/avatar/bundle.js'
+            script.src = botmodeApi('avatar/bundle.js')
             script.async = true
             script.onload = () => {
               const eng = window.__DSH_AVATAR_ENGINE__ || null
@@ -115,7 +140,7 @@
           }
         }
         const hostRequest = async (path, init) => {
-          const response = await fetch(`/botmode/api/${path}`, {
+          const response = await fetch(botmodeApi(path), {
             credentials: 'include', cache: 'no-store', ...init,
           })
           let payload
@@ -153,7 +178,7 @@
             sock.send(JSON.stringify(input))
             return { ok: true, transport: 'ws' }
           }
-          const response = await fetch('/botmode/api/screen/input', {
+          const response = await fetch(botmodeApi('screen/input'), {
             method: 'POST',
             credentials: 'include',
             cache: 'no-store',

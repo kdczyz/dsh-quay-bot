@@ -15,8 +15,8 @@
           const [busy, setBusy] = useState('')
           const [error, setError] = useState('')
           const [toast, setToast] = useState('')
-          const [downloadSource, setDownloadSource] = useState('mirror')
           const [passwordInput, setPasswordInput] = useState('')
+          const [gatewayUrlInput, setGatewayUrlInput] = useState('')
           const [revealLink, setRevealLink] = useState(false)
           const toastTimer = useRef(null)
 
@@ -25,24 +25,29 @@
             if (toastTimer.current) window.clearTimeout(toastTimer.current)
             toastTimer.current = window.setTimeout(() => setToast(''), 2200)
           }
-          useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current) }, [])
+
+          useEffect(() => () => {
+            if (toastTimer.current) window.clearTimeout(toastTimer.current)
+          }, [])
 
           const syncRemoteError = (next) => {
             if (!next) return
-            if (next.appLink || next.connectLink) {
+            if (next.healthy && (next.connectLink || next.appLink || next.link)) {
               setError('')
               return
             }
-            if (next.cloudflared && next.cloudflared.needsDownload) {
-              setError('')
-              return
-            }
-            const tunnelErr = next.tunnel && next.tunnel.lastError
-            if (tunnelErr) {
-              setError(String(tunnelErr))
+            const errMsg = (next.gateway && next.gateway.lastError) || (next.tunnel && next.tunnel.lastError)
+            if (errMsg) {
+              setError(String(errMsg))
               return
             }
             setError('')
+          }
+
+          const syncGatewayInput = (next) => {
+            if (next && next.gateway && next.gateway.gatewayUrl) {
+              setGatewayUrlInput((prev) => prev || next.gateway.gatewayUrl)
+            }
           }
 
           const load = async (ensure = false, { silent = false } = {}) => {
@@ -52,16 +57,12 @@
             }
             try {
               let next = await hostRequest('remote')
-              if (next && next.cloudflared && next.cloudflared.source) {
-                setDownloadSource(next.cloudflared.source === 'official' ? 'official' : 'mirror')
-              }
-              const needsDownload = Boolean(next && next.cloudflared && next.cloudflared.needsDownload)
-              // 首次未安装 cloudflared 时不静默自动下载，先让用户手动选择国内镜像源或官方源
-              if (ensure && !needsDownload && (!next.running || !next.healthy || !next.appLink)) {
+              if (ensure && (!next || !next.running || !next.healthy || !next.appLink)) {
                 setData(next)
                 next = await hostCommand('remote.up')
               }
               setData(next)
+              syncGatewayInput(next)
               syncRemoteError(next)
             } catch (failure) {
               if (!silent) setError(String(failure && failure.message ? failure.message : failure))
@@ -70,29 +71,15 @@
             }
           }
 
-          const downloadAndStart = async () => {
-            setError('')
-            setBusy(downloadSource === 'official' ? t('remote.downloadingOfficial') : t('remote.downloadingMirror'))
-            try {
-              const next = await hostCommand('remote.up', { source: downloadSource })
-              setData(next)
-              syncRemoteError(next)
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
           useEffect(() => { void load(true) }, [])
           useEffect(() => {
-            if (!data || !data.running || data.appLink) return undefined
-            if (data.cloudflared && data.cloudflared.needsDownload) return undefined
+            if (!data || !data.running || data.healthy) return undefined
             const timer = window.setInterval(() => {
               void load(false, { silent: true })
-            }, 1500)
+            }, 2000)
             return () => window.clearInterval(timer)
-          }, [data && data.running, data && data.appLink, data && data.cloudflared && data.cloudflared.needsDownload])
+          }, [data && data.running, data && data.healthy])
+
           useEffect(() => {
             const onKey = (event) => { if (event.key === 'Escape') onClose() }
             window.addEventListener('keydown', onKey)
@@ -148,6 +135,42 @@
             }
           }
 
+          const saveGatewayUrl = async () => {
+            setError('')
+            setBusy(t('remote.gatewaySaveBtn'))
+            try {
+              const res = await hostCommand('remote.gatewaySetUrl', { gatewayUrl: gatewayUrlInput.trim() })
+              if (res && res.status) {
+                setData(res.status)
+                if (res.gatewayUrl) setGatewayUrlInput(res.gatewayUrl)
+                syncRemoteError(res.status)
+              }
+              flash(t('remote.gatewaySaved'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const resetGateway = async () => {
+            setError('')
+            setBusy(t('remote.gatewayResetting'))
+            try {
+              const res = await hostCommand('remote.gatewayReset')
+              if (res && res.status) {
+                setData(res.status)
+                syncRemoteError(res.status)
+              }
+              setRevealLink(false)
+              flash(t('remote.gatewayResetDone'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
           const restart = async () => {
             setError('')
             setBusy(t('remote.restarting'))
@@ -176,7 +199,7 @@
             }
           }
 
-          const activeLink = (data && data.connectLink) || (data && data.appLink) || ''
+          const activeLink = (data && data.connectLink) || (data && data.appLink) || (data && data.link) || ''
           const copy = async () => {
             if (!activeLink) return
             try {
@@ -187,8 +210,9 @@
             }
           }
 
-          const tunnelState = data && data.tunnel ? data.tunnel.state : null
-          const tunnelBroken = Boolean(data && data.running && tunnelState && (tunnelState === 'backoff' || tunnelState === 'error' || tunnelState === 'exited'))
+          const gw = data && data.gateway ? data.gateway : null
+          const gwStateKey = gw && gw.state ? `remote.gatewayState.${gw.state}` : ''
+          const gwStateLabel = gwStateKey ? (t(gwStateKey) !== gwStateKey ? t(gwStateKey) : gw.state) : '-'
 
           const chips = []
           if (data) {
@@ -198,75 +222,34 @@
               chips.push(h('span', { className: 'bm-remote-chip', 'data-ok': data.healthy ? 'true' : 'false' },
                 data.healthy ? t('remote.healthy') : t('remote.unhealthy')))
             }
-            if (data.tunnel && data.tunnel.mode) {
-              const tunnelOk = data.tunnel.mode === 'none' || (data.tunnel.state === 'running' && Boolean(data.tunnel.url || data.publicUrl))
-              const protoPart = data.tunnel.protocol && data.tunnel.protocol !== 'auto' ? ` (${data.tunnel.protocol})` : ''
-              const retryPart = data.tunnel.restarts > 0 && !tunnelOk ? ` · #${data.tunnel.restarts}` : ''
-              const nextRetryMs = typeof data.tunnel.nextRetryAt === 'number'
-                ? data.tunnel.nextRetryAt
-                : (data.tunnel.nextRetryAt ? Date.parse(data.tunnel.nextRetryAt) : 0)
-              const waitSec = Number.isFinite(nextRetryMs) && nextRetryMs > Date.now()
-                ? Math.max(1, Math.ceil((nextRetryMs - Date.now()) / 1000))
-                : 0
-              const ratePart = data.tunnel.rateLimited && waitSec > 0 ? ` · 限流退避 ${waitSec}s` : ''
+            if (gw) {
               chips.push(h('span', {
                 className: 'bm-remote-chip',
-                'data-ok': data.running ? (tunnelOk ? 'true' : 'false') : undefined,
-              }, `${t('remote.tunnel')}: ${data.tunnel.mode}${protoPart} · ${data.tunnel.state || '-'}${retryPart}${ratePart}`))
+                'data-ok': gw.connected ? 'true' : (data.running ? 'false' : undefined),
+              }, `Workers · ${gwStateLabel}`))
+              if (gw.hostId) {
+                chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.hostId')}: ${gw.hostId}`))
+              }
             }
             if (data.pid) chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.pid')}: ${data.pid}`))
           }
 
-          const needsCloudflared = Boolean(data && data.cloudflared && data.cloudflared.needsDownload)
-          const isStopped = Boolean(data && !data.running && !busy && !needsCloudflared)
+          const isStopped = Boolean(data && !data.running && !busy)
           const emptyMessage = busy
             || (isStopped
               ? t('remote.stopped')
-              : (tunnelBroken
-                ? t('remote.tunnelNotReady')
-                : (data && data.running && !data.appLink
-                  ? t('remote.tunnelStarting')
-                  : (error ? t('remote.failed') : t('remote.starting')))))
-
-          const setupPane = h('div', { className: 'bm-remote-setup' },
-            h('div', { className: 'bm-remote-setup-title' }, t('remote.setupTitle')),
-            h('div', { className: 'bm-remote-setup-desc' }, t('remote.setupDesc')),
-            h('div', { className: 'bm-remote-source-grid' },
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-source-card',
-                'data-selected': downloadSource === 'mirror' ? 'true' : 'false',
-                disabled: Boolean(busy),
-                onClick: () => setDownloadSource('mirror'),
-              },
-                h('span', { className: 'bm-remote-source-name' }, t('remote.sourceMirror')),
-                h('span', { className: 'bm-remote-source-sub' }, t('remote.sourceMirrorDesc'))),
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-source-card',
-                'data-selected': downloadSource === 'official' ? 'true' : 'false',
-                disabled: Boolean(busy),
-                onClick: () => setDownloadSource('official'),
-              },
-                h('span', { className: 'bm-remote-source-name' }, t('remote.sourceOfficial')),
-                h('span', { className: 'bm-remote-source-sub' }, t('remote.sourceOfficialDesc')))),
-            h('div', { className: 'bm-remote-setup-actions' },
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-btn',
-                'data-primary': 'true',
-                disabled: Boolean(busy),
-                onClick: downloadAndStart,
-              }, t('remote.downloadAndStart'))))
+              : (data && data.running && !activeLink
+                ? t('remote.tunnelStarting')
+                : (error ? t('remote.failed') : t('remote.starting'))))
 
           const hasConnect = Boolean(data && data.connectEnabled && data.connectLink)
-          const qrDataUrl = hasConnect ? data.connectQrDataUrl : (data && data.appQrDataUrl)
-          const qrError = hasConnect ? data.connectQrError : (data && data.appQrError)
+          const qrDataUrl = hasConnect ? data.connectQrDataUrl : ((data && data.appQrDataUrl) || (data && data.qrDataUrl))
+          const qrError = hasConnect ? data.connectQrError : ((data && data.appQrError) || (data && data.qrError))
           const connectEnabled = Boolean(data && data.connectEnabled)
           const linkLabel = hasConnect ? t('remote.selfHosted') : t('remote.appLabel')
 
-          // 连接卡片：二维码与链接默认打码，点「显示链接」才明文展示
-          const connectPane = (data && (hasConnect || data.appLink))
+          // 连接卡片：二维码与链接默认隐藏，点「显示二维码」才展示
+          const connectPane = (data && activeLink)
             ? h('div', { className: 'bm-remote-pane' },
               hasConnect ? h('div', { className: 'bm-remote-hint' }, t('remote.selfHostedHint')) : null,
               revealLink && qrDataUrl
@@ -276,15 +259,18 @@
               revealLink && !qrDataUrl && qrError
                 ? h('div', { className: 'bm-remote-error' }, qrError)
                 : null,
+              revealLink && data.publicUrl
+                ? h('div', { className: 'bm-remote-login-url' }, data.publicUrl)
+                : null,
               h('div', { className: 'bm-remote-hint' }, linkLabel),
               h('button', {
                 type: 'button', className: 'bm-remote-btn',
                 onClick: () => setRevealLink((v) => !v),
               }, revealLink ? t('remote.hideLink') : t('remote.revealLink')),
               hasConnect ? null : h('div', { className: 'bm-remote-hint' }, t('remote.appHint')))
-            : null
+            : h('div', { className: 'bm-remote-empty' }, emptyMessage)
 
-          // 密码设置 / 修改模块：始终可见，随时可设置或更改
+          // 密码设置 / 修改模块
           const passwordPane = h('div', { className: 'bm-remote-password-box' },
             h('div', { className: 'bm-remote-hint' },
               connectEnabled ? t('remote.passwordSet') : t('remote.passwordUnset')),
@@ -309,7 +295,29 @@
                 }, t('remote.passwordClearBtn'))
                 : null))
 
-          const appPane = connectPane || (needsCloudflared ? setupPane : h('div', { className: 'bm-remote-empty' }, emptyMessage))
+          // 中心 Workers 中转设置（自定义地址 / 重置专属 Host ID）
+          const gatewayPane = h('div', { className: 'bm-remote-named-box' },
+            h('div', { className: 'bm-remote-cf-section' },
+              h('div', { className: 'bm-remote-setup-title' }, t('remote.gatewaySection')),
+              h('div', { className: 'bm-remote-hint' }, t('remote.gatewayHint')),
+              h('input', {
+                type: 'text',
+                className: 'bm-remote-input bm-remote-named-input',
+                value: gatewayUrlInput,
+                placeholder: (gw && gw.defaultGatewayUrl) || t('remote.gatewayUrlPlaceholder'),
+                onInput: (event) => setGatewayUrlInput(event.target.value ? event.target.value : ''),
+                onChange: (event) => setGatewayUrlInput(event.target.value ? event.target.value : ''),
+                disabled: Boolean(busy),
+              }),
+              h('div', { className: 'bm-remote-named-row' },
+                h('button', {
+                  type: 'button', className: 'bm-remote-btn',
+                  onClick: saveGatewayUrl, disabled: Boolean(busy),
+                }, t('remote.gatewaySaveBtn')),
+                h('button', {
+                  type: 'button', className: 'bm-remote-btn', 'data-danger': 'true',
+                  onClick: resetGateway, disabled: Boolean(busy),
+                }, t('remote.gatewayResetBtn')))))
 
           const dialog = h('div', {
             className: 'bm-modal-backdrop bm-remote-backdrop',
@@ -323,8 +331,9 @@
                 h('button', { type: 'button', className: 'bm-remote-x', onClick: onClose, 'aria-label': t('remote.close') }, '×')),
               h('div', { className: 'bm-remote-body' },
                 chips.length > 0 ? h('div', { className: 'bm-remote-meta' }, ...chips) : null,
-                appPane,
+                connectPane,
                 passwordPane,
+                gatewayPane,
                 busy ? h('div', { className: 'bm-remote-busy' }, busy) : null,
                 error ? h('div', { className: 'bm-remote-error' }, error) : null),
               h('div', { className: 'bm-remote-foot' },
@@ -339,8 +348,8 @@
                   disabled: Boolean(busy),
                 }, t('remote.refresh')),
                 hasConnect ? null : h('button', { type: 'button', className: 'bm-remote-btn', onClick: rotateApp, disabled: Boolean(busy) || !(data && data.appLink) }, t('remote.rotateApp')),
-                data && data.running && !needsCloudflared
-                  ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-primary': (!data.appLink ? 'true' : undefined), onClick: restart, disabled: Boolean(busy) }, t('remote.restart'))
+                data && data.running
+                  ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-primary': (!activeLink ? 'true' : undefined), onClick: restart, disabled: Boolean(busy) }, t('remote.restart'))
                   : null,
                 data && data.running
                   ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-danger': 'true', onClick: stop, disabled: Boolean(busy) }, t('remote.stop'))
@@ -348,7 +357,7 @@
                     type: 'button',
                     className: 'bm-remote-btn',
                     'data-primary': 'true',
-                    onClick: () => (needsCloudflared ? downloadAndStart() : load(true)),
+                    onClick: () => load(true),
                     disabled: Boolean(busy),
                   }, t('remote.start')),
                 toast ? h('span', { className: 'bm-remote-toast' }, toast) : null)))

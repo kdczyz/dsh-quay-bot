@@ -1740,6 +1740,8 @@ export class BotApi {
       case 'approval.decide': return this.approvals.decide(stringOr(payload.approvalId), stringOr(payload.decision))
       case 'question.decide': return this.approvals.decideQuestion(stringOr(payload.questionId), payload.answers)
       case 'remote.status': return this.remote.status({ qr: payload?.qr !== false })
+      case 'remote.gatewayReset': return this.remote.gatewayReset()
+      case 'remote.gatewaySetUrl': return this.remote.gatewaySetUrl({ gatewayUrl: stringOr(payload?.gatewayUrl) })
       case 'remote.up': return this.remote.up({
         source: stringOr(payload?.source) || undefined,
         restart: Boolean(payload?.restart),

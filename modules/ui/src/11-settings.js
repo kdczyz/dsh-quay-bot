@@ -666,7 +666,7 @@
           const originKey = (value) => String(value || '').trim().toLowerCase().replace(/\/+$/, '')
 
           const api = async (path, options) => {
-            const response = await fetch(`/botmode/api/vault/${path}`, {
+            const response = await fetch(botmodeApi(`vault/${path}`), {
               credentials: 'include', cache: 'no-store', ...(options || {}),
             })
             let payload = null
@@ -1140,7 +1140,7 @@
             }
 
             if (typeof window.EventSource === 'function') {
-              es = new window.EventSource(`/botmode/api/system/stream?interval=${encodeURIComponent(String(sec))}`, { withCredentials: true })
+              es = new window.EventSource(botmodeApi(`system/stream?interval=${encodeURIComponent(String(sec))}`), { withCredentials: true })
               watchdog = window.setTimeout(() => {
                 if (!cancelled && !receivedAny) startPolling()
               }, Math.max(4000, sec * 1000 + 2500))
@@ -1721,7 +1721,7 @@
                     ? h('p', { className: 'bm-muted' }, t('settings.artifactsEmpty'))
                     : artifacts.map(item => {
                       const dlUrl = item.downloadUrl
-                        || `/botmode/api/artifacts/download?id=${encodeURIComponent(item.artifactId || item.id)}${item.botId ? `&botId=${encodeURIComponent(item.botId)}` : ''}`
+                        || botmodeApi(`artifacts/download?id=${encodeURIComponent(item.artifactId || item.id)}${item.botId ? `&botId=${encodeURIComponent(item.botId)}` : ''}`)
                       return h('div', { key: item.id, className: 'bm-routine' },
                         h('div', { className: 'bm-routine-text' },
                           h('span', { className: 'bm-routine-name' }, `${item.title} [${item.type}]`),

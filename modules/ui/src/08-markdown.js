@@ -998,7 +998,7 @@
           useEffect(() => {
             let cancelled = false
             setState('loading')
-            fetch(`/botmode/api/vault/card?cardId=${encodeURIComponent(cardId)}`, {
+            fetch(botmodeApi(`vault/card?cardId=${encodeURIComponent(cardId)}`), {
               credentials: 'include', cache: 'no-store',
             })
               .then(async (response) => {
@@ -1044,7 +1044,7 @@
               const wrappedKey = await window.crypto.subtle.encrypt(
                 { name: 'RSA-OAEP' }, publicKey, rawKey,
               )
-              const response = await fetch('/botmode/api/vault/entry', {
+              const response = await fetch(botmodeApi('vault/entry'), {
                 method: 'POST',
                 credentials: 'include',
                 headers: { 'content-type': 'application/json' },

@@ -422,7 +422,7 @@
             setError('')
           }
           const uploadImage = async (file) => {
-            const response = await fetch('/botmode/api/image', {
+            const response = await fetch(botmodeApi('image'), {
               method: 'POST',
               credentials: 'include',
               headers: {
@@ -467,7 +467,7 @@
             setFeed(current => (current.length > 4000 ? current.slice(-3000).concat(entry) : current.concat(entry)))
           }, [])
           const refreshTranscript = useCallback(async () => {
-            const response = await fetch(`/botmode/api/transcript?botId=${encodeURIComponent(props.bot.id)}&limit=200${chatQuery}`, {
+            const response = await fetch(botmodeApi(`transcript?botId=${encodeURIComponent(props.bot.id)}&limit=200${chatQuery}`), {
               credentials: 'include',
               cache: 'no-store',
             })
@@ -481,7 +481,7 @@
           }, [props.bot.id, chatQuery])
           const refreshFeed = useCallback(async (silent) => {
             try {
-              const response = await fetch(`/botmode/api/events?botId=${encodeURIComponent(props.bot.id)}&limit=1400${chatQuery}`, {
+              const response = await fetch(botmodeApi(`events?botId=${encodeURIComponent(props.bot.id)}&limit=1400${chatQuery}`), {
                 credentials: 'include',
                 cache: 'no-store',
               })
@@ -519,7 +519,7 @@
             if (typeof window.EventSource !== 'function') return
             let source
             try {
-              source = new window.EventSource(`/botmode/api/live?botId=${encodeURIComponent(props.bot.id)}${chatQuery}`)
+              source = new window.EventSource(botmodeApi(`live?botId=${encodeURIComponent(props.bot.id)}${chatQuery}`))
             } catch (_error) {
               return
             }

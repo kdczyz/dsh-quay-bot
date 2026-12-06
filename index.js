@@ -333,6 +333,8 @@ export function apply(ctx) {
   ctx.effect(() => () => { void memory.shutdown() }, 'botmode: memory hub shutdown')
   ctx.effect(() => () => mcp.dispose(), 'botmode: mcp registry shutdown')
   ctx.effect(() => async () => { await api.remote?.dispose?.() }, 'botmode: remote gateway shutdown')
+  // 进程启动后恢复已绑定的 gateway agent（workers.dev 反向连接，DSH 重启自动重连）
+  ctx.effect(() => { void api.remote?.resumeGatewayAgent?.().catch(() => {}) }, 'botmode: gateway agent resume')
   ctx.effect(() => installPurgeHungGuard(), 'botmode: purge hung-prompt isolation')
   ctx.effect(() => installSessionAndWorkspaceIsolation(ctx, store, ready, logger), 'botmode: session & workspace sidebar isolation')
 

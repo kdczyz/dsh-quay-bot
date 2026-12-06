@@ -1,0 +1,583 @@
+/**
+ * DSH Central Gateway Worker — 多用户隔离 Durable Object 反向 WebSocket 中转枢纽
+ *
+ * 架构特性：
+ *   1. 按 hostId 独立路由到各自 Durable Object（env.HUB.idFromName(hostId)），彻底隔离多用户流量与状态；
+ *   2. /agent/<hostId> 强制 X-Agent-Secret 鉴权（首次绑定持久化 sha256 哈希，后续恒定时间校验），防劫持；
+ *   3. 新合法 agent 上线自动踢除旧僵尸连接，配合 Hibernation Auto-Response（ping/pong）零成本保活；
+ *   4. 全双工 HTTP（支持 Base64 分块与 SSE/流式 TransformStream）+ WebSocket（同时无损支持文本与二进制帧）；
+ *   5. 完整保留多条 Set-Cookie 响应头，并在 /<hostId>/... 入口下发 dsh-auth-gw-host 路由 Cookie，
+ *      让 DSH SPA 与移动端 App 的绝对路径（/api/*、/__dsh/*、/assets/*、/api/remote.mux）精准回源。
+ */
+
+const RESERVED_SEGMENTS = new Set([
+  'api',
+  'botmode',
+  '__dsh',
+  'gw',
+  'ping',
+  'healthz',
+  'agent',
+  'assets',
+  'static',
+  'favicon',
+  'robots',
+])
+
+const HOST_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/
+const HOST_COOKIE_NAME = 'dsh-auth-gw-host'
+const LEGACY_HOST_COOKIE_NAME = 'dsh_gw_host'
+const REQ_CHUNK_BYTES = 384 * 1024
+const FIRST_BYTE_TIMEOUT_MS = 45_000
+const STREAM_IDLE_TIMEOUT_MS = 120_000
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
+
+const INTERNAL_HEADERS = [
+  'x-dsh-internal-host-id',
+  'x-dsh-internal-strip-prefix',
+  'x-dsh-internal-set-cookie',
+]
+
+function json(obj, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders },
+  })
+}
+
+function parseCookies(header) {
+  const out = {}
+  if (!header) return out
+  for (const seg of header.split(';')) {
+    const idx = seg.indexOf('=')
+    if (idx <= 0) continue
+    const k = seg.slice(0, idx).trim()
+    const v = seg.slice(idx + 1).trim()
+    if (k && !(k in out)) out[k] = v
+  }
+  return out
+}
+
+function isValidHostId(raw) {
+  if (typeof raw !== 'string') return false
+  if (!HOST_ID_RE.test(raw)) return false
+  if (RESERVED_SEGMENTS.has(raw.toLowerCase())) return false
+  return true
+}
+
+/** 从子域名提取 hostId（仅在非 workers.dev 的自定义泛域名下启用，如 h0123456789abcdef.gw.example.com）。 */
+function hostIdFromSubdomain(hostname) {
+  if (!hostname || hostname.endsWith('.workers.dev')) return null
+  const firstLabel = hostname.split('.')[0] || ''
+  return /^h[0-9a-f]{12,63}$/i.test(firstLabel) ? firstLabel : null
+}
+
+/** 解析入站请求的 hostId（绝不做跨用户随机 fallback）。 */
+export function resolveInboundHost(request, url) {
+  const subHost = hostIdFromSubdomain(url.hostname)
+  if (subHost) {
+    return { hostId: subHost, stripHostPrefix: false, setHostCookie: false }
+  }
+
+  const segs = url.pathname.split('/')
+  const firstSeg = segs[1] || ''
+  if (isValidHostId(firstSeg)) {
+    return { hostId: firstSeg, stripHostPrefix: true, setHostCookie: true }
+  }
+
+  const queryHost = url.searchParams.get('__host') || url.searchParams.get('host') || ''
+  if (isValidHostId(queryHost)) {
+    return { hostId: queryHost, stripHostPrefix: false, setHostCookie: true }
+  }
+
+  const headerHost = request.headers.get('x-dsh-host') || ''
+  if (isValidHostId(headerHost)) {
+    return { hostId: headerHost, stripHostPrefix: false, setHostCookie: true }
+  }
+
+  const cookies = parseCookies(request.headers.get('cookie') || '')
+  const cookieHost = cookies[HOST_COOKIE_NAME] || cookies[LEGACY_HOST_COOKIE_NAME] || ''
+  if (isValidHostId(cookieHost)) {
+    return { hostId: cookieHost, stripHostPrefix: false, setHostCookie: false }
+  }
+
+  return null
+}
+
+function bytesToBase64(bytes) {
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary)
+}
+
+function base64ToBytes(b64) {
+  if (!b64) return new Uint8Array(0)
+  const binary = atob(b64)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i)
+  return out
+}
+
+async function sha256Hex(text) {
+  const data = new TextEncoder().encode(String(text))
+  const digest = await crypto.subtle.digest('SHA-256', data)
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  }
+  return diff === 0
+}
+
+function sanitizeCloseCode(code) {
+  const n = Number(code)
+  if (!Number.isInteger(n)) return 1000
+  if (n === 1000) return 1000
+  if (n >= 3000 && n <= 4999) return n
+  if (n >= 1001 && n <= 1014 && n !== 1004 && n !== 1005 && n !== 1006) return n
+  return 1000
+}
+
+function buildResponseHeaders(rawHeaders, { hostId, setHostCookie, isHttps }) {
+  const headers = new Headers()
+  if (rawHeaders && typeof rawHeaders === 'object') {
+    for (const [key, value] of Object.entries(rawHeaders)) {
+      if (value === undefined || value === null) continue
+      const lower = key.toLowerCase()
+      if (lower === 'transfer-encoding' || lower === 'connection' || lower === 'keep-alive') continue
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item !== undefined && item !== null) headers.append(key, String(item))
+        }
+      } else {
+        headers.append(key, String(value))
+      }
+    }
+  }
+  if (setHostCookie && hostId) {
+    const secureAttr = isHttps ? '; Secure' : ''
+    headers.append(
+      'set-cookie',
+      `${HOST_COOKIE_NAME}=${hostId}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secureAttr}`,
+    )
+  }
+  return headers
+}
+
+function scrubForwardHeaders(request, url) {
+  const out = {}
+  for (const [k, v] of request.headers.entries()) {
+    const lower = k.toLowerCase()
+    if (lower.startsWith('x-dsh-internal-') || lower === 'x-agent-secret') continue
+    out[lower] = v
+  }
+  out['x-forwarded-host'] = url.host
+  out['x-forwarded-proto'] = url.protocol.replace(/:$/, '')
+  return out
+}
+
+export class DshHub {
+  constructor(state) {
+    this.state = state
+    // Hibernation 零成本应用层心跳：agent 每 25s 发 "ping"，边缘直接回 "pong" 不唤醒 DO
+    try {
+      if (typeof WebSocketRequestResponsePair === 'function' && typeof state.setWebSocketAutoResponse === 'function') {
+        state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
+      }
+    } catch {}
+    this.pending = new Map() // requestId -> pending entry
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url)
+
+    // 1) 本机 agent 反向注册通道：wss://<worker>/agent/<hostId>
+    if (url.pathname.startsWith('/agent/')) {
+      let hostId = ''
+      try { hostId = decodeURIComponent(url.pathname.slice('/agent/'.length)) } catch {}
+      hostId = hostId.slice(0, 64)
+      if (!isValidHostId(hostId)) return json({ error: 'bad_host_id' }, 400)
+      if ((request.headers.get('upgrade') || '').toLowerCase() !== 'websocket') {
+        return json({ error: 'expected_websocket' }, 426)
+      }
+
+      const secret = request.headers.get('x-agent-secret') || url.searchParams.get('secret') || ''
+      if (secret.length < 16 || secret.length > 256) {
+        return json({ error: 'agent_secret_required' }, 401)
+      }
+
+      const incomingHash = await sha256Hex(secret)
+      const storedHash = await this.state.storage.get('secretHash')
+      if (!storedHash) {
+        await this.state.storage.put('secretHash', incomingHash)
+        await this.state.storage.put('boundAt', Date.now())
+      } else if (!timingSafeEqualStr(String(storedHash), incomingHash)) {
+        return json({ error: 'agent_secret_mismatch' }, 403)
+      }
+
+      // 踢掉同 hostId 的旧残留 agent 连接，保证单活跃连接、杜绝僵尸路由
+      for (const oldSock of this.state.getWebSockets('agent')) {
+        try { oldSock.close(4000, 'replaced') } catch {}
+      }
+
+      const pair = new WebSocketPair()
+      const client = pair[0]
+      const server = pair[1]
+      this.state.acceptWebSocket(server, ['agent'])
+      server.serializeAttachment({ role: 'agent', hostId, connectedAt: Date.now() })
+      return new Response(null, { status: 101, webSocket: client })
+    }
+
+    // 2) 客户端入站请求（已由顶层按 hostId 路由到此独立 DO）
+    const hostId = request.headers.get('x-dsh-internal-host-id') || ''
+    const stripHostPrefix = request.headers.get('x-dsh-internal-strip-prefix') === '1'
+    const setHostCookie = request.headers.get('x-dsh-internal-set-cookie') === '1'
+
+    const agentSockets = this.state.getWebSockets('agent')
+    const agent = agentSockets[agentSockets.length - 1]
+    if (!agent) {
+      return json({ error: 'agent_offline', hostId }, 503)
+    }
+
+    let upstreamPath = url.pathname
+    if (stripHostPrefix && (upstreamPath === `/${hostId}` || upstreamPath.startsWith(`/${hostId}/`))) {
+      upstreamPath = upstreamPath.slice(hostId.length + 1) || '/'
+    }
+
+    const fwdHeaders = scrubForwardHeaders(request, url)
+    const isHttps = url.protocol === 'https:'
+    const upgrade = (request.headers.get('upgrade') || '').toLowerCase()
+
+    // 2a) 客户端 WebSocket 升级（/api/remote.mux、/__dsh/ws、/gw/ws/... 等）
+    if (upgrade === 'websocket') {
+      const pair = new WebSocketPair()
+      const client = pair[0]
+      const server = pair[1]
+      const id = crypto.randomUUID()
+      this.state.acceptWebSocket(server, [`client:${id}`, 'client'])
+      server.serializeAttachment({ role: 'client', bridgeId: id })
+      try {
+        agent.send(JSON.stringify({
+          type: 'ws-open',
+          id,
+          path: `${upstreamPath}${url.search}`,
+          headers: fwdHeaders,
+        }))
+      } catch (e) {
+        try { server.close(1011, 'agent send failed') } catch {}
+        return json({ error: 'agent_send_failed', detail: String(e?.message || e) }, 502)
+      }
+      const respHeaders = new Headers()
+      if (setHostCookie && hostId) {
+        const secureAttr = isHttps ? '; Secure' : ''
+        respHeaders.append(
+          'set-cookie',
+          `${HOST_COOKIE_NAME}=${hostId}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secureAttr}`,
+        )
+      }
+      const requestedProto = request.headers.get('sec-websocket-protocol')
+      if (requestedProto) {
+        const firstProto = requestedProto.split(',')[0]?.trim()
+        if (firstProto) respHeaders.set('sec-websocket-protocol', firstProto)
+      }
+      return new Response(null, { status: 101, webSocket: client, headers: respHeaders })
+    }
+
+    // 2b) 普通 HTTP / SSE 请求
+    const id = crypto.randomUUID()
+    const hasBody = !['GET', 'HEAD'].includes(request.method)
+    const bodyBytes = hasBody ? new Uint8Array(await request.arrayBuffer()) : null
+
+    return await new Promise((resolve) => {
+      const entry = {
+        resolve,
+        sock: agent,
+        hostId,
+        setHostCookie,
+        isHttps,
+        started: false,
+        writer: null,
+        timer: null,
+      }
+
+      const armTimer = (ms) => {
+        if (entry.timer) clearTimeout(entry.timer)
+        entry.timer = setTimeout(() => {
+          this.pending.delete(id)
+          if (!entry.started) {
+            resolve(json({ error: 'agent_timeout', hostId }, 504))
+          } else if (entry.writer) {
+            entry.writer.abort(new Error('stream timeout')).catch(() => {})
+          }
+        }, ms)
+      }
+      entry.armTimer = armTimer
+      armTimer(FIRST_BYTE_TIMEOUT_MS)
+      this.pending.set(id, entry)
+
+      try {
+        if (!bodyBytes || bodyBytes.length <= REQ_CHUNK_BYTES) {
+          agent.send(JSON.stringify({
+            type: 'req',
+            id,
+            method: request.method,
+            path: `${upstreamPath}${url.search}`,
+            headers: fwdHeaders,
+            bodyB64: bodyBytes && bodyBytes.length > 0 ? bytesToBase64(bodyBytes) : null,
+          }))
+        } else {
+          agent.send(JSON.stringify({
+            type: 'req-start',
+            id,
+            method: request.method,
+            path: `${upstreamPath}${url.search}`,
+            headers: fwdHeaders,
+          }))
+          for (let off = 0; off < bodyBytes.length; off += REQ_CHUNK_BYTES) {
+            const slice = bodyBytes.subarray(off, Math.min(off + REQ_CHUNK_BYTES, bodyBytes.length))
+            agent.send(JSON.stringify({ type: 'req-chunk', id, dataB64: bytesToBase64(slice) }))
+          }
+          agent.send(JSON.stringify({ type: 'req-end', id }))
+        }
+      } catch (e) {
+        clearTimeout(entry.timer)
+        this.pending.delete(id)
+        resolve(json({ error: 'agent_send_failed', detail: String(e?.message || e) }, 502))
+      }
+    })
+  }
+
+  #findClientWs(bridgeId) {
+    const tagged = this.state.getWebSockets(`client:${bridgeId}`)
+    if (tagged.length > 0) return tagged[0]
+    for (const w of this.state.getWebSockets('client')) {
+      try {
+        const a = w.deserializeAttachment()
+        if (a?.role === 'client' && a.bridgeId === bridgeId) return w
+      } catch {}
+    }
+    return null
+  }
+
+  #findAgentWs() {
+    const list = this.state.getWebSockets('agent')
+    return list[list.length - 1] || null
+  }
+
+  async webSocketMessage(ws, raw) {
+    let att = {}
+    try { att = ws.deserializeAttachment() || {} } catch {}
+
+    // 客户端 WS → agent WS（无损支持文本与二进制帧）
+    if (att.role === 'client') {
+      const agent = this.#findAgentWs()
+      if (!agent) {
+        try { ws.close(1011, 'agent offline') } catch {}
+        return
+      }
+      try {
+        if (typeof raw === 'string') {
+          agent.send(JSON.stringify({ type: 'ws-frame', id: att.bridgeId, bin: false, data: raw }))
+        } else {
+          const bytes = raw instanceof ArrayBuffer
+            ? new Uint8Array(raw)
+            : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+          agent.send(JSON.stringify({ type: 'ws-frame', id: att.bridgeId, bin: true, data: bytesToBase64(bytes) }))
+        }
+      } catch {}
+      return
+    }
+
+    // agent WS → 客户端（控制帧 / HTTP 响应 / WS 下行帧）
+    if (typeof raw !== 'string') return
+    let msg
+    try { msg = JSON.parse(raw) } catch { return }
+
+    // 1) 单帧完整 HTTP 响应
+    if (msg.type === 'res' && msg.id) {
+      const entry = this.pending.get(msg.id)
+      if (!entry) return
+      clearTimeout(entry.timer)
+      this.pending.delete(msg.id)
+      const status = Number(msg.status) || 200
+      const headers = buildResponseHeaders(msg.headers, entry)
+      if (NULL_BODY_STATUSES.has(status)) {
+        entry.resolve(new Response(null, { status, headers }))
+      } else {
+        const body = msg.bodyB64 ? base64ToBytes(msg.bodyB64) : (msg.body ? new Uint8Array(msg.body) : new Uint8Array(0))
+        entry.resolve(new Response(body, { status, headers }))
+      }
+      return
+    }
+
+    // 2) 流式/分块 HTTP 响应开始
+    if (msg.type === 'res-start' && msg.id) {
+      const entry = this.pending.get(msg.id)
+      if (!entry || entry.started) return
+      entry.started = true
+      const status = Number(msg.status) || 200
+      const headers = buildResponseHeaders(msg.headers, entry)
+      if (NULL_BODY_STATUSES.has(status)) {
+        clearTimeout(entry.timer)
+        this.pending.delete(msg.id)
+        entry.resolve(new Response(null, { status, headers }))
+        return
+      }
+      const { readable, writable } = new TransformStream()
+      entry.writer = writable.getWriter()
+      entry.armTimer(STREAM_IDLE_TIMEOUT_MS)
+      entry.resolve(new Response(readable, { status, headers }))
+      return
+    }
+
+    // 3) 流式/分块 HTTP 响应数据块
+    if (msg.type === 'res-chunk' && msg.id) {
+      const entry = this.pending.get(msg.id)
+      if (!entry || !entry.writer) return
+      entry.armTimer(STREAM_IDLE_TIMEOUT_MS)
+      const bytes = msg.dataB64 ? base64ToBytes(msg.dataB64) : new Uint8Array(0)
+      if (bytes.length > 0) {
+        entry.writer.write(bytes).catch(() => {
+          clearTimeout(entry.timer)
+          this.pending.delete(msg.id)
+        })
+      }
+      return
+    }
+
+    // 4) 流式/分块 HTTP 响应结束
+    if (msg.type === 'res-end' && msg.id) {
+      const entry = this.pending.get(msg.id)
+      if (!entry) return
+      clearTimeout(entry.timer)
+      this.pending.delete(msg.id)
+      if (entry.writer) {
+        if (msg.error) entry.writer.abort(new Error(String(msg.error))).catch(() => {})
+        else entry.writer.close().catch(() => {})
+      }
+      return
+    }
+
+    // 5) 下行 WebSocket 帧（文本 / 二进制）
+    if (msg.type === 'ws-frame' && msg.id) {
+      const client = this.#findClientWs(msg.id)
+      if (client) {
+        try {
+          if (msg.bin) client.send(base64ToBytes(msg.data || ''))
+          else client.send(String(msg.data ?? ''))
+        } catch {}
+      }
+      return
+    }
+
+    // 6) 下行 WebSocket 关闭
+    if (msg.type === 'ws-close' && msg.id) {
+      const client = this.#findClientWs(msg.id)
+      if (client) {
+        try {
+          client.close(sanitizeCloseCode(msg.code), String(msg.reason || '').slice(0, 120))
+        } catch {}
+      }
+      return
+    }
+  }
+
+  async webSocketClose(ws, code, reason) {
+    let att = {}
+    try { att = ws.deserializeAttachment() || {} } catch {}
+    if (att.role === 'client') {
+      const agent = this.#findAgentWs()
+      if (agent) {
+        try {
+          agent.send(JSON.stringify({
+            type: 'ws-close',
+            id: att.bridgeId,
+            code: sanitizeCloseCode(code),
+            reason: String(reason || '').slice(0, 120),
+          }))
+        } catch {}
+      }
+      return
+    }
+
+    // agent 断开：清理归属该 agent 的所有 pending HTTP；若无其他存活 agent 则断开客户端 WS
+    for (const [id, entry] of this.pending.entries()) {
+      if (entry.sock === ws) {
+        clearTimeout(entry.timer)
+        this.pending.delete(id)
+        if (!entry.started) {
+          entry.resolve(json({ error: 'agent_disconnected' }, 502))
+        } else if (entry.writer) {
+          entry.writer.abort(new Error('agent disconnected')).catch(() => {})
+        }
+      }
+    }
+    const remainingAgents = this.state.getWebSockets('agent').filter((s) => s !== ws)
+    if (remainingAgents.length === 0) {
+      for (const clientWs of this.state.getWebSockets('client')) {
+        try { clientWs.close(1011, 'agent disconnected') } catch {}
+      }
+    }
+  }
+
+  async webSocketError(ws) {
+    await this.webSocketClose(ws, 1011, 'socket error')
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url)
+
+    // 顶层健康检查（不打 Durable Object，零 DO 配额消耗）
+    if (url.pathname === '/ping' || url.pathname === '/healthz') {
+      return new Response('ok', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
+    }
+
+    // 本机 agent 反向连接：每个 hostId 独占一个 Durable Object
+    if (url.pathname.startsWith('/agent/')) {
+      let hostId = ''
+      try { hostId = decodeURIComponent(url.pathname.slice('/agent/'.length)) } catch {}
+      hostId = hostId.slice(0, 64)
+      if (!isValidHostId(hostId)) return json({ error: 'bad_host_id' }, 400)
+      const stub = env.HUB.get(env.HUB.idFromName(hostId))
+      return stub.fetch(request)
+    }
+
+    // 入站客户端请求：解析 hostId，严禁跨用户 fallback
+    const resolved = resolveInboundHost(request, url)
+    if (!resolved) {
+      // 自定义域名下若命中其他既有子域（如 arm.mibaot.us.ci、dsh.mibaot.us.ci），透明放行给原始 DNS/Tunnel
+      const isWorkersDev = url.hostname.endsWith('.workers.dev')
+      const labels = url.hostname.split('.')
+      if (!isWorkersDev && labels.length >= 4 && !/^h[0-9a-f]{12,63}$/i.test(labels[0])) {
+        return fetch(request)
+      }
+      const accept = request.headers.get('accept') || ''
+      if (request.method === 'GET' && accept.includes('text/html')) {
+        return new Response(
+          '<!doctype html><meta charset="utf-8"><title>DSH Gateway</title><body style="font-family:system-ui;background:#0f1115;color:#e5e7eb;display:grid;place-items:center;min-height:100vh;margin:0"><div style="max-width:460px;padding:28px;border:1px solid #2a2d37;border-radius:14px;background:#171921"><h2 style="margin:0 0 8px">DSH 远程中转网关</h2><p style="color:#9ca3af;margin:0;line-height:1.6">请使用 DSH 面板生成的专属域名或二维码访问（形如 <code>https://&lt;hostId&gt;.mibaot.us.ci</code>）。</p></div></body>',
+          { status: 404, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } },
+        )
+      }
+      return json({ error: 'missing_host', hint: 'use your dedicated host subdomain or /<hostId>/ link' }, 404)
+    }
+
+    const headers = new Headers(request.headers)
+    for (const h of INTERNAL_HEADERS) headers.delete(h)
+    headers.set('x-dsh-internal-host-id', resolved.hostId)
+    headers.set('x-dsh-internal-strip-prefix', resolved.stripHostPrefix ? '1' : '0')
+    headers.set('x-dsh-internal-set-cookie', resolved.setHostCookie ? '1' : '0')
+
+    const forwarded = new Request(request, { headers })
+    const stub = env.HUB.get(env.HUB.idFromName(resolved.hostId))
+    return stub.fetch(forwarded)
+  },
+}

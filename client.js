@@ -708,19 +708,24 @@ window.__ModuleLoader__.load({
         'screen.routinesNew': 'New scheduled task',
         'remote.button': 'Remote',
         'remote.title': 'Remote access',
-        'remote.subtitle': 'Publish this DSH gateway through a Cloudflare tunnel with end-to-end encryption.',
-        'remote.appSubtitle': 'Publish this DSH gateway through a Cloudflare tunnel; scan the QR below with public-bot to connect.',
+        'remote.subtitle': 'Publish this DSH gateway through the central Cloudflare Workers relay with isolated per-host routing.',
+        'remote.appSubtitle': 'Zero-config fixed remote link via central Cloudflare Workers relay; scan the QR below to connect.',
         'remote.starting': 'Starting the gateway…',
-        'remote.tunnelStarting': 'Connecting Cloudflare tunnel…',
-        'remote.setupTitle': 'Download cloudflared (first-time setup)',
-        'remote.setupDesc': 'cloudflared was not found on this machine (~15 MB, one-time download). Choose a download source to continue:',
-        'remote.sourceMirror': 'China Mirror',
-        'remote.sourceMirrorDesc': 'cdn.gh-proxy.com / hk.gh-proxy.com / ghfast.top (recommended in Mainland China)',
-        'remote.sourceOfficial': 'GitHub Official',
-        'remote.sourceOfficialDesc': 'github.com/cloudflare/cloudflared (recommended overseas or with proxy)',
-        'remote.downloadAndStart': 'Download & Start',
-        'remote.downloadingMirror': 'Downloading cloudflared from China mirror and starting tunnel…',
-        'remote.downloadingOfficial': 'Downloading cloudflared from GitHub official and starting tunnel…',
+        'remote.tunnelStarting': 'Connecting to central Workers relay…',
+        'remote.gatewaySection': 'Central Workers Relay',
+        'remote.gatewayHint': 'Every host gets an isolated Durable Object route with a dedicated secret. No Cloudflare account login or cloudflared binary required.',
+        'remote.gatewayUrlPlaceholder': 'Relay URL (leave empty for default)',
+        'remote.gatewaySaveBtn': 'Save relay URL',
+        'remote.gatewaySaved': 'Relay URL updated and reconnected',
+        'remote.gatewayResetBtn': 'Reset host address',
+        'remote.gatewayResetting': 'Resetting host address…',
+        'remote.gatewayResetDone': 'Assigned a new fixed host address; old address is now invalid',
+        'remote.gatewayState.connected': 'Connected',
+        'remote.gatewayState.connecting': 'Connecting…',
+        'remote.gatewayState.reconnecting': 'Reconnecting…',
+        'remote.gatewayState.disconnected': 'Disconnected',
+        'remote.gatewayState.stopped': 'Stopped',
+        'remote.hostId': 'Host ID',
         'remote.rotating': 'Rotating the access key…',
         'remote.running': 'Online',
         'remote.stopped': 'Offline',
@@ -1467,19 +1472,24 @@ window.__ModuleLoader__.load({
         'screen.routinesNew': '新建定时任务',
         'remote.button': '远程',
         'remote.title': '公网访问',
-        'remote.subtitle': '把本机 DSH 网关通过 Cloudflare 隧道发布出去，链路端到端加密。',
-        'remote.appSubtitle': '把本机 DSH 网关通过 Cloudflare 隧道发布出去；用 public-bot 扫下方二维码即可连接。',
+        'remote.subtitle': '通过中心 Cloudflare Workers 中转发布本机 DSH 网关，每台主机独立隔离路由。',
+        'remote.appSubtitle': '免登录 Cloudflare、免安装 cloudflared，开箱获得专属固定中转地址；扫码或复制链接即可连接。',
         'remote.starting': '正在启动网关…',
-        'remote.tunnelStarting': '正在建立 Cloudflare 隧道…',
-        'remote.setupTitle': '首次使用需下载 cloudflared 隧道组件',
-        'remote.setupDesc': '本机尚未安装 cloudflared（约 15 MB，仅首次需要下载）。请选择下载源：',
-        'remote.sourceMirror': '中国大陆镜像源',
-        'remote.sourceMirrorDesc': 'cdn.gh-proxy.com / hk.gh-proxy.com / ghfast.top（国内网络推荐）',
-        'remote.sourceOfficial': 'GitHub 官方源',
-        'remote.sourceOfficialDesc': 'github.com/cloudflare/cloudflared（海外网络或已开代理推荐）',
-        'remote.downloadAndStart': '下载并启动',
-        'remote.downloadingMirror': '正在从中国大陆镜像源下载 cloudflared 并启动隧道…',
-        'remote.downloadingOfficial': '正在从 GitHub 官方源下载 cloudflared 并启动隧道…',
+        'remote.tunnelStarting': '正在连接中心 Workers 中转网关…',
+        'remote.gatewaySection': '中心 Workers 中转网关',
+        'remote.gatewayHint': '每台主机自动分配独立 Host ID 与鉴权密钥，在独立 Durable Object 中完全隔离。无需登录 Cloudflare 或安装 cloudflared。',
+        'remote.gatewayUrlPlaceholder': '自定义中转地址（留空使用默认中心网关）',
+        'remote.gatewaySaveBtn': '保存中转地址',
+        'remote.gatewaySaved': '中转地址已更新并重连',
+        'remote.gatewayResetBtn': '重置专属地址',
+        'remote.gatewayResetting': '正在重置本机专属地址…',
+        'remote.gatewayResetDone': '已分配全新专属固定地址，旧地址已失效',
+        'remote.gatewayState.connected': '已连接',
+        'remote.gatewayState.connecting': '连接中…',
+        'remote.gatewayState.reconnecting': '重连中…',
+        'remote.gatewayState.disconnected': '已断开',
+        'remote.gatewayState.stopped': '已停止',
+        'remote.hostId': '主机 ID',
         'remote.rotating': '正在轮换访问密钥…',
         'remote.running': '在线',
         'remote.stopped': '未启动',
@@ -1738,6 +1748,31 @@ window.__ModuleLoader__.load({
 .bm-remote-source-name { font-size: 13px; font-weight: 600; }
 .bm-remote-source-sub { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary, #9b9ba4); word-break: break-word; }
 .bm-remote-setup-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+ .bm-remote-mode-wrap { display: flex; flex-direction: column; gap: 9px; }
+ .bm-remote-mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+ .bm-remote-mode-card { appearance: none; text-align: left; display: flex; flex-direction: column; gap: 5px; padding: 12px 13px;
+   border-radius: 11px; border: 1px solid var(--dsw-alias-border-l2, #2a2a31); background: var(--dsw-alias-bg-layer-1, #1d1d24);
+   color: var(--dsw-alias-label-primary, #e8e8ec); cursor: pointer; transition: border-color .15s, background .15s; }
+ .bm-remote-mode-card:hover { background: var(--dsw-alias-interactive-bg-hover, #26262f); }
+ .bm-remote-mode-card[data-selected='true'] { border-color: #4d6bfe; box-shadow: inset 0 0 0 1px #4d6bfe; }
+ .bm-remote-mode-card:disabled { opacity: 0.55; cursor: default; }
+ .bm-remote-mode-head { display: flex; align-items: center; gap: 7px; }
+ .bm-remote-mode-name { font-size: 13px; font-weight: 650; }
+ .bm-remote-mode-badge { font-size: 10px; padding: 1px 7px; border-radius: 999px; background: #16a34a; color: #fff; }
+ .bm-remote-mode-desc { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary, #9b9ba4); }
+ .bm-remote-named-box { display: flex; flex-direction: column; gap: 8px; padding: 11px 12px; border-radius: 12px;
+   border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31); background: var(--dsw-alias-bg-layer-1, #1d1d24); }
+ .bm-remote-named-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+ .bm-remote-named-input { width: 100%; flex: 0 0 auto; min-width: 0; min-height: 34px; height: 34px; resize: none; }
+ .bm-remote-login-state { font-size: 11.5px; }
+ .bm-remote-login-state[data-ok='true'] { color: #16a34a; }
+ .bm-remote-login-state[data-ok='false'] { color: #d97706; }
+ .bm-remote-cf-section { display: flex; flex-direction: column; gap: 8px; }
+ .bm-remote-local-login { margin-top: 6px; padding-top: 10px; border-top: 0.5px dashed var(--dsw-alias-border-l2, #2a2a31); }
+ .bm-remote-local-auth { padding-bottom: 10px; border-bottom: 1px solid var(--dsw-alias-border-l2, #2a2a31); }
+ .bm-remote-login-url { font-size: 11px; line-height: 15px; word-break: break-all; padding: 8px 10px; border-radius: 10px;
+   background: var(--dsw-alias-bg-layer-0, #141419); border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31);
+   color: var(--dsw-alias-brand-primary, #4d6bfe); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 90px; overflow: auto; }
     `
 
     const CSS = `
@@ -3202,6 +3237,31 @@ const DS_THEME_CSS = `
     return {
       inject: ['slots', 'layout', 'locale', 'sessions', 'uiWorkspace'],
       apply(ctx) {
+        const resolveBotmodeBase = () => {
+          try {
+            if (typeof document !== 'undefined') {
+              const pluginScript = document.querySelector('script[src*="plugins/??"], link[href*="plugins/??"]')
+              const rawUrl = pluginScript && (pluginScript.src || pluginScript.href)
+              if (rawUrl) {
+                const parsed = new URL(rawUrl, document.baseURI)
+                const idx = parsed.pathname.indexOf('/plugins/')
+                if (idx >= 0) return parsed.pathname.slice(0, idx).replace(/\/+$/, '')
+              }
+              const assetScript = document.querySelector('script[src*="/assets/index-"]')
+              if (assetScript && assetScript.src) {
+                const parsed = new URL(assetScript.src, document.baseURI)
+                const idx = parsed.pathname.indexOf('/assets/')
+                if (idx >= 0) return parsed.pathname.slice(0, idx).replace(/\/+$/, '')
+              }
+              if (document.baseURI) {
+                return new URL('./', document.baseURI).pathname.replace(/\/+$/, '')
+              }
+            }
+          } catch {}
+          return ''
+        }
+        const BOTMODE_BASE = resolveBotmodeBase()
+        const botmodeApi = (subPath) => `${BOTMODE_BASE}/botmode/api/${String(subPath || '').replace(/^\/+/, '')}`
         const sessions = ctx.get('sessions')
         let workspaceStore
         try { workspaceStore = ctx.get('workspaces') } catch (_error) { workspaceStore = undefined }
@@ -3224,7 +3284,7 @@ const DS_THEME_CSS = `
           avatarEngineStore.set({ status: 'loading', engine: null })
           avatarEnginePromise = new Promise((resolve) => {
             const script = document.createElement('script')
-            script.src = '/botmode/api/avatar/bundle.js'
+            script.src = botmodeApi('avatar/bundle.js')
             script.async = true
             script.onload = () => {
               const eng = window.__DSH_AVATAR_ENGINE__ || null
@@ -3316,7 +3376,7 @@ const DS_THEME_CSS = `
           }
         }
         const hostRequest = async (path, init) => {
-          const response = await fetch(`/botmode/api/${path}`, {
+          const response = await fetch(botmodeApi(path), {
             credentials: 'include', cache: 'no-store', ...init,
           })
           let payload
@@ -3354,7 +3414,7 @@ const DS_THEME_CSS = `
             sock.send(JSON.stringify(input))
             return { ok: true, transport: 'ws' }
           }
-          const response = await fetch('/botmode/api/screen/input', {
+          const response = await fetch(botmodeApi('screen/input'), {
             method: 'POST',
             credentials: 'include',
             cache: 'no-store',
@@ -5724,7 +5784,7 @@ const DS_THEME_CSS = `
           useEffect(() => {
             let cancelled = false
             setState('loading')
-            fetch(`/botmode/api/vault/card?cardId=${encodeURIComponent(cardId)}`, {
+            fetch(botmodeApi(`vault/card?cardId=${encodeURIComponent(cardId)}`), {
               credentials: 'include', cache: 'no-store',
             })
               .then(async (response) => {
@@ -5770,7 +5830,7 @@ const DS_THEME_CSS = `
               const wrappedKey = await window.crypto.subtle.encrypt(
                 { name: 'RSA-OAEP' }, publicKey, rawKey,
               )
-              const response = await fetch('/botmode/api/vault/entry', {
+              const response = await fetch(botmodeApi('vault/entry'), {
                 method: 'POST',
                 credentials: 'include',
                 headers: { 'content-type': 'application/json' },
@@ -6382,7 +6442,7 @@ const DS_THEME_CSS = `
             setError('')
           }
           const uploadImage = async (file) => {
-            const response = await fetch('/botmode/api/image', {
+            const response = await fetch(botmodeApi('image'), {
               method: 'POST',
               credentials: 'include',
               headers: {
@@ -6427,7 +6487,7 @@ const DS_THEME_CSS = `
             setFeed(current => (current.length > 4000 ? current.slice(-3000).concat(entry) : current.concat(entry)))
           }, [])
           const refreshTranscript = useCallback(async () => {
-            const response = await fetch(`/botmode/api/transcript?botId=${encodeURIComponent(props.bot.id)}&limit=200${chatQuery}`, {
+            const response = await fetch(botmodeApi(`transcript?botId=${encodeURIComponent(props.bot.id)}&limit=200${chatQuery}`), {
               credentials: 'include',
               cache: 'no-store',
             })
@@ -6441,7 +6501,7 @@ const DS_THEME_CSS = `
           }, [props.bot.id, chatQuery])
           const refreshFeed = useCallback(async (silent) => {
             try {
-              const response = await fetch(`/botmode/api/events?botId=${encodeURIComponent(props.bot.id)}&limit=1400${chatQuery}`, {
+              const response = await fetch(botmodeApi(`events?botId=${encodeURIComponent(props.bot.id)}&limit=1400${chatQuery}`), {
                 credentials: 'include',
                 cache: 'no-store',
               })
@@ -6479,7 +6539,7 @@ const DS_THEME_CSS = `
             if (typeof window.EventSource !== 'function') return
             let source
             try {
-              source = new window.EventSource(`/botmode/api/live?botId=${encodeURIComponent(props.bot.id)}${chatQuery}`)
+              source = new window.EventSource(botmodeApi(`live?botId=${encodeURIComponent(props.bot.id)}${chatQuery}`))
             } catch (_error) {
               return
             }
@@ -8347,7 +8407,7 @@ const DS_THEME_CSS = `
           const originKey = (value) => String(value || '').trim().toLowerCase().replace(/\/+$/, '')
 
           const api = async (path, options) => {
-            const response = await fetch(`/botmode/api/vault/${path}`, {
+            const response = await fetch(botmodeApi(`vault/${path}`), {
               credentials: 'include', cache: 'no-store', ...(options || {}),
             })
             let payload = null
@@ -8821,7 +8881,7 @@ const DS_THEME_CSS = `
             }
 
             if (typeof window.EventSource === 'function') {
-              es = new window.EventSource(`/botmode/api/system/stream?interval=${encodeURIComponent(String(sec))}`, { withCredentials: true })
+              es = new window.EventSource(botmodeApi(`system/stream?interval=${encodeURIComponent(String(sec))}`), { withCredentials: true })
               watchdog = window.setTimeout(() => {
                 if (!cancelled && !receivedAny) startPolling()
               }, Math.max(4000, sec * 1000 + 2500))
@@ -9402,7 +9462,7 @@ const DS_THEME_CSS = `
                     ? h('p', { className: 'bm-muted' }, t('settings.artifactsEmpty'))
                     : artifacts.map(item => {
                       const dlUrl = item.downloadUrl
-                        || `/botmode/api/artifacts/download?id=${encodeURIComponent(item.artifactId || item.id)}${item.botId ? `&botId=${encodeURIComponent(item.botId)}` : ''}`
+                        || botmodeApi(`artifacts/download?id=${encodeURIComponent(item.artifactId || item.id)}${item.botId ? `&botId=${encodeURIComponent(item.botId)}` : ''}`)
                       return h('div', { key: item.id, className: 'bm-routine' },
                         h('div', { className: 'bm-routine-text' },
                           h('span', { className: 'bm-routine-name' }, `${item.title} [${item.type}]`),
@@ -10263,7 +10323,7 @@ const DS_THEME_CSS = `
           const item = props.entry
           const [note, setNote] = useState('')
           const [busy, setBusy] = useState(false)
-          const previewUrl = item.previewDataUrl || `/botmode/api/screen/preview?botId=${encodeURIComponent(item.botId)}&cached=1`
+          const previewUrl = item.previewDataUrl || botmodeApi(`screen/preview?botId=${encodeURIComponent(item.botId)}&cached=1`)
           const decide = async (decision) => {
             setBusy(true)
             try {
@@ -10646,7 +10706,7 @@ const DS_THEME_CSS = `
               try {
                 const headers = (!ignoreEtag && lastPreviewEtag) ? { 'If-None-Match': lastPreviewEtag } : undefined
                 const res = await fetch(
-                  `/botmode/api/screen/preview?botId=${encodeURIComponent(modal.botId)}&cached=1&t=${Date.now()}`,
+                  botmodeApi(`screen/preview?botId=${encodeURIComponent(modal.botId)}&cached=1&t=${Date.now()}`),
                   { credentials: 'include', cache: 'no-store', headers, signal: ac ? ac.signal : undefined },
                 )
                 if (cancelled) return false
@@ -10747,7 +10807,7 @@ const DS_THEME_CSS = `
             // 一条 fetch 流跑到黑，DSH1 组帧、tile 原始字节直出，不 base64 不 JSON；
             // 读取循环里 await reader.read() 就是反压：客户端读得慢，TCP 窗口自然压住服务端，
             // 服务端再丢旧帧记脏区，不会排队也不会整屏重传。
-            const binUrl = `/botmode/api/screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=webp&bin=1`
+            const binUrl = botmodeApi(`screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=webp&bin=1`)
             let binCtrl = null
             let binFailStreak = 0
             const binRetryTimer = { current: null }
@@ -10897,7 +10957,7 @@ const DS_THEME_CSS = `
 
             // 按需接入增量帧 SSE 流（老网关/二进制通道不可用时的第二选择）；
             // 若经 Cloudflare/反代缓冲导致假活无首帧，才降级为 HTTP 条件轮询
-            const streamUrl = `/botmode/api/screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=webp`
+            const streamUrl = botmodeApi(`screen/stream?botId=${encodeURIComponent(modal.botId)}&fmt=webp`)
             let sseMetaSeen = false
             let sseRetryTimer = null
 
@@ -11936,7 +11996,7 @@ const DS_THEME_CSS = `
           const refreshFiles = async () => {
             if (!bot) return
             try {
-              const res = await fetch(`/botmode/api/screen/files?botId=${encodeURIComponent(bot.id)}`, { credentials: 'include', cache: 'no-store' })
+              const res = await fetch(botmodeApi(`screen/files?botId=${encodeURIComponent(bot.id)}`), { credentials: 'include', cache: 'no-store' })
               const data = await res.json()
               if (data && data.ok) setFiles(data.files || [])
             } catch (_e) { /* ignore */ }
@@ -12000,7 +12060,7 @@ const DS_THEME_CSS = `
 
           const showPreviewImg = isRunning || (gatewayAvailable && hasCachedPreview)
           const previewUrl = showPreviewImg
-            ? `/botmode/api/screen/preview?botId=${encodeURIComponent(bot.id)}&cached=1&onlyCached=1&t=${screenRev}`
+            ? botmodeApi(`screen/preview?botId=${encodeURIComponent(bot.id)}&cached=1&onlyCached=1&t=${screenRev}`)
             : ''
 
           const saveNewRoutine = async (draft) => {
@@ -12024,7 +12084,7 @@ const DS_THEME_CSS = `
             setBusy(true)
             try {
               const buf = await file.arrayBuffer()
-              await fetch(`/botmode/api/screen/files?botId=${encodeURIComponent(bot.id)}&name=${encodeURIComponent(file.name)}`, {
+              await fetch(botmodeApi(`screen/files?botId=${encodeURIComponent(bot.id)}&name=${encodeURIComponent(file.name)}`), {
                 method: 'POST',
                 credentials: 'include',
                 headers: { 'content-type': file.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name) },
@@ -12396,7 +12456,7 @@ const DS_THEME_CSS = `
                         h('span', { className: 'bm-routine-meta' }, `${Math.max(1, Math.round((f.size || 0) / 1024))} KB`)),
                       h('a', {
                         className: 'bm-btn small',
-                        href: `/botmode/api/screen/file?botId=${encodeURIComponent(bot.id)}&name=${encodeURIComponent(f.name)}`,
+                        href: botmodeApi(`screen/file?botId=${encodeURIComponent(bot.id)}&name=${encodeURIComponent(f.name)}`),
                         download: f.name,
                         style: { textDecoration: 'none' },
                       }, t('rich.download')))))))
@@ -13418,8 +13478,8 @@ const DS_THEME_CSS = `
           const [busy, setBusy] = useState('')
           const [error, setError] = useState('')
           const [toast, setToast] = useState('')
-          const [downloadSource, setDownloadSource] = useState('mirror')
           const [passwordInput, setPasswordInput] = useState('')
+          const [gatewayUrlInput, setGatewayUrlInput] = useState('')
           const [revealLink, setRevealLink] = useState(false)
           const toastTimer = useRef(null)
 
@@ -13428,24 +13488,29 @@ const DS_THEME_CSS = `
             if (toastTimer.current) window.clearTimeout(toastTimer.current)
             toastTimer.current = window.setTimeout(() => setToast(''), 2200)
           }
-          useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current) }, [])
+
+          useEffect(() => () => {
+            if (toastTimer.current) window.clearTimeout(toastTimer.current)
+          }, [])
 
           const syncRemoteError = (next) => {
             if (!next) return
-            if (next.appLink || next.connectLink) {
+            if (next.healthy && (next.connectLink || next.appLink || next.link)) {
               setError('')
               return
             }
-            if (next.cloudflared && next.cloudflared.needsDownload) {
-              setError('')
-              return
-            }
-            const tunnelErr = next.tunnel && next.tunnel.lastError
-            if (tunnelErr) {
-              setError(String(tunnelErr))
+            const errMsg = (next.gateway && next.gateway.lastError) || (next.tunnel && next.tunnel.lastError)
+            if (errMsg) {
+              setError(String(errMsg))
               return
             }
             setError('')
+          }
+
+          const syncGatewayInput = (next) => {
+            if (next && next.gateway && next.gateway.gatewayUrl) {
+              setGatewayUrlInput((prev) => prev || next.gateway.gatewayUrl)
+            }
           }
 
           const load = async (ensure = false, { silent = false } = {}) => {
@@ -13455,16 +13520,12 @@ const DS_THEME_CSS = `
             }
             try {
               let next = await hostRequest('remote')
-              if (next && next.cloudflared && next.cloudflared.source) {
-                setDownloadSource(next.cloudflared.source === 'official' ? 'official' : 'mirror')
-              }
-              const needsDownload = Boolean(next && next.cloudflared && next.cloudflared.needsDownload)
-              // 首次未安装 cloudflared 时不静默自动下载，先让用户手动选择国内镜像源或官方源
-              if (ensure && !needsDownload && (!next.running || !next.healthy || !next.appLink)) {
+              if (ensure && (!next || !next.running || !next.healthy || !next.appLink)) {
                 setData(next)
                 next = await hostCommand('remote.up')
               }
               setData(next)
+              syncGatewayInput(next)
               syncRemoteError(next)
             } catch (failure) {
               if (!silent) setError(String(failure && failure.message ? failure.message : failure))
@@ -13473,29 +13534,15 @@ const DS_THEME_CSS = `
             }
           }
 
-          const downloadAndStart = async () => {
-            setError('')
-            setBusy(downloadSource === 'official' ? t('remote.downloadingOfficial') : t('remote.downloadingMirror'))
-            try {
-              const next = await hostCommand('remote.up', { source: downloadSource })
-              setData(next)
-              syncRemoteError(next)
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
           useEffect(() => { void load(true) }, [])
           useEffect(() => {
-            if (!data || !data.running || data.appLink) return undefined
-            if (data.cloudflared && data.cloudflared.needsDownload) return undefined
+            if (!data || !data.running || data.healthy) return undefined
             const timer = window.setInterval(() => {
               void load(false, { silent: true })
-            }, 1500)
+            }, 2000)
             return () => window.clearInterval(timer)
-          }, [data && data.running, data && data.appLink, data && data.cloudflared && data.cloudflared.needsDownload])
+          }, [data && data.running, data && data.healthy])
+
           useEffect(() => {
             const onKey = (event) => { if (event.key === 'Escape') onClose() }
             window.addEventListener('keydown', onKey)
@@ -13551,6 +13598,42 @@ const DS_THEME_CSS = `
             }
           }
 
+          const saveGatewayUrl = async () => {
+            setError('')
+            setBusy(t('remote.gatewaySaveBtn'))
+            try {
+              const res = await hostCommand('remote.gatewaySetUrl', { gatewayUrl: gatewayUrlInput.trim() })
+              if (res && res.status) {
+                setData(res.status)
+                if (res.gatewayUrl) setGatewayUrlInput(res.gatewayUrl)
+                syncRemoteError(res.status)
+              }
+              flash(t('remote.gatewaySaved'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const resetGateway = async () => {
+            setError('')
+            setBusy(t('remote.gatewayResetting'))
+            try {
+              const res = await hostCommand('remote.gatewayReset')
+              if (res && res.status) {
+                setData(res.status)
+                syncRemoteError(res.status)
+              }
+              setRevealLink(false)
+              flash(t('remote.gatewayResetDone'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
           const restart = async () => {
             setError('')
             setBusy(t('remote.restarting'))
@@ -13579,7 +13662,7 @@ const DS_THEME_CSS = `
             }
           }
 
-          const activeLink = (data && data.connectLink) || (data && data.appLink) || ''
+          const activeLink = (data && data.connectLink) || (data && data.appLink) || (data && data.link) || ''
           const copy = async () => {
             if (!activeLink) return
             try {
@@ -13590,8 +13673,9 @@ const DS_THEME_CSS = `
             }
           }
 
-          const tunnelState = data && data.tunnel ? data.tunnel.state : null
-          const tunnelBroken = Boolean(data && data.running && tunnelState && (tunnelState === 'backoff' || tunnelState === 'error' || tunnelState === 'exited'))
+          const gw = data && data.gateway ? data.gateway : null
+          const gwStateKey = gw && gw.state ? `remote.gatewayState.${gw.state}` : ''
+          const gwStateLabel = gwStateKey ? (t(gwStateKey) !== gwStateKey ? t(gwStateKey) : gw.state) : '-'
 
           const chips = []
           if (data) {
@@ -13601,75 +13685,34 @@ const DS_THEME_CSS = `
               chips.push(h('span', { className: 'bm-remote-chip', 'data-ok': data.healthy ? 'true' : 'false' },
                 data.healthy ? t('remote.healthy') : t('remote.unhealthy')))
             }
-            if (data.tunnel && data.tunnel.mode) {
-              const tunnelOk = data.tunnel.mode === 'none' || (data.tunnel.state === 'running' && Boolean(data.tunnel.url || data.publicUrl))
-              const protoPart = data.tunnel.protocol && data.tunnel.protocol !== 'auto' ? ` (${data.tunnel.protocol})` : ''
-              const retryPart = data.tunnel.restarts > 0 && !tunnelOk ? ` · #${data.tunnel.restarts}` : ''
-              const nextRetryMs = typeof data.tunnel.nextRetryAt === 'number'
-                ? data.tunnel.nextRetryAt
-                : (data.tunnel.nextRetryAt ? Date.parse(data.tunnel.nextRetryAt) : 0)
-              const waitSec = Number.isFinite(nextRetryMs) && nextRetryMs > Date.now()
-                ? Math.max(1, Math.ceil((nextRetryMs - Date.now()) / 1000))
-                : 0
-              const ratePart = data.tunnel.rateLimited && waitSec > 0 ? ` · 限流退避 ${waitSec}s` : ''
+            if (gw) {
               chips.push(h('span', {
                 className: 'bm-remote-chip',
-                'data-ok': data.running ? (tunnelOk ? 'true' : 'false') : undefined,
-              }, `${t('remote.tunnel')}: ${data.tunnel.mode}${protoPart} · ${data.tunnel.state || '-'}${retryPart}${ratePart}`))
+                'data-ok': gw.connected ? 'true' : (data.running ? 'false' : undefined),
+              }, `Workers · ${gwStateLabel}`))
+              if (gw.hostId) {
+                chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.hostId')}: ${gw.hostId}`))
+              }
             }
             if (data.pid) chips.push(h('span', { className: 'bm-remote-chip' }, `${t('remote.pid')}: ${data.pid}`))
           }
 
-          const needsCloudflared = Boolean(data && data.cloudflared && data.cloudflared.needsDownload)
-          const isStopped = Boolean(data && !data.running && !busy && !needsCloudflared)
+          const isStopped = Boolean(data && !data.running && !busy)
           const emptyMessage = busy
             || (isStopped
               ? t('remote.stopped')
-              : (tunnelBroken
-                ? t('remote.tunnelNotReady')
-                : (data && data.running && !data.appLink
-                  ? t('remote.tunnelStarting')
-                  : (error ? t('remote.failed') : t('remote.starting')))))
-
-          const setupPane = h('div', { className: 'bm-remote-setup' },
-            h('div', { className: 'bm-remote-setup-title' }, t('remote.setupTitle')),
-            h('div', { className: 'bm-remote-setup-desc' }, t('remote.setupDesc')),
-            h('div', { className: 'bm-remote-source-grid' },
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-source-card',
-                'data-selected': downloadSource === 'mirror' ? 'true' : 'false',
-                disabled: Boolean(busy),
-                onClick: () => setDownloadSource('mirror'),
-              },
-                h('span', { className: 'bm-remote-source-name' }, t('remote.sourceMirror')),
-                h('span', { className: 'bm-remote-source-sub' }, t('remote.sourceMirrorDesc'))),
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-source-card',
-                'data-selected': downloadSource === 'official' ? 'true' : 'false',
-                disabled: Boolean(busy),
-                onClick: () => setDownloadSource('official'),
-              },
-                h('span', { className: 'bm-remote-source-name' }, t('remote.sourceOfficial')),
-                h('span', { className: 'bm-remote-source-sub' }, t('remote.sourceOfficialDesc')))),
-            h('div', { className: 'bm-remote-setup-actions' },
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-btn',
-                'data-primary': 'true',
-                disabled: Boolean(busy),
-                onClick: downloadAndStart,
-              }, t('remote.downloadAndStart'))))
+              : (data && data.running && !activeLink
+                ? t('remote.tunnelStarting')
+                : (error ? t('remote.failed') : t('remote.starting'))))
 
           const hasConnect = Boolean(data && data.connectEnabled && data.connectLink)
-          const qrDataUrl = hasConnect ? data.connectQrDataUrl : (data && data.appQrDataUrl)
-          const qrError = hasConnect ? data.connectQrError : (data && data.appQrError)
+          const qrDataUrl = hasConnect ? data.connectQrDataUrl : ((data && data.appQrDataUrl) || (data && data.qrDataUrl))
+          const qrError = hasConnect ? data.connectQrError : ((data && data.appQrError) || (data && data.qrError))
           const connectEnabled = Boolean(data && data.connectEnabled)
           const linkLabel = hasConnect ? t('remote.selfHosted') : t('remote.appLabel')
 
-          // 连接卡片：二维码与链接默认打码，点「显示链接」才明文展示
-          const connectPane = (data && (hasConnect || data.appLink))
+          // 连接卡片：二维码与链接默认隐藏，点「显示二维码」才展示
+          const connectPane = (data && activeLink)
             ? h('div', { className: 'bm-remote-pane' },
               hasConnect ? h('div', { className: 'bm-remote-hint' }, t('remote.selfHostedHint')) : null,
               revealLink && qrDataUrl
@@ -13679,15 +13722,18 @@ const DS_THEME_CSS = `
               revealLink && !qrDataUrl && qrError
                 ? h('div', { className: 'bm-remote-error' }, qrError)
                 : null,
+              revealLink && data.publicUrl
+                ? h('div', { className: 'bm-remote-login-url' }, data.publicUrl)
+                : null,
               h('div', { className: 'bm-remote-hint' }, linkLabel),
               h('button', {
                 type: 'button', className: 'bm-remote-btn',
                 onClick: () => setRevealLink((v) => !v),
               }, revealLink ? t('remote.hideLink') : t('remote.revealLink')),
               hasConnect ? null : h('div', { className: 'bm-remote-hint' }, t('remote.appHint')))
-            : null
+            : h('div', { className: 'bm-remote-empty' }, emptyMessage)
 
-          // 密码设置 / 修改模块：始终可见，随时可设置或更改
+          // 密码设置 / 修改模块
           const passwordPane = h('div', { className: 'bm-remote-password-box' },
             h('div', { className: 'bm-remote-hint' },
               connectEnabled ? t('remote.passwordSet') : t('remote.passwordUnset')),
@@ -13712,7 +13758,29 @@ const DS_THEME_CSS = `
                 }, t('remote.passwordClearBtn'))
                 : null))
 
-          const appPane = connectPane || (needsCloudflared ? setupPane : h('div', { className: 'bm-remote-empty' }, emptyMessage))
+          // 中心 Workers 中转设置（自定义地址 / 重置专属 Host ID）
+          const gatewayPane = h('div', { className: 'bm-remote-named-box' },
+            h('div', { className: 'bm-remote-cf-section' },
+              h('div', { className: 'bm-remote-setup-title' }, t('remote.gatewaySection')),
+              h('div', { className: 'bm-remote-hint' }, t('remote.gatewayHint')),
+              h('input', {
+                type: 'text',
+                className: 'bm-remote-input bm-remote-named-input',
+                value: gatewayUrlInput,
+                placeholder: (gw && gw.defaultGatewayUrl) || t('remote.gatewayUrlPlaceholder'),
+                onInput: (event) => setGatewayUrlInput(event.target.value ? event.target.value : ''),
+                onChange: (event) => setGatewayUrlInput(event.target.value ? event.target.value : ''),
+                disabled: Boolean(busy),
+              }),
+              h('div', { className: 'bm-remote-named-row' },
+                h('button', {
+                  type: 'button', className: 'bm-remote-btn',
+                  onClick: saveGatewayUrl, disabled: Boolean(busy),
+                }, t('remote.gatewaySaveBtn')),
+                h('button', {
+                  type: 'button', className: 'bm-remote-btn', 'data-danger': 'true',
+                  onClick: resetGateway, disabled: Boolean(busy),
+                }, t('remote.gatewayResetBtn')))))
 
           const dialog = h('div', {
             className: 'bm-modal-backdrop bm-remote-backdrop',
@@ -13726,8 +13794,9 @@ const DS_THEME_CSS = `
                 h('button', { type: 'button', className: 'bm-remote-x', onClick: onClose, 'aria-label': t('remote.close') }, '×')),
               h('div', { className: 'bm-remote-body' },
                 chips.length > 0 ? h('div', { className: 'bm-remote-meta' }, ...chips) : null,
-                appPane,
+                connectPane,
                 passwordPane,
+                gatewayPane,
                 busy ? h('div', { className: 'bm-remote-busy' }, busy) : null,
                 error ? h('div', { className: 'bm-remote-error' }, error) : null),
               h('div', { className: 'bm-remote-foot' },
@@ -13742,8 +13811,8 @@ const DS_THEME_CSS = `
                   disabled: Boolean(busy),
                 }, t('remote.refresh')),
                 hasConnect ? null : h('button', { type: 'button', className: 'bm-remote-btn', onClick: rotateApp, disabled: Boolean(busy) || !(data && data.appLink) }, t('remote.rotateApp')),
-                data && data.running && !needsCloudflared
-                  ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-primary': (!data.appLink ? 'true' : undefined), onClick: restart, disabled: Boolean(busy) }, t('remote.restart'))
+                data && data.running
+                  ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-primary': (!activeLink ? 'true' : undefined), onClick: restart, disabled: Boolean(busy) }, t('remote.restart'))
                   : null,
                 data && data.running
                   ? h('button', { type: 'button', className: 'bm-remote-btn', 'data-danger': 'true', onClick: stop, disabled: Boolean(busy) }, t('remote.stop'))
@@ -13751,7 +13820,7 @@ const DS_THEME_CSS = `
                     type: 'button',
                     className: 'bm-remote-btn',
                     'data-primary': 'true',
-                    onClick: () => (needsCloudflared ? downloadAndStart() : load(true)),
+                    onClick: () => load(true),
                     disabled: Boolean(busy),
                   }, t('remote.start')),
                 toast ? h('span', { className: 'bm-remote-toast' }, toast) : null)))

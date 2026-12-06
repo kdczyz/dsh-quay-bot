@@ -70,7 +70,6 @@ function systemNodeCandidates(platform = process.platform, env = process.env) {
     list.push(join(env.NVM_BIN, platform === 'win32' ? 'node.exe' : 'node'))
   }
   if (platform === 'win32') {
-    list.push('node.exe', 'node')
     const pf = env.ProgramFiles || 'C:\\Program Files'
     const pf86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'
     const localAppData = env.LOCALAPPDATA
@@ -83,9 +82,9 @@ function systemNodeCandidates(platform = process.platform, env = process.env) {
     if (env.NVM_SYMLINK) list.push(join(env.NVM_SYMLINK, 'node.exe'))
     if (env.VOLTA_HOME) list.push(join(env.VOLTA_HOME, 'bin', 'node.exe'))
     list.push(join(homeDir, 'scoop', 'shims', 'node.exe'))
+    list.push('node.exe', 'node')
   } else if (platform === 'darwin') {
     list.push(
-      'node',
       '/opt/homebrew/bin/node',
       '/usr/local/bin/node',
       '/opt/local/bin/node',
@@ -104,10 +103,10 @@ function systemNodeCandidates(platform = process.platform, env = process.env) {
       join(homeDir, '.local', 'share', 'rtx', 'shims', 'node'),
       join(homeDir, '.asdf', 'shims', 'node'),
       join(homeDir, '.nodenv', 'shims', 'node'),
+      'node',
     )
   } else {
     list.push(
-      'node',
       '/usr/local/bin/node',
       '/usr/bin/node',
       ...listNvmNodeCandidates(homeDir, platform),
@@ -118,6 +117,7 @@ function systemNodeCandidates(platform = process.platform, env = process.env) {
       join(homeDir, '.local', 'share', 'rtx', 'shims', 'node'),
       join(homeDir, '.asdf', 'shims', 'node'),
       join(homeDir, '.nodenv', 'shims', 'node'),
+      'node',
     )
   }
   return [...new Set(list.filter(Boolean))]
@@ -125,15 +125,18 @@ function systemNodeCandidates(platform = process.platform, env = process.env) {
 
 async function probeNodeMajor(command, extraEnv = {}) {
   try {
-    const { stdout } = await execFileAsync(command, ['-p', 'process.versions.node'], {
+    const { stdout } = await execFileAsync(command, ['-p', 'process.versions.node + "\\n" + process.execPath'], {
       timeout: 5_000,
       windowsHide: true,
       env: { ...process.env, ...extraEnv },
     })
-    const match = /^(\d+)\./.exec(String(stdout ?? '').trim())
-    return match ? Number(match[1]) : 0
+    const lines = String(stdout ?? '').trim().split(/\r?\n/u)
+    const match = /^(\d+)\./.exec(lines[0] || '')
+    const major = match ? Number(match[1]) : 0
+    const resolvedPath = (lines[1] || '').trim()
+    return { major, execPath: resolvedPath || command }
   } catch {
-    return 0
+    return { major: 0, execPath: null }
   }
 }
 
@@ -161,16 +164,25 @@ export async function resolveNodeRuntime({
     return attachRuntimeMeta({ command: execPath, extraEnv: {} }, true)
   }
   if (useCache && cachedNodeRuntime) return cachedNodeRuntime
+  const unpack = (res, fallbackCmd) => {
+    if (res && typeof res === 'object') {
+      return { major: Number(res.major) || 0, command: res.execPath || fallbackCmd }
+    }
+    return { major: Number(res) || 0, command: fallbackCmd }
+  }
   for (const candidate of systemNodeCandidates(platform, env)) {
-    const major = await probe(candidate, {})
+    const { major, command } = unpack(await probe(candidate, {}), candidate)
     if (major >= 20) {
-      const resolved = attachRuntimeMeta({ command: candidate, extraEnv: {} }, true)
+      // 若 candidate 本身已是绝对路径（如 /opt/homebrew/bin/node 软链），优先保留稳定的软链路径而非 Cellar 版本号路径；
+      // 仅当 candidate 是裸命令名（如 'node'）时采用探测到的绝对 execPath，避免 launchd/systemd 报 exit 78。
+      const finalCmd = (candidate.includes('/') || candidate.includes('\\')) ? candidate : command
+      const resolved = attachRuntimeMeta({ command: finalCmd, extraEnv: {} }, true)
       if (useCache) cachedNodeRuntime = resolved
       return resolved
     }
   }
   const electronFallback = { command: execPath, extraEnv: { ELECTRON_RUN_AS_NODE: '1' } }
-  const fallbackMajor = await probe(execPath, electronFallback.extraEnv)
+  const { major: fallbackMajor } = unpack(await probe(execPath, electronFallback.extraEnv), execPath)
   attachRuntimeMeta(electronFallback, fallbackMajor >= 20)
   if (useCache && fallbackMajor >= 20) cachedNodeRuntime = electronFallback
   return electronFallback

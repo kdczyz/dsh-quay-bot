@@ -787,12 +787,6 @@ window.__ModuleLoader__.load({
         'remote.restartTunnel': 'Restart tunnel',
         'remote.closeTunnel': 'Close tunnel',
         'remote.closedNotice': 'Tunnel is manually closed and will not auto-start with DSH. Toggle the switch above to enable again.',
-        'remote.disclaimerTitle': 'Persistent Relay Service Notice & Anti-Abuse Check',
-        'remote.disclaimerItems': '1. Disclaimer: This free public relay is provided on an "as-is" basis without SLA guarantees; the author is not liable for service interruptions, latency, or third-party network issues.\n2. Performance Notice: Upstream public cloud bandwidth is shared and may fluctuate or experience high latency during peak hours.\n3. Security & Fair Use: Traffic is end-to-end encrypted (E2EE v2). Keep your connection password safe and do not use this service for illegal activities or high-traffic abuse.',
-        'remote.disclaimerAgree': 'I have read and agree to the notice above',
-        'remote.turnstileTitle': 'Complete Cloudflare human verification to enable persistent tunnel',
-        'remote.turnstileVerifying': 'Verifying Cloudflare check…',
-        'remote.turnstileDone': 'Cloudflare verification passed, starting persistent tunnel…',
         'remote.hostId': 'Host ID',
         'remote.rotating': 'Rotating the access key…',
         'remote.running': 'Online',
@@ -1619,12 +1613,6 @@ window.__ModuleLoader__.load({
         'remote.restartTunnel': '重启隧道',
         'remote.closeTunnel': '关闭隧道',
         'remote.closedNotice': '远程隧道已手动关闭，不再跟随 DSH 网关启停。打开顶部滑动开关即可重新启用。',
-        'remote.disclaimerTitle': '持久连接使用声明与防滥用验证',
-        'remote.disclaimerItems': '1. 免责声明：本持久中继为开发者免费提供的公共云中继服务，按现状提供且不承诺 SLA 可用性，作者不对网络中断、延迟或第三方线路故障承担责任。\n2. 性能提示：公共云中继带宽与上游性能受共享资源及跨境网络影响，高峰期可能出现高延迟或抖动，但不会影响常连接状态。\n3. 安全与合规：隧道全程采用端到端加密（E2EE v2），请妥善保管自设连接密码；严禁将本服务用于违法违规用途或高并发流量滥用。',
-        'remote.disclaimerAgree': '我已阅读并同意以上声明及注意事项',
-        'remote.turnstileTitle': '请完成 Cloudflare 人机检测以防滥用',
-        'remote.turnstileVerifying': '正在校验人机验证…',
-        'remote.turnstileDone': '人机验证已通过，正在启用持久隧道…',
         'remote.hostId': '主机 ID',
         'remote.rotating': '正在轮换访问密钥…',
         'remote.running': '在线',
@@ -1926,12 +1914,6 @@ window.__ModuleLoader__.load({
  .bm-remote-status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #6b7280; }
  .bm-remote-status-dot[data-state='online'] { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
  .bm-remote-status-dot[data-state='starting'] { background: #f59e0b; }
- .bm-remote-disclaimer { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px;
-   background: var(--dsw-alias-bg-layer-1, #191920); border: 0.5px solid var(--dsw-alias-border-l2, #2e2e3a); }
- .bm-remote-disclaimer-body { margin: 0; white-space: pre-line; font-size: 12px; line-height: 1.65; color: var(--dsw-alias-label-secondary, #a5a5b0); }
- .bm-remote-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; user-select: none; }
- .bm-remote-turnstile-wrap { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 0.5px solid var(--dsw-alias-border-l2, #2a2a31); }
- .bm-remote-turnstile-frame { width: 100%; height: 128px; border: 0; border-radius: 10px; background: transparent; }
  .bm-remote-addr-row { display: flex; align-items: center; gap: 8px; width: 100%; }
  .bm-remote-addr-row .bm-remote-link { flex: 1; min-width: 0; }
  .bm-remote-pw-inline { display: flex; gap: 8px; align-items: center; }
@@ -13752,8 +13734,6 @@ const DS_THEME_CSS = `
           const [toast, setToast] = useState('')
           const [downloadSource, setDownloadSource] = useState('mirror')
           const [passwordInput, setPasswordInput] = useState('')
-          const [disclaimerChecked, setDisclaimerChecked] = useState(false)
-          const [turnstileNonce, setTurnstileNonce] = useState(0)
           const toastTimer = useRef(null)
 
           const flash = (message) => {
@@ -13824,50 +13804,11 @@ const DS_THEME_CSS = `
             return () => window.removeEventListener('keydown', onKey)
           }, [onClose])
 
-          // 监听 Cloudflare Turnstile iframe 回传的人机验证票据
-          useEffect(() => {
-            const turnstileUrl = (data && data.turnstileUrl) || 'https://mibaot.us.ci/__turnstile'
-            let expectedOrigin = ''
-            try { expectedOrigin = new URL(turnstileUrl).origin } catch {}
-            const onMessage = async (event) => {
-              if (!event || !event.data || event.data.type !== 'dsh-turnstile-result') return
-              if (expectedOrigin && event.origin !== expectedOrigin) return
-              if (!event.data.ok || !event.data.passToken) {
-                setError(String(event.data.error || 'Cloudflare 人机验证未通过，请重试'))
-                return
-              }
-              setError('')
-              setBusy(t('remote.turnstileDone'))
-              try {
-                const res = await hostCommand('remote.confirmPersistent', {
-                  accepted: true,
-                  passToken: event.data.passToken,
-                  exp: event.data.exp,
-                  verifiedAt: event.data.verifiedAt,
-                  autoStart: true,
-                })
-                const next = (res && res.status) || (await hostRequest('remote'))
-                setData(next)
-                syncRemoteError(next)
-                flash(t('remote.modeSwitchedWorker'))
-              } catch (failure) {
-                setError(String(failure && failure.message ? failure.message : failure))
-                setTurnstileNonce((n) => n + 1)
-              } finally {
-                setBusy('')
-              }
-            }
-            window.addEventListener('message', onMessage)
-            return () => window.removeEventListener('message', onMessage)
-          }, [data && data.turnstileUrl])
-
           const hasPassword = Boolean(data && (data.hasPassword || data.connectEnabled))
           const followEnabled = Boolean(data && data.followEnabled !== false && hasPassword)
           const currentMode = inferMode(data)
           const isQuick = currentMode === 'quick'
           const isWorker = !isQuick
-          const persistentVerified = Boolean(data && data.persistentVerified)
-          const needsPersistentGate = Boolean(hasPassword && isWorker && !persistentVerified)
           const needsCloudflared = Boolean(hasPassword && isQuick && data && data.cloudflared && data.cloudflared.needsDownload)
           const qrImage = data && (data.qrDataUrl || data.connectQrDataUrl)
           const qrUrl = (data && (data.qrUrl || data.publicUrl)) || ''
@@ -13875,10 +13816,6 @@ const DS_THEME_CSS = `
           const toggleFollow = async () => {
             if (busy || !hasPassword) return
             const nextEnabled = !(data && data.running ? true : followEnabled)
-            if (nextEnabled && isWorker && !persistentVerified) {
-              setError('请先阅读同意下方《持久连接使用声明》并完成 Cloudflare 人机检测')
-              return
-            }
             setError('')
             setBusy(nextEnabled ? t('remote.starting') : t('remote.stoppedToast'))
             try {
@@ -13906,7 +13843,7 @@ const DS_THEME_CSS = `
               const next = (res && res.status) || (await hostRequest('remote'))
               setData(next)
               syncRemoteError(next)
-              if (!(res && (res.needsCloudflared || res.needsPersistentVerify))) {
+              if (!(res && res.needsCloudflared)) {
                 flash(targetMode === 'quick' ? t('remote.modeSwitchedQuick') : t('remote.modeSwitchedWorker'))
               }
             } catch (failure) {
@@ -13927,8 +13864,8 @@ const DS_THEME_CSS = `
             try {
               let next = await hostCommand('remote.setPassword', { password: value })
               setPasswordInput('')
-              // 首次创建密码后，若当前为临时模式且环境就绪则直接跟随启用；持久模式进入声明+人机验证页
-              if (initialCreate && inferMode(next) === 'quick' && !(next.cloudflared && next.cloudflared.needsDownload)) {
+              // 首次创建密码后，若环境就绪则直接跟随启用，无需再手动点开启
+              if (initialCreate && !(inferMode(next) === 'quick' && next.cloudflared && next.cloudflared.needsDownload)) {
                 const enabledRes = await hostCommand('remote.setEnabled', { enabled: true })
                 if (enabledRes && enabledRes.status) next = enabledRes.status
               }
@@ -13958,10 +13895,6 @@ const DS_THEME_CSS = `
 
           const restartTunnel = async () => {
             if (busy) return
-            if (isWorker && !persistentVerified) {
-              setError('请先同意声明并完成 Cloudflare 人机检测')
-              return
-            }
             setError('')
             setBusy(t('remote.restarting'))
             try {
@@ -14006,14 +13939,6 @@ const DS_THEME_CSS = `
           const statusText = statusState === 'online'
             ? t('remote.healthy')
             : (statusState === 'starting' ? t('remote.tunnelStarting') : t('remote.stopped'))
-
-          const isLightTheme = (() => {
-            try {
-              return document.documentElement.dataset.theme === 'light'
-                || document.body.classList.contains('light')
-            } catch { return false }
-          })()
-          const turnstileSrc = `${(data && data.turnstileUrl) || 'https://mibaot.us.ci/__turnstile'}?theme=${isLightTheme ? 'light' : 'dark'}&r=${turnstileNonce}`
 
           // 1) 未创建密码：强制先设密码才能使用远程模块
           const passwordGatePane = h('div', { className: 'bm-remote-setup' },
@@ -14070,33 +13995,9 @@ const DS_THEME_CSS = `
                 onClick: downloadAndStart,
               }, t('remote.downloadAndStart'))))
 
-          // 3) 持久连接：声明阅读 + Cloudflare Turnstile 人机检测
-          const persistentGatePane = h('div', { className: 'bm-remote-disclaimer' },
-            h('div', { className: 'bm-remote-setup-title' }, t('remote.disclaimerTitle')),
-            h('p', { className: 'bm-remote-disclaimer-body' }, t('remote.disclaimerItems')),
-            h('label', { className: 'bm-remote-check' },
-              h('input', {
-                type: 'checkbox',
-                checked: disclaimerChecked,
-                onChange: (event) => setDisclaimerChecked(Boolean(event.target.checked)),
-                disabled: Boolean(busy),
-              }),
-              h('span', null, t('remote.disclaimerAgree'))),
-            disclaimerChecked
-              ? h('div', { className: 'bm-remote-turnstile-wrap' },
-                h('div', { className: 'bm-remote-hint' }, t('remote.turnstileTitle')),
-                h('iframe', {
-                  className: 'bm-remote-turnstile-frame',
-                  src: turnstileSrc,
-                  title: 'Cloudflare Turnstile',
-                  sandbox: 'allow-scripts allow-same-origin allow-forms allow-popups',
-                }))
-              : null)
-
-          // 4) 主隧道二维码区（两个模式二维码均直接展示，不隐藏、不含密码与 token）
+          // 3) 主隧道二维码区（两个模式二维码均直接展示，不隐藏、不含密码与 token）
           const tunnelMainPane = (() => {
             if (!data) return h('div', { className: 'bm-remote-empty' }, t('remote.starting'))
-            if (needsPersistentGate) return persistentGatePane
             if (needsCloudflared) return quickSetupPane
             if (!followEnabled && !data.running) {
               return h('div', { className: 'bm-remote-empty' }, t('remote.closedNotice'))
@@ -14199,7 +14100,7 @@ const DS_THEME_CSS = `
                 busy ? h('div', { className: 'bm-remote-busy' }, busy) : null,
                 error ? h('div', { className: 'bm-remote-error' }, error) : null),
 
-              hasPassword && !needsPersistentGate && !needsCloudflared
+              hasPassword && !needsCloudflared
                 ? h('div', { className: 'bm-remote-foot' },
                   h('div', { className: 'bm-remote-actions-bar' },
                     toast ? h('span', { className: 'bm-remote-toast', style: { marginRight: 'auto' } }, toast) : null,

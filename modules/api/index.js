@@ -1760,13 +1760,6 @@ export class BotApi {
         enabled: Boolean(payload?.enabled),
         source: stringOr(payload?.source) || undefined,
       })
-      case 'remote.confirmPersistent': return this.remote.confirmPersistent({
-        accepted: Boolean(payload?.accepted),
-        passToken: stringOr(payload?.passToken),
-        exp: Number(payload?.exp || 0) || null,
-        verifiedAt: stringOr(payload?.verifiedAt) || null,
-        autoStart: payload?.autoStart !== false,
-      })
       case 'remote.setMode': return this.remote.setMode({
         mode: stringOr(payload?.mode),
         source: stringOr(payload?.source) || undefined,

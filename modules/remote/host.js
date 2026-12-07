@@ -467,17 +467,8 @@ export class RemoteGateway {
     return (await this.#resolveRemoteMode()) === 'worker'
   }
 
-  #isValidConsentRecord(consent) {
-    if (!consent || typeof consent !== 'object' || consent.accepted !== true) return false
-    if (consent.verified === true) return true
-    if (typeof consent.passToken === 'string' && consent.passToken.trim() !== '') return true
-    if (typeof consent.verifiedAt === 'string' && consent.verifiedAt.trim() !== '') return true
-    return false
-  }
-
   /**
    * 读取并合并 gateway-config.json 与跨重装镜像备份（remote-preferences.json）：
-   * - 任一侧有已通过的 persistentConsent（阅读条款+人机验证）即永久保留，永不丢失；
    * - 模式/开关/网关地址等按 updatedAt 取最新，且主文件缺失时自动从备份自愈回写。
    */
   async #readGatewayConfig() {
@@ -487,14 +478,12 @@ export class RemoteGateway {
     const backup = backupRaw && typeof backupRaw === 'object' ? backupRaw : null
     if (!primary && !backup) return {}
     if (primary && !backup) {
-      // 存量老用户首次升级到带镜像备份的版本：顺手把已有偏好同步备份一份，防止后续卸载重装丢失
       if (this.backupPrefsPath) {
         await atomicWriteFile(this.backupPrefsPath, `${JSON.stringify(primary, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
       }
       return primary
     }
     if (!primary && backup) {
-      // 重装或主配置丢失：自动从镜像备份恢复主配置
       await atomicWriteFile(this.gatewayConfigPath, `${JSON.stringify(backup, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
       return backup
     }
@@ -502,18 +491,12 @@ export class RemoteGateway {
     const bTime = Date.parse(backup.updatedAt || '') || 0
     const newer = bTime > pTime ? backup : primary
     const older = bTime > pTime ? primary : backup
-    const mergedConsent = this.#isValidConsentRecord(newer.persistentConsent)
-      ? newer.persistentConsent
-      : (this.#isValidConsentRecord(older.persistentConsent) ? older.persistentConsent : (newer.persistentConsent ?? older.persistentConsent))
     const merged = {
       ...older,
       ...newer,
-      ...(mergedConsent ? { persistentConsent: mergedConsent } : {}),
     }
-    // 若从备份补回了缺失字段（例如重装后 gateway-config 丢了 persistentConsent 或 mode），自动回写主配置
     const needHealPrimary = (
-      (!this.#isValidConsentRecord(primary.persistentConsent) && this.#isValidConsentRecord(merged.persistentConsent))
-      || (!primary.mode && Boolean(merged.mode))
+      (!primary.mode && Boolean(merged.mode))
       || (typeof primary.enabled !== 'boolean' && typeof merged.enabled === 'boolean')
     )
     if (needHealPrimary) {
@@ -528,14 +511,6 @@ export class RemoteGateway {
       ...prev,
       ...patch,
       updatedAt: new Date().toISOString(),
-    }
-    // 绝不允许普通偏好更新意外抹掉已通过的条款与人机验证记录
-    if (
-      patch
-      && !('persistentConsent' in patch)
-      && this.#isValidConsentRecord(prev.persistentConsent)
-    ) {
-      next.persistentConsent = prev.persistentConsent
     }
     const serialized = `${JSON.stringify(next, null, 2)}\n`
     await atomicWriteFile(this.gatewayConfigPath, serialized, { mode: 0o600 })
@@ -557,14 +532,6 @@ export class RemoteGateway {
     }
   }
 
-  /**
-   * 判定用户是否已阅读条款并通过一次 Cloudflare Turnstile 人机验证。
-   * 一旦通过即在本机永久有效（不再因 30 天 passExp 过期或插件升级/重装而反复弹窗拦截隧道连接）。
-   */
-  #isPersistentVerified(gwCfg) {
-    return this.#isValidConsentRecord(gwCfg?.persistentConsent)
-  }
-
   async #isFollowEnabled(gwCfg = null) {
     const cfg = gwCfg ?? (await this.#readGatewayConfig())
     if (typeof cfg.enabled === 'boolean') return cfg.enabled
@@ -583,65 +550,9 @@ export class RemoteGateway {
     if (!this.#hasConnectPassword()) {
       throw new Error('请先创建远程连接密码后再启用远程访问')
     }
-    const mode = await this.#resolveRemoteMode()
-    const gwCfg = await this.#readGatewayConfig()
-    if (mode === 'worker' && this.hostManaged && !this.#isPersistentVerified(gwCfg)) {
-      return { ok: false, enabled: false, needsPersistentVerify: true, status: await this.status() }
-    }
     await this.#writeGatewayConfig({ enabled: true })
     const st = await this.up({ source, restart: false })
     return { ok: true, enabled: true, status: st }
-  }
-
-  /** 持久模式启用门禁：核验声明勾选 + Cloudflare Turnstile 人机验证票据，通过后落盘并可选自动启用。 */
-  async confirmPersistent({ accepted, passToken, exp = null, verifiedAt = null, autoStart = true } = {}) {
-    if (!accepted) {
-      throw new Error('请先阅读并勾选同意《持久中继服务使用声明》')
-    }
-    const token = String(passToken ?? '').trim()
-    if (!token) {
-      throw new Error('请先完成 Cloudflare 人机检测验证')
-    }
-    const gwUrl = (await this.#effectiveGatewayUrl()) || DEFAULT_GATEWAY_URL
-    // 向中心 Worker 服务端复验 HMAC 票据，防止绕过 Cloudflare Turnstile
-    const verifyRes = await fetch(`${gwUrl}/__turnstile/verify`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ passToken: token }),
-      signal: AbortSignal.timeout(10_000),
-    }).catch((err) => {
-      throw new Error(`无法连接验证服务：${String(err?.message ?? err)}`)
-    })
-    const verifyData = await verifyRes.json().catch(() => null)
-    if (!verifyRes.ok || !verifyData?.verified) {
-      throw new Error('Cloudflare 人机验证票据无效或已过期，请重新点击人机检测')
-    }
-    const consent = {
-      accepted: true,
-      verified: true,
-      passToken: token,
-      passExp: Number(exp) > Date.now() ? Number(exp) : Date.now() + 30 * 86_400_000,
-      verifiedAt: verifiedAt || new Date().toISOString(),
-    }
-    await this.#writeGatewayConfig({
-      mode: 'worker',
-      gatewayUrl: gwUrl,
-      persistentConsent: consent,
-      ...(autoStart && this.#hasConnectPassword() ? { enabled: true } : {}),
-    })
-    // 确保 config.json 处于无 cloudflared 模式
-    await this.#ensureDefaultConfig().catch(() => {})
-    const cfg = (await readJson(this.configPath)) || {}
-    const nextCfg = {
-      ...cfg,
-      public: { ...(cfg.public || {}), mode: 'none', hostname: null, tunnelToken: null, refreshCommand: null },
-    }
-    await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
-    if (autoStart && this.#hasConnectPassword()) {
-      const st = await this.up({ restart: true })
-      return { ok: true, verified: true, status: st }
-    }
-    return { ok: true, verified: true, status: await this.status() }
   }
 
   /** 切换远程模式：'quick'（临时连接，自建 CF 临时隧道）或 'worker'（持久连接，云端中继固定隧道）。 */
@@ -699,13 +610,11 @@ export class RemoteGateway {
       },
     }
     await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 })
-    // 持久模式必须先同意声明 + 通过 Cloudflare 人机检测（宿主托管模式下生效）
-    if (this.hostManaged && (!hasPassword || !followEnabled || !this.#isPersistentVerified(prevGwCfg))) {
+    if (this.hostManaged && (!hasPassword || !followEnabled)) {
       await this.down({ keepFollowState: true }).catch(() => {})
       return {
         ok: true,
         mode: 'worker',
-        needsPersistentVerify: !this.#isPersistentVerified(prevGwCfg),
         status: await this.status(),
       }
     }
@@ -1165,10 +1074,6 @@ export class RemoteGateway {
       return false
     }
     const mode = await this.#resolveRemoteMode()
-    if (mode === 'worker' && this.hostManaged && !this.#isPersistentVerified(gwCfg)) {
-      this.logger?.info?.('botmode: remote persistent auto-start skipped (awaiting declaration & Turnstile verification)')
-      return false
-    }
     if (mode === 'quick') {
       const cf = await this.detectCloudflared()
       if (cf.needsDownload) {
@@ -1390,8 +1295,6 @@ export class RemoteGateway {
     const gwCfg = await this.#readGatewayConfig()
     const followEnabled = await this.#isFollowEnabled(gwCfg)
     const hasPassword = this.#hasConnectPassword()
-    const persistentVerified = this.#isPersistentVerified(gwCfg)
-    const turnstileUrl = `${(configuredGatewayUrl || DEFAULT_GATEWAY_URL).replace(/\/+$/u, '')}/__turnstile`
 
     // 分支 A：长期使用模式（中心化 Cloudflare Workers 固定中转）
     // 无论是否已生成 gateway-identity，都严格走此分支，绝不落入分支 B 把旧的 trycloudflare.com 临时隧道地址泄露到长期模式
@@ -1451,8 +1354,6 @@ export class RemoteGateway {
         hostManaged: this.hostManaged,
         followEnabled,
         hasPassword,
-        persistentVerified,
-        turnstileUrl,
         running,
         healthy: ready,
         localHealthy,
@@ -1535,8 +1436,6 @@ export class RemoteGateway {
       hostManaged: this.hostManaged,
       followEnabled,
       hasPassword,
-      persistentVerified,
-      turnstileUrl,
       running,
       healthy: health,
       localHealthy,
@@ -1650,11 +1549,6 @@ export class RemoteGateway {
     if (this.hostManaged) {
       if (!this.#hasConnectPassword()) {
         return { ...(await this.status()), started: false, needsPassword: true, error: '请先创建远程连接密码' }
-      }
-      const useWorkerCheck = await this.#usesWorkerRelay()
-      const gwCfgCheck = await this.#readGatewayConfig()
-      if (useWorkerCheck && !this.#isPersistentVerified(gwCfgCheck)) {
-        return { ...(await this.status()), started: false, needsPersistentVerify: true, error: '启用持久连接前请先同意声明并完成 Cloudflare 人机验证' }
       }
       await this.#writeGatewayConfig({ enabled: true })
     }

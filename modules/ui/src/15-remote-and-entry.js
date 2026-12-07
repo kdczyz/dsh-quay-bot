@@ -17,8 +17,6 @@
           const [toast, setToast] = useState('')
           const [downloadSource, setDownloadSource] = useState('mirror')
           const [passwordInput, setPasswordInput] = useState('')
-          const [disclaimerChecked, setDisclaimerChecked] = useState(false)
-          const [turnstileNonce, setTurnstileNonce] = useState(0)
           const toastTimer = useRef(null)
 
           const flash = (message) => {
@@ -89,50 +87,11 @@
             return () => window.removeEventListener('keydown', onKey)
           }, [onClose])
 
-          // 监听 Cloudflare Turnstile iframe 回传的人机验证票据
-          useEffect(() => {
-            const turnstileUrl = (data && data.turnstileUrl) || 'https://mibaot.us.ci/__turnstile'
-            let expectedOrigin = ''
-            try { expectedOrigin = new URL(turnstileUrl).origin } catch {}
-            const onMessage = async (event) => {
-              if (!event || !event.data || event.data.type !== 'dsh-turnstile-result') return
-              if (expectedOrigin && event.origin !== expectedOrigin) return
-              if (!event.data.ok || !event.data.passToken) {
-                setError(String(event.data.error || 'Cloudflare 人机验证未通过，请重试'))
-                return
-              }
-              setError('')
-              setBusy(t('remote.turnstileDone'))
-              try {
-                const res = await hostCommand('remote.confirmPersistent', {
-                  accepted: true,
-                  passToken: event.data.passToken,
-                  exp: event.data.exp,
-                  verifiedAt: event.data.verifiedAt,
-                  autoStart: true,
-                })
-                const next = (res && res.status) || (await hostRequest('remote'))
-                setData(next)
-                syncRemoteError(next)
-                flash(t('remote.modeSwitchedWorker'))
-              } catch (failure) {
-                setError(String(failure && failure.message ? failure.message : failure))
-                setTurnstileNonce((n) => n + 1)
-              } finally {
-                setBusy('')
-              }
-            }
-            window.addEventListener('message', onMessage)
-            return () => window.removeEventListener('message', onMessage)
-          }, [data && data.turnstileUrl])
-
           const hasPassword = Boolean(data && (data.hasPassword || data.connectEnabled))
           const followEnabled = Boolean(data && data.followEnabled !== false && hasPassword)
           const currentMode = inferMode(data)
           const isQuick = currentMode === 'quick'
           const isWorker = !isQuick
-          const persistentVerified = Boolean(data && data.persistentVerified)
-          const needsPersistentGate = Boolean(hasPassword && isWorker && !persistentVerified)
           const needsCloudflared = Boolean(hasPassword && isQuick && data && data.cloudflared && data.cloudflared.needsDownload)
           const qrImage = data && (data.qrDataUrl || data.connectQrDataUrl)
           const qrUrl = (data && (data.qrUrl || data.publicUrl)) || ''
@@ -140,10 +99,6 @@
           const toggleFollow = async () => {
             if (busy || !hasPassword) return
             const nextEnabled = !(data && data.running ? true : followEnabled)
-            if (nextEnabled && isWorker && !persistentVerified) {
-              setError('请先阅读同意下方《持久连接使用声明》并完成 Cloudflare 人机检测')
-              return
-            }
             setError('')
             setBusy(nextEnabled ? t('remote.starting') : t('remote.stoppedToast'))
             try {
@@ -171,7 +126,7 @@
               const next = (res && res.status) || (await hostRequest('remote'))
               setData(next)
               syncRemoteError(next)
-              if (!(res && (res.needsCloudflared || res.needsPersistentVerify))) {
+              if (!(res && res.needsCloudflared)) {
                 flash(targetMode === 'quick' ? t('remote.modeSwitchedQuick') : t('remote.modeSwitchedWorker'))
               }
             } catch (failure) {
@@ -192,8 +147,8 @@
             try {
               let next = await hostCommand('remote.setPassword', { password: value })
               setPasswordInput('')
-              // 首次创建密码后，若当前为临时模式且环境就绪则直接跟随启用；持久模式进入声明+人机验证页
-              if (initialCreate && inferMode(next) === 'quick' && !(next.cloudflared && next.cloudflared.needsDownload)) {
+              // 首次创建密码后，若环境就绪则直接跟随启用，无需再手动点开启
+              if (initialCreate && !(inferMode(next) === 'quick' && next.cloudflared && next.cloudflared.needsDownload)) {
                 const enabledRes = await hostCommand('remote.setEnabled', { enabled: true })
                 if (enabledRes && enabledRes.status) next = enabledRes.status
               }
@@ -223,10 +178,6 @@
 
           const restartTunnel = async () => {
             if (busy) return
-            if (isWorker && !persistentVerified) {
-              setError('请先同意声明并完成 Cloudflare 人机检测')
-              return
-            }
             setError('')
             setBusy(t('remote.restarting'))
             try {
@@ -271,14 +222,6 @@
           const statusText = statusState === 'online'
             ? t('remote.healthy')
             : (statusState === 'starting' ? t('remote.tunnelStarting') : t('remote.stopped'))
-
-          const isLightTheme = (() => {
-            try {
-              return document.documentElement.dataset.theme === 'light'
-                || document.body.classList.contains('light')
-            } catch { return false }
-          })()
-          const turnstileSrc = `${(data && data.turnstileUrl) || 'https://mibaot.us.ci/__turnstile'}?theme=${isLightTheme ? 'light' : 'dark'}&r=${turnstileNonce}`
 
           // 1) 未创建密码：强制先设密码才能使用远程模块
           const passwordGatePane = h('div', { className: 'bm-remote-setup' },
@@ -335,33 +278,9 @@
                 onClick: downloadAndStart,
               }, t('remote.downloadAndStart'))))
 
-          // 3) 持久连接：声明阅读 + Cloudflare Turnstile 人机检测
-          const persistentGatePane = h('div', { className: 'bm-remote-disclaimer' },
-            h('div', { className: 'bm-remote-setup-title' }, t('remote.disclaimerTitle')),
-            h('p', { className: 'bm-remote-disclaimer-body' }, t('remote.disclaimerItems')),
-            h('label', { className: 'bm-remote-check' },
-              h('input', {
-                type: 'checkbox',
-                checked: disclaimerChecked,
-                onChange: (event) => setDisclaimerChecked(Boolean(event.target.checked)),
-                disabled: Boolean(busy),
-              }),
-              h('span', null, t('remote.disclaimerAgree'))),
-            disclaimerChecked
-              ? h('div', { className: 'bm-remote-turnstile-wrap' },
-                h('div', { className: 'bm-remote-hint' }, t('remote.turnstileTitle')),
-                h('iframe', {
-                  className: 'bm-remote-turnstile-frame',
-                  src: turnstileSrc,
-                  title: 'Cloudflare Turnstile',
-                  sandbox: 'allow-scripts allow-same-origin allow-forms allow-popups',
-                }))
-              : null)
-
-          // 4) 主隧道二维码区（两个模式二维码均直接展示，不隐藏、不含密码与 token）
+          // 3) 主隧道二维码区（两个模式二维码均直接展示，不隐藏、不含密码与 token）
           const tunnelMainPane = (() => {
             if (!data) return h('div', { className: 'bm-remote-empty' }, t('remote.starting'))
-            if (needsPersistentGate) return persistentGatePane
             if (needsCloudflared) return quickSetupPane
             if (!followEnabled && !data.running) {
               return h('div', { className: 'bm-remote-empty' }, t('remote.closedNotice'))
@@ -464,7 +383,7 @@
                 busy ? h('div', { className: 'bm-remote-busy' }, busy) : null,
                 error ? h('div', { className: 'bm-remote-error' }, error) : null),
 
-              hasPassword && !needsPersistentGate && !needsCloudflared
+              hasPassword && !needsCloudflared
                 ? h('div', { className: 'bm-remote-foot' },
                   h('div', { className: 'bm-remote-actions-bar' },
                     toast ? h('span', { className: 'bm-remote-toast', style: { marginRight: 'auto' } }, toast) : null,

@@ -251,14 +251,6 @@ test('hostManaged 生命周期：强制先设密码、零 token/密码分发、�
     assert.equal(reEnabled.status.running, true)
     assert.equal(reEnabled.status.followEnabled, true)
 
-    // 9) 持久模式未做声明+人机检测时：setMode('worker') 与 up() 必须拦截并返回 needsPersistentVerify
-    const swRes = await gw.setMode({ mode: 'worker' })
-    assert.equal(swRes.needsPersistentVerify, true)
-    assert.equal(swRes.status.running, false)
-    const upPersistentBlocked = await gw.up()
-    assert.equal(upPersistentBlocked.started, false)
-    assert.equal(upPersistentBlocked.needsPersistentVerify, true)
-
     await gw.dispose()
   } finally {
     rmSync(home, { recursive: true, force: true })
@@ -266,60 +258,7 @@ test('hostManaged 生命周期：强制先设密码、零 token/密码分发、�
   }
 })
 
-test('Cloudflare Worker Turnstile 端点：/__turnstile 输出检测页，/__turnstile/verify 拒绝伪造票据并核验合法 HMAC 票据', async () => {
-  const env = {
-    TURNSTILE_SITEKEY: '0x4AAAAAAA-unit-test-sitekey-000',
-    TURNSTILE_SECRET: 'unit-test-turnstile-secret-0123456789',
-  }
-  const pageRes = await workerDefault.fetch(new Request('https://mibaot.us.ci/__turnstile?theme=dark'), env)
-  assert.equal(pageRes.status, 200)
-  const html = await pageRes.text()
-  assert.ok(html.includes('cf-turnstile'))
-  assert.ok(html.includes('0x4AAAAAAA-unit-test-sitekey-000'))
-  assert.ok(html.includes('dsh-turnstile-result'))
-
-  // 缺参数 → 400
-  const emptyRes = await workerDefault.fetch(new Request('https://mibaot.us.ci/__turnstile/verify', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({}),
-  }), env)
-  assert.equal(emptyRes.status, 400)
-
-  // 伪造 passToken → 403
-  const forgedRes = await workerDefault.fetch(new Request('https://mibaot.us.ci/__turnstile/verify', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ passToken: 'forged.signature' }),
-  }), env)
-  assert.equal(forgedRes.status, 403)
-  assert.equal((await forgedRes.json()).verified, false)
-
-  // 使用合法 TURNSTILE_SECRET 签发一张未过期票据 → 200 verified: true
-  const exp = Date.now() + 60_000
-  const hmacKey = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(env.TURNSTILE_SECRET),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  )
-  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', hmacKey, new TextEncoder().encode(`dsh-turnstile-pass:v1:${exp}`)))
-  const sigHex = [...sig].map((b) => b.toString(16).padStart(2, '0')).join('')
-  const validPassToken = `v1.${exp}.${sigHex}`
-
-  const validRes = await workerDefault.fetch(new Request('https://mibaot.us.ci/__turnstile/verify', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ passToken: validPassToken }),
-  }), env)
-  assert.equal(validRes.status, 200)
-  const validBody = await validRes.json()
-  assert.equal(validBody.ok, true)
-  assert.equal(validBody.verified, true)
-})
-
-test('升级/重装插件保持旧偏好（临时/持久模式、已阅读条款与人机验证永久免重验）且跨进程绝不误杀宿主', async () => {
+test('升级/重装插件保持旧偏好（临时/持久模式、无需验证直连）且跨进程绝不误杀宿主', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-upgrade-prefs-'))
   const remoteHome = join(root, 'remote-home')
   const backupPrefsPath = join(root, 'botmode', 'remote-preferences.json')
@@ -328,19 +267,12 @@ test('升级/重装插件保持旧偏好（临时/持久模式、已阅读条款
     const cp = new ConnectPassword({ stateDir: join(remoteHome, 'state') })
     cp.set('keep-my-pass-2026')
 
-    // 1) 模拟老用户：曾经启用过持久模式并完成条款同意 + 人机验证（即便 passExp 已过 30 天）
-    const expiredExp = Date.now() - 86_400_000
+    // 1) 持久模式免验证直接可用
     writeFileSync(join(remoteHome, 'state', 'gateway-config.json'), JSON.stringify({
       mode: 'worker',
       enabled: true,
       gatewayUrl: 'https://mibaot.us.ci',
       updatedAt: new Date().toISOString(),
-      persistentConsent: {
-        accepted: true,
-        passToken: 'v1.old-verified-token.sig',
-        passExp: expiredExp,
-        verifiedAt: '2026-10-01T00:00:00.000Z',
-      },
     }, null, 2))
     writeFileSync(join(remoteHome, 'state', 'gateway-identity.json'), JSON.stringify({
       hostId: 'h1234567890abcdef',
@@ -352,40 +284,33 @@ test('升级/重装插件保持旧偏好（临时/持久模式、已阅读条款
     const st1 = await gw1.status({ qr: false })
     assert.equal(st1.mode, 'worker')
     assert.equal(st1.followEnabled, true)
-    assert.equal(st1.persistentVerified, true, '已验证过的用户即使超过 30 天也不得要求反复验证')
+    assert.equal(st1.turnstileUrl, undefined)
 
-    // 2) gatewaySetUrl 不得抹掉已通过的 persistentConsent 与 enabled
+    // 2) gatewaySetUrl 不得抹掉 enabled
     await gw1.gatewaySetUrl({ gatewayUrl: 'https://mibaot.us.ci' })
     const stAfterUrl = await gw1.status({ qr: false })
-    assert.equal(stAfterUrl.persistentVerified, true)
     assert.equal(stAfterUrl.followEnabled, true)
 
-    // 3) 模拟插件卸载/重装时主配置文件 gateway-config.json 被清空：新实例应自动从镜像备份恢复偏好与验证状态
+    // 3) 模拟插件卸载/重装时主配置文件 gateway-config.json 被清空：新实例应自动从镜像备份恢复偏好
     rmSync(join(remoteHome, 'state', 'gateway-config.json'), { force: true })
     const gwReinstalled = new RemoteGateway({ home: remoteHome, backupPrefsPath, hostManaged: true, logger: silentLogger })
     const stReinstalled = await gwReinstalled.status({ qr: false })
     assert.equal(stReinstalled.mode, 'worker', '重装后必须保留持久隧道偏好')
     assert.equal(stReinstalled.followEnabled, true, '重装后必须保留开启状态')
-    assert.equal(stReinstalled.persistentVerified, true, '重装后无需反复阅读条款与人机验证')
 
-    // 4) 用户切换到临时隧道（quick）后（先暂停跟随避免单测触发外网 cloudflared），即使残留有 gateway-identity.json，
-    //    升级/重装后也必须保持 quick 且不丢持久验证记录
+    // 4) 用户切换到临时隧道（quick）后，升级/重装后依然保持 quick
     await gwReinstalled.setEnabled({ enabled: false })
     await gwReinstalled.setMode({ mode: 'quick' })
     const gwAfterUpgradeQuick = new RemoteGateway({ home: remoteHome, backupPrefsPath, hostManaged: true, logger: silentLogger })
     const stQuick = await gwAfterUpgradeQuick.status({ qr: false })
     assert.equal(stQuick.mode, 'quick', '切换为临时隧道后升级必须保持临时隧道偏好')
-    assert.equal(stQuick.persistentVerified, true, '切去临时隧道再切回持久隧道时也无需反复验证')
 
-    // 若重装后 gateway-config.json 丢了，但备份里记着 quick，依然恢复 quick 而非被 gateway-identity 拉回 worker
     rmSync(join(remoteHome, 'state', 'gateway-config.json'), { force: true })
     const gwReinstallQuick = new RemoteGateway({ home: remoteHome, backupPrefsPath, hostManaged: true, logger: silentLogger })
     const stReinstallQuick = await gwReinstallQuick.status({ qr: false })
     assert.equal(stReinstallQuick.mode, 'quick')
-    assert.equal(stReinstallQuick.persistentVerified, true)
 
-    // 5) 跨进程宿主保护：模拟另一个存活的 DSH 宿主进程写入了 inProcess=true 的 runtime.json
-    //    另一实例执行 dispose() 时，绝不得删除该 runtime.json 或杀死对方宿主进程
+    // 5) 跨进程宿主保护：非本进程持有的 runtime.json 在 dispose() 时绝不可被误删
     const fakeHostRuntime = {
       pid: 99999999,
       inProcess: true,

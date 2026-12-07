@@ -102,12 +102,6 @@
  .bm-remote-status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #6b7280; }
  .bm-remote-status-dot[data-state='online'] { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
  .bm-remote-status-dot[data-state='starting'] { background: #f59e0b; }
- .bm-remote-disclaimer { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px;
-   background: var(--dsw-alias-bg-layer-1, #191920); border: 0.5px solid var(--dsw-alias-border-l2, #2e2e3a); }
- .bm-remote-disclaimer-body { margin: 0; white-space: pre-line; font-size: 12px; line-height: 1.65; color: var(--dsw-alias-label-secondary, #a5a5b0); }
- .bm-remote-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; user-select: none; }
- .bm-remote-turnstile-wrap { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 0.5px solid var(--dsw-alias-border-l2, #2a2a31); }
- .bm-remote-turnstile-frame { width: 100%; height: 128px; border: 0; border-radius: 10px; background: transparent; }
  .bm-remote-addr-row { display: flex; align-items: center; gap: 8px; width: 100%; }
  .bm-remote-addr-row .bm-remote-link { flex: 1; min-width: 0; }
  .bm-remote-pw-inline { display: flex; gap: 8px; align-items: center; }

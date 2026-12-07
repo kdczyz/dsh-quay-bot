@@ -374,6 +374,7 @@ export class BotApi {
       sendJson(res, rejection, { ok: false, error: rejection === 401 ? 'sign-in required' : 'request refused' })
       return
     }
+    void this.remote?.recordUpstreamHintFromRequest?.(req)
     if (!url.pathname.startsWith(PREFIX)) {
       sendJson(res, 404, { ok: false, error: 'not found' })
       return
@@ -1764,6 +1765,25 @@ export class BotApi {
         mode: stringOr(payload?.mode),
         source: stringOr(payload?.source) || undefined,
       })
+      case 'remote.setChannel': return this.remote.setGatewayChannel({
+        channel: stringOr(payload?.channel),
+      })
+      case 'remote.hubLogin': return this.remote.hubLogin({
+        email: stringOr(payload?.email),
+        hostId: stringOr(payload?.hostId),
+        slug: stringOr(payload?.slug),
+        secret: stringOr(payload?.secret || payload?.agentSecret),
+        password: stringOr(payload?.password),
+        gatewayUrl: stringOr(payload?.gatewayUrl) || undefined,
+        publicUrl: stringOr(payload?.publicUrl) || undefined,
+      })
+      case 'remote.hubLogout': return this.remote.hubLogout()
+      case 'remote.pairCode': return this.remote.issuePairingCode({
+        label: stringOr(payload?.label),
+        ttlSeconds: Number(payload?.ttlSeconds || 300),
+      })
+      case 'remote.credentials': return this.remote.listCredentials()
+      case 'remote.revokeCredential': return this.remote.revokeCredential(stringOr(payload?.credId))
       case 'remote.gatewayReset': return this.remote.gatewayReset()
       case 'remote.gatewaySetUrl': return this.remote.gatewaySetUrl({ gatewayUrl: stringOr(payload?.gatewayUrl) })
       case 'remote.setE2eStrict': return this.remote.setE2eStrict({ strict: Boolean(payload?.strict) })

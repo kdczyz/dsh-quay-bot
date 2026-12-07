@@ -26,7 +26,6 @@ import { ConnectPassword } from '../src/password.mjs'
 import { SessionStore } from '../src/sessions.mjs'
 import { Upstream } from '../src/upstream.mjs'
 import { createEdge } from '../src/proxy.mjs'
-import { DshHub } from '../src/gateway-worker.js'
 import { connectWebSocket } from '../src/ws.mjs'
 import { b64u, unb64u, writeJsonAtomic } from '../src/util.mjs'
 import { clientKeyPair, startFakeUpstream, tempHome } from './helpers.mjs'
@@ -91,7 +90,7 @@ async function bindV2({ base, psk = null, password = null, overrideTunnelId = nu
   const hsRes = await fetch(`${base}/__dsh/handshake`)
   assert.equal(hsRes.status, 200)
   const challenge = await hsRes.json()
-  assert.equal(challenge.protoMax, 2)
+  assert.ok(challenge.protoMax >= 2)
   assert.ok(typeof challenge.tunnelId === 'string' && challenge.tunnelId.length >= 8)
 
   const tunnelId = overrideTunnelId ?? challenge.tunnelId
@@ -403,55 +402,6 @@ test('严格零知识模式：本机 relay 拦截全部明文通道，同时放�
   }
 })
 
-test('中心 Cloudflare Worker DO 边缘严格零知识模式：拦截明文业务路径并校验 hostId 隔离', async () => {
-  const sentToAgent = []
-  let attachment = { role: 'agent', hostId: 'hdddddddddddddddd', protoVer: 2, e2eMode: 'strict' }
-  const fakeAgentWs = {
-    deserializeAttachment: () => attachment,
-    serializeAttachment: (next) => { attachment = next },
-    send: (msg) => sentToAgent.push(msg),
-    close: () => {},
-  }
-  const fakeState = {
-    storage: new Map(),
-    getWebSockets: (tag) => (tag === 'agent' ? [fakeAgentWs] : []),
-  }
-  const hub = new DshHub(fakeState)
-
-  const makeReq = (path, extraHeaders = {}) => new Request(`https://hdddddddddddddddd.mibaot.us.ci${path}`, {
-    headers: {
-      'x-dsh-internal-host-id': 'hdddddddddddddddd',
-      'x-dsh-internal-strip-prefix': '0',
-      'x-dsh-internal-set-cookie': '0',
-      ...extraHeaders,
-    },
-  })
-
-  // 严格模式下边缘直接拦截明文业务路径（甚至不发给 agent！）
-  for (const blockedPath of ['/__dsh/connect', '/?token=abc', '/api/remote.mux', '/botmode/api/state', '/gw/healthz']) {
-    const res = await hub.fetch(makeReq(blockedPath))
-    assert.equal(res.status, 403, `expected 403 for ${blockedPath}`)
-    assert.equal((await res.json()).error, 'e2e_strict_required')
-  }
-  // 严格模式下非 /__dsh/ws 的 WS 升级在边缘直接拦截
-  const blockedWs = await hub.fetch(makeReq('/api/remote.mux', { upgrade: 'websocket' }))
-  assert.equal(blockedWs.status, 403)
-  assert.equal((await blockedWs.json()).error, 'e2e_strict_required')
-  assert.equal(sentToAgent.length, 0)
-
-  // 跨主机路由防御：x-dsh-internal-host-id 与 agent attachment.hostId 不一致时直接 403
-  const crossHostReq = new Request('https://heeeeeeeeeeeeeeee.mibaot.us.ci/__dsh/health', {
-    headers: { 'x-dsh-internal-host-id': 'heeeeeeeeeeeeeeee' },
-  })
-  const crossRes = await hub.fetch(crossHostReq)
-  assert.equal(crossRes.status, 403)
-  assert.equal((await crossRes.json()).error, 'host_isolation_mismatch')
-
-  // agent 动态推送关闭严格模式策略
-  await hub.webSocketMessage(fakeAgentWs, JSON.stringify({ type: 'agent-policy', e2eStrict: false }))
-  assert.equal(attachment.e2eMode, 'optional')
-})
-
 test('E2EE 内层先压缩后加密：HTTP 120KB JSON 与 WS 20KB 文本在密文层前极速 gzip 压缩 >90%', async () => {
   const fake = await startFakeUpstream()
   const gw = await createIsolatedRelay({ fake, hostId: 'h1234567890abcdef', strict: true, password: 'compress-pw' })
@@ -542,67 +492,4 @@ test('E2EE 内层先压缩后加密：HTTP 120KB JSON 与 WS 20KB 文本在密�
     await gw.close()
     await fake.close()
   }
-})
-
-test('中心 Cloudflare Worker DO 双泳道分离：实时控制走 rt 快车道，大载荷走 bulk 数据车道并支持热备回退', async () => {
-  const rtSent = []
-  const bulkSent = []
-  const rtSock = {
-    deserializeAttachment: () => ({ role: 'agent', hostId: 'h5555555555555555', lane: 'rt', protoVer: 2, e2eMode: 'optional' }),
-    serializeAttachment: () => {},
-    send: (msg) => rtSent.push(msg),
-    close: () => {},
-  }
-  const bulkSock = {
-    deserializeAttachment: () => ({ role: 'agent', hostId: 'h5555555555555555', lane: 'bulk', protoVer: 2, e2eMode: 'optional' }),
-    serializeAttachment: () => {},
-    send: (msg) => bulkSent.push(msg),
-    close: () => {},
-  }
-  let bulkAlive = true
-  const fakeState = {
-    storage: new Map(),
-    getWebSockets: (tag) => {
-      if (tag === 'agent:rt') return [rtSock]
-      if (tag === 'agent:bulk') return bulkAlive ? [bulkSock] : []
-      if (tag === 'agent:default') return []
-      if (tag === 'agent') return bulkAlive ? [rtSock, bulkSock] : [rtSock]
-      return []
-    },
-  }
-  const hub = new DshHub(fakeState)
-  const mk = (path) => new Request(`https://h5555555555555555.mibaot.us.ci${path}`, {
-    headers: { 'x-dsh-internal-host-id': 'h5555555555555555' },
-  })
-
-  // 1) 控制面 /__dsh/handshake 走 rt 快车道
-  const p1 = hub.fetch(mk('/__dsh/handshake'))
-  await new Promise((r) => setTimeout(r, 10))
-  assert.equal(rtSent.length, 1, 'handshake must route to rt lane')
-  assert.equal(bulkSent.length, 0)
-
-  // 2) 数据面 /__dsh/e2e 走 bulk 数据车道（与 rt 完全隔离）
-  const p2 = hub.fetch(new Request('https://h5555555555555555.mibaot.us.ci/__dsh/e2e', {
-    method: 'POST',
-    headers: { 'x-dsh-internal-host-id': 'h5555555555555555' },
-    body: new Uint8Array([1, 2, 3, 4]),
-  }))
-  await new Promise((r) => setTimeout(r, 10))
-  assert.equal(bulkSent.length, 1, 'e2e bulk request must route to bulk lane')
-  assert.equal(rtSent.length, 1)
-
-  // 3) bulk 泳道断开时，/__dsh/e2e 自动无缝回退到 rt 泳道热备
-  bulkAlive = false
-  const p3 = hub.fetch(new Request('https://h5555555555555555.mibaot.us.ci/__dsh/e2e', {
-    method: 'POST',
-    headers: { 'x-dsh-internal-host-id': 'h5555555555555555' },
-    body: new Uint8Array([5, 6, 7, 8]),
-  }))
-  await new Promise((r) => setTimeout(r, 10))
-  assert.equal(rtSent.length, 2, 'when bulk lane is offline, traffic must fail over to rt lane')
-
-  // 清理 pending timers
-  await hub.webSocketClose(rtSock, 1000, 'cleanup')
-  await hub.webSocketClose(bulkSock, 1000, 'cleanup')
-  await Promise.all([p1, p2, p3])
 })

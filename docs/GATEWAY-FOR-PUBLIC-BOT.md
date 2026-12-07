@@ -1,7 +1,7 @@
 # 网关连接接口声明（供 public-bot 对接）
 
 > 本文只描述 dsh-quay-bot 已有的**网关连接事实**，供另一个客户端（public-bot）对接。
-> 占位符：`HOST` = DSH Web 主机（含端口，如 `10.0.0.140:3080`），`TOKEN` = 启动/配对令牌，`APP_TOKEN` = App 专用令牌，`TUNNEL` = Cloudflare 隧道域名。
+> 占位符：`HOST` = DSH Web 主机（含端口，如 `127.0.0.1:3080`），`TOKEN` = 启动/配对令牌，`APP_TOKEN` = App 专用令牌，`TUNNEL` = Cloudflare 隧道域名。
 
 ## 0. 结论先行
 

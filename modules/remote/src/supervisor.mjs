@@ -13,6 +13,7 @@ import { SessionStore } from './sessions.mjs'
 import { Upstream } from './upstream.mjs'
 import { createEdge } from './proxy.mjs'
 import { ConnectPassword } from './password.mjs'
+import { CredentialStore } from './credentials.mjs'
 import { Tunnel } from './tunnel.mjs'
 import { ensureDir, httpRequest, readJson, writeJsonAtomic } from './util.mjs'
 
@@ -49,7 +50,12 @@ export async function startSupervisor({ config, logger, registerSignals = true }
     logger,
   })
 
-  const edge = createEdge({ config, keys, sessions, upstream, logger, connectPassword })
+  const credentials = new CredentialStore({
+    stateDir: config.stateDir,
+    logger,
+  })
+
+  const edge = createEdge({ config, keys, sessions, upstream, logger, connectPassword, credentials })
   const address = await edge.listen()
   logger.info('relay listening', { address: `${address.address}:${String(address.port)}` })
 
@@ -121,10 +127,11 @@ export async function startSupervisor({ config, logger, registerSignals = true }
     const currentTunnelId = keys.tunnelId
     if (prevTunnelId && currentTunnelId !== prevTunnelId) {
       const revoked = edge.revokeE2eSessions?.({ tunnelId: prevTunnelId, reason: 'tunnel rotated' }) ?? 0
+      const revokedCreds = credentials.revokeByTunnel(prevTunnelId)
       runtime.tunnelId = currentTunnelId
       runtime.fingerprint = keys.fingerprint()
       persist()
-      logger.info('tunnel identity changed', { prevTunnelId, currentTunnelId, revokedSessions: revoked })
+      logger.info('tunnel identity changed', { prevTunnelId, currentTunnelId, revokedSessions: revoked, revokedCreds })
     }
     // 监听 config.json 中 e2e.strict 热切换（1.5s 内即刻生效，无需重启 relay）
     const cfgPath = config.configPath || join(config.home, 'config.json')

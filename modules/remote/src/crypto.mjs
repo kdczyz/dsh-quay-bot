@@ -22,6 +22,7 @@ import { b64u, sha256, unb64u } from './util.mjs'
 
 export const PROTO_VERSION = 1
 export const PROTO_VERSION_V2 = 2
+export const PROTO_VERSION_V3 = 3
 export const FRAME_VERSION = 1
 export const FRAME_DATA = 1
 export const FRAME_CONTROL = 2
@@ -35,8 +36,33 @@ export const PASSWORD_KDF_ITERATIONS = 100_000
 const BIND_CONTEXT = 'dsh-remote/v1/bind'
 const BIND_CONTEXT_V2 = 'dsh-remote/v2/bind'
 const BIND_CONTEXT_V2_PW = 'dsh-remote/v2/bind-pw'
+const AUTH_CONTEXT_V3 = 'dsh-remote/v3/auth'
 const KEY_INFO_PREFIX = 'dsh-remote/v1/keys'
 const KEY_INFO_PREFIX_V2 = 'dsh-remote/v2/keys'
+
+/**
+ * 构造 E2EE v3 非对称设备凭证签名原文：
+ *   "dsh-remote/v3/auth" || 0x00 || nonceBytes || 0x00 || tunnelId || 0x00 || ts || 0x00 || cpk || 0x00 || spk
+ *
+ * 将一次性随机 nonce、隧道 ID、时间戳、客户端临时 ECDH 公钥与服务端长期公钥强绑定进 ECDSA 签名，
+ * 彻底防重放、防跨隧道混用、防中间人替换临时 ECDH 公钥。
+ */
+export function v3AuthTranscript({ nonce, tunnelId, ts, cpk, spk }) {
+  const nonceBytes = Buffer.isBuffer(nonce) ? nonce : unb64u(String(nonce ?? ''))
+  return Buffer.concat([
+    Buffer.from(AUTH_CONTEXT_V3, 'utf8'),
+    Buffer.from([0]),
+    nonceBytes,
+    Buffer.from([0]),
+    Buffer.from(String(tunnelId ?? ''), 'utf8'),
+    Buffer.from([0]),
+    Buffer.from(String(ts ?? ''), 'utf8'),
+    Buffer.from([0]),
+    Buffer.from(String(cpk ?? ''), 'utf8'),
+    Buffer.from([0]),
+    Buffer.from(String(spk ?? ''), 'utf8'),
+  ])
+}
 
 /** 每个隧道独立的口令派生盐值：确保不同网关即使设相同密码也派生出完全不同的密钥。 */
 export function passwordKdfSalt(tunnelId) {

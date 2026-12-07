@@ -22,6 +22,7 @@ import {
   FrameDecoder,
   PASSWORD_KDF_ITERATIONS,
   PROTO_VERSION_V2,
+  PROTO_VERSION_V3,
   deriveKeys,
   derivePasswordKey,
   encodeLengthPrefixed,
@@ -36,6 +37,7 @@ import {
 import { b64u, unb64u } from './util.mjs'
 import { acceptUpgrade, connectWebSocket } from './ws.mjs'
 import { ConnectPassword } from './password.mjs'
+import { CredentialStore } from './credentials.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const SHIM_PATH = join(__dirname, 'shim.js')
@@ -88,12 +90,13 @@ const PLAIN_COOKIE_ALIASES = ['dsh-auth-relay', 'dshr_plain']
 
 const nullLogger = { info() {}, warn() {}, error() {} }
 
-export function createEdge({ config, keys, sessions, upstream, logger = nullLogger, shimSource = null, connectPassword = null }) {
+export function createEdge({ config, keys, sessions, upstream, logger = nullLogger, shimSource = null, connectPassword = null, credentials = null }) {
   const stats = { startedAt: Date.now(), requests: 0, e2e: 0, ws: 0, bytesIn: 0, bytesOut: 0, errors: 0, rejected: 0 }
   const shim = shimSource ?? readFileSync(SHIM_PATH, 'utf8')
   const shimBuild = createHash('sha256').update(shim).digest('hex').slice(0, 12)
   const plainSessions = new Map()
   const sessions_ttl = config.e2e.sessionTtlHours * 3_600_000
+  const credStore = credentials ?? new CredentialStore({ stateDir: config.stateDir, logger })
   // 密码防爆破冷却器：连续错误 >= 3 次后每次冷却 30s（覆盖零知识 /__dsh/bind 与兼容 /__dsh/connect）
   const passwordCooldownMs = Number(config.proxy?.passwordCooldownMs ?? 30_000)
   const passwordMaxFailures = Number(config.proxy?.passwordMaxFailures ?? 3)
@@ -210,6 +213,9 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     if (config.e2e.enabled) {
       if (url.pathname === `${E2E_PREFIX}/handshake`) return handleHandshake(req, res)
       if (url.pathname === `${E2E_PREFIX}/bind`) return handleBind(req, res)
+      if (url.pathname === `${E2E_PREFIX}/v3/pair`) return handleV3Pair(req, res)
+      if (url.pathname === `${E2E_PREFIX}/v3/challenge`) return handleV3Challenge(req, res, url)
+      if (url.pathname === `${E2E_PREFIX}/v3/bind`) return handleV3Bind(req, res)
       if (url.pathname === `${E2E_PREFIX}/e2e`) return handleE2E(req, res)
       if (url.pathname === `${E2E_PREFIX}/link`) return handleLink(req, res)
     }
@@ -322,17 +328,19 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
 
   function healthPayload() {
     keys.reload()
+    credStore.reload()
     return {
       ok: true,
       service: 'dsh-remote',
       e2e: config.e2e.enabled,
       e2eStrict: isStrictE2e(),
       version: 1,
-      protoMax: PROTO_VERSION_V2,
+      protoMax: PROTO_VERSION_V3,
       tunnelId: keys.tunnelId,
       fingerprint: keys.fingerprint(),
       upstream: upstream.ready,
       sessions: sessions.size,
+      credentials: credStore.list().length,
       ws: stats.ws,
       pskKid: keys.activePsk()?.kid ?? null,
       now: new Date().toISOString(),
@@ -348,18 +356,18 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     const tunnelId = keys.tunnelId
     const challenge = sessions.issueChallenge(identity, { tunnelId })
     const pwEnabled = Boolean(password.enabled() && password.plaintext())
-    const authModes = pwEnabled ? ['psk', 'password'] : ['psk']
+    const authModes = pwEnabled ? ['credential', 'psk', 'password'] : ['credential', 'psk']
     sendJson(
       res,
       200,
       {
         v: 1,
-        protoMax: PROTO_VERSION_V2,
+        protoMax: PROTO_VERSION_V3,
         kid: challenge.kid,
         spk: challenge.spk,
         nonce: challenge.nonce,
         exp: challenge.expiresAt,
-        algo: 'ECDH-P256+HKDF-SHA256+AES-256-GCM',
+        algo: 'ECDSA-P256-SHA256+ECDH-P256+HKDF-SHA256+AES-256-GCM',
         sid_len: 16,
         tunnelId,
         fingerprint: keys.fingerprint(),
@@ -543,6 +551,322 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         ttl: Math.floor(sessions_ttl / 1000),
         renewAfter: Math.floor((sessions_ttl * 0.7) / 1000),
         pskKid: matchedPskKid,
+      },
+      { 'cache-control': 'no-store' },
+    )
+  }
+
+  // ─────────────────────── E2EE v3 非对称设备凭证 ───────────────────────
+
+  /**
+   * 一次性设备配对：POST /__dsh/v3/pair
+   * 设备在本地生成不可导出的 ECDSA P-256 密钥对（WebCrypto extractable:false / Android Keystore），
+   * 仅上传公钥 SPKI；服务端校验一次性配对码或首次零知识口令证明后，只落盘 {credId, pubSpki, tunnelId, exp}。
+   */
+  async function handleV3Pair(req, res) {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' })
+    if (!sameOrigin(req)) return deny(res, 403, 'bad_origin')
+    const body = await readJsonBody(req, 16 * 1024)
+    if (!body || typeof body.pubSpki !== 'string') {
+      return sendJson(res, 400, { error: 'bad_request', hint: 'missing pubSpki' })
+    }
+    keys.reload()
+    const tunnelId = keys.tunnelId
+    const label = typeof body.label === 'string' && body.label.trim()
+      ? body.label.trim().slice(0, 80)
+      : String(req.headers['user-agent'] || 'Device').slice(0, 80)
+
+    let authorized = false
+    let pairLabel = label
+
+    // 方式 1：一次性配对码（用完即焚）
+    if (typeof body.pairCode === 'string' && body.pairCode.trim().length > 0) {
+      const consumed = credStore.consumePairingCode(body.pairCode, tunnelId)
+      if (!consumed) {
+        stats.rejected += 1
+        return deny(res, 401, 'invalid_or_expired_pair_code')
+      }
+      if (consumed.label && !body.label) pairLabel = consumed.label
+      authorized = true
+    } else if (body.auth === 'password') {
+      // 方式 2：首次零知识口令证明（明文密码永不上网，配对完成后浏览器自动清除口令派生键，改用不可导出私钥）
+      const cooldown = checkPasswordCooldown(req)
+      if (cooldown) {
+        stats.rejected += 1
+        return sendJson(
+          res,
+          429,
+          {
+            error: 'password_cooldown',
+            retryAfterSec: cooldown.retryAfterSec,
+            failures: cooldown.failures,
+            hint: `密码错误次数过多，请等待 ${cooldown.retryAfterSec} 秒后再试`,
+          },
+          { 'retry-after': String(cooldown.retryAfterSec) },
+        )
+      }
+      const { kid, nonce, proof } = body
+      if (typeof kid !== 'string' || typeof nonce !== 'string' || typeof proof !== 'string') {
+        return sendJson(res, 400, { error: 'bad_request' })
+      }
+      const challenge = sessions.consumeChallenge(nonce, kid)
+      if (!challenge) return deny(res, 401, 'challenge_expired')
+      const expectedTunnelId = challenge.tunnelId || tunnelId
+      if (typeof body.tunnelId === 'string' && body.tunnelId.length > 0 && body.tunnelId !== expectedTunnelId) {
+        stats.rejected += 1
+        return deny(res, 403, 'tunnel_mismatch')
+      }
+      const pwPlain = password.plaintext()
+      if (!password.enabled() || !pwPlain) {
+        stats.rejected += 1
+        return deny(res, 503, 'connect_password_not_set')
+      }
+      const identity = keys.identityById(kid) ?? keys.identity
+      const pwKey = derivePasswordKey(pwPlain, expectedTunnelId)
+      const ok = verifyBindProof(pwKey, {
+        kid,
+        spk: identity.spki,
+        cpk: body.pubSpki,
+        nonce: challenge.nonce,
+        tunnelId: expectedTunnelId,
+        auth: 'password',
+        proof: unb64u(proof),
+      })
+      if (!ok) {
+        stats.rejected += 1
+        const failInfo = recordPasswordFailure(req)
+        return sendJson(
+          res,
+          401,
+          {
+            error: 'bad_connect_password',
+            failures: failInfo.failures,
+            ...(failInfo.cooldownSec > 0
+              ? {
+                cooldownSec: failInfo.cooldownSec,
+                retryAfterSec: failInfo.cooldownSec,
+                hint: `密码错误，已连续失败 ${failInfo.failures} 次，请冷却 ${failInfo.cooldownSec} 秒后重试`,
+              }
+              : { remaining: Math.max(0, passwordMaxFailures - failInfo.failures) }),
+          },
+          failInfo.cooldownSec > 0 ? { 'retry-after': String(failInfo.cooldownSec) } : {},
+        )
+      }
+      clearPasswordFailures(req)
+      authorized = true
+    } else if (body.auth === 'psk') {
+      // 方式 3：持有有效 #k= 加密密钥链接的设备自动升级为非对称不可导出设备凭证
+      const { kid, nonce, proof } = body
+      if (typeof kid !== 'string' || typeof nonce !== 'string' || typeof proof !== 'string') {
+        return sendJson(res, 400, { error: 'bad_request' })
+      }
+      const challenge = sessions.consumeChallenge(nonce, kid)
+      if (!challenge) return deny(res, 401, 'challenge_expired')
+      const expectedTunnelId = challenge.tunnelId || tunnelId
+      const identity = keys.identityById(kid) ?? keys.identity
+      const proofBuf = unb64u(proof)
+      for (const candidate of keys.candidates()) {
+        if (verifyBindProof(candidate.psk, {
+          kid,
+          spk: identity.spki,
+          cpk: body.pubSpki,
+          nonce: challenge.nonce,
+          tunnelId: expectedTunnelId,
+          auth: 'psk',
+          proof: proofBuf,
+        })) {
+          authorized = true
+          break
+        }
+      }
+      if (!authorized) {
+        stats.rejected += 1
+        return deny(res, 401, 'bad_proof')
+      }
+    } else {
+      return sendJson(res, 400, { error: 'pair_auth_required', hint: 'provide pairCode or zero-knowledge proof' })
+    }
+
+    if (!authorized) return deny(res, 401, 'unauthorized')
+
+    let registered
+    try {
+      registered = credStore.register({
+        pubSpki: body.pubSpki,
+        tunnelId,
+        label: pairLabel,
+      })
+    } catch (error) {
+      return sendJson(res, 400, { error: 'bad_public_key', detail: String(error?.message ?? error) })
+    }
+
+    logger.info('v3 device paired', { credId: registered.credId, tunnelId, label: registered.label, remote: clientAddr(req) })
+    return sendJson(res, 200, {
+      ok: true,
+      v: PROTO_VERSION_V3,
+      credId: registered.credId,
+      tunnelId: registered.tunnelId,
+      fingerprint: keys.fingerprint(),
+      exp: registered.exp,
+    })
+  }
+
+  /**
+   * 获取一次性随机认证挑战：GET /__dsh/v3/challenge?credId=<credId>
+   * 下发 16 字节随机 nonce（2 分钟过期、用完即焚）与服务端 ECDH 公钥 spk。
+   */
+  function handleV3Challenge(req, res, url) {
+    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' })
+    const credId = String(url.searchParams.get('credId') || '').trim()
+    if (!credId) return sendJson(res, 400, { error: 'cred_id_required' })
+    keys.reload()
+    const rec = credStore.get(credId)
+    if (!rec) {
+      stats.rejected += 1
+      return deny(res, 404, 'credential_not_found')
+    }
+    if (rec.tunnelId !== keys.tunnelId) {
+      stats.rejected += 1
+      return deny(res, 403, 'tunnel_mismatch')
+    }
+    const identity = keys.identity
+    const challenge = credStore.issueChallenge({
+      credId: rec.credId,
+      kid: identity.kid,
+      spk: identity.spki,
+      tunnelId: keys.tunnelId,
+    })
+    return sendJson(res, 200, {
+      ok: true,
+      v: PROTO_VERSION_V3,
+      credId: rec.credId,
+      kid: challenge.kid,
+      spk: challenge.spk,
+      nonce: challenge.nonce,
+      exp: challenge.expiresAt,
+      tunnelId: challenge.tunnelId,
+      fingerprint: keys.fingerprint(),
+      serverTime: Date.now(),
+      algo: 'ECDSA-P256-SHA256+ECDH-P256+HKDF-SHA256+AES-256-GCM',
+    })
+  }
+
+  /**
+   * 验证非对称设备签名并派生 E2EE 会话密钥：POST /__dsh/v3/bind
+   * 服务端全程只使用注册公钥验签，用完即焚 nonce，随后直接复用 ECDH + HKDF-SHA256 + AES-256-GCM 流量层。
+   */
+  async function handleV3Bind(req, res) {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' })
+    if (!sameOrigin(req)) return deny(res, 403, 'bad_origin')
+    const body = await readJsonBody(req, 16 * 1024)
+    if (!body || body.v !== PROTO_VERSION_V3) return sendJson(res, 400, { error: 'bad_request' })
+    const { credId, kid, nonce, ts, cpk, sig } = body
+    if (
+      typeof credId !== 'string'
+      || typeof kid !== 'string'
+      || typeof nonce !== 'string'
+      || typeof cpk !== 'string'
+      || typeof sig !== 'string'
+    ) {
+      return sendJson(res, 400, { error: 'bad_request' })
+    }
+
+    // 1) 立即消费一次性 nonce（用完即焚，重放必失败）
+    const challenge = credStore.consumeChallenge(nonce, credId)
+    if (!challenge) {
+      stats.rejected += 1
+      return deny(res, 401, 'challenge_expired')
+    }
+    if (challenge.kid !== kid) {
+      stats.rejected += 1
+      return deny(res, 401, 'kid_mismatch')
+    }
+    keys.reload()
+    const expectedTunnelId = challenge.tunnelId || keys.tunnelId
+    if (typeof body.tunnelId === 'string' && body.tunnelId.length > 0 && body.tunnelId !== expectedTunnelId) {
+      stats.rejected += 1
+      return deny(res, 403, 'tunnel_mismatch')
+    }
+
+    // 2) 公钥验签（sign(nonce || tunnelId || ts || cpk || spk)）
+    const verifyRes = credStore.verifyChallengeSignature({
+      credId,
+      nonce: challenge.nonce,
+      tunnelId: expectedTunnelId,
+      ts,
+      cpk,
+      spk: challenge.spk,
+      sig,
+    })
+    if (!verifyRes.ok) {
+      stats.rejected += 1
+      logger.warn('v3 bind rejected', { credId, reason: verifyRes.error, remote: clientAddr(req) })
+      return deny(res, 401, verifyRes.error)
+    }
+
+    // 3) 确保上游 DSH 实时会话就绪（launch token 仅存本地内存，永不暴露给中转或客户端）
+    try {
+      await upstream.ensure({ force: true })
+    } catch (error) {
+      logger.warn('e2e v3 bind upstream bootstrap failed', { error: String(error?.message ?? error) })
+      return sendJson(res, 502, { error: 'upstream_unavailable', detail: String(error?.message ?? error) })
+    }
+    if (!upstream.ready) {
+      return sendJson(res, 502, { error: 'upstream_unavailable' })
+    }
+
+    // 4) 复用现有 ECDH P-256 + HKDF-SHA256 + AES-256-GCM 流量层
+    const identity = keys.identityById(kid) ?? keys.identity
+    let secret
+    try {
+      secret = sharedSecret(identity.privateJwk, cpk)
+    } catch (error) {
+      return sendJson(res, 400, { error: 'bad_public_key', detail: String(error?.message ?? error) })
+    }
+    const sidBuffer = newSessionId()
+    const sid = b64u(sidBuffer)
+    const derived = deriveKeys({
+      secret,
+      salt: unb64u(challenge.nonce),
+      kid,
+      spk: identity.spki,
+      cpk,
+      sessionId: sidBuffer,
+      tunnelId: expectedTunnelId,
+    })
+    const session = sessions.create({
+      sid: sidBuffer,
+      kid,
+      keys: derived,
+      pskKid: credId,
+      protoVersion: PROTO_VERSION_V3,
+      tunnelId: expectedTunnelId,
+      authMode: 'credential',
+      remote: clientAddr(req),
+      userAgent: req.headers['user-agent'] ?? null,
+    })
+    res.setHeader('set-cookie', [
+      `${SESSION_COOKIE}=${sid}; ${cookieAttributes(req, Math.floor(sessions_ttl / 1000))}`,
+      `${PLAIN_COOKIE}=; ${cookieAttributes(req, 0)}`,
+    ])
+    logger.info('v3 session bound', {
+      sid: `${sid.slice(0, 8)}…`,
+      credId,
+      tunnelId: expectedTunnelId,
+      remote: session.remote,
+    })
+    return sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        v: PROTO_VERSION_V3,
+        sid,
+        credId,
+        tunnelId: expectedTunnelId,
+        auth: 'credential',
+        ttl: Math.floor(sessions_ttl / 1000),
+        renewAfter: Math.floor((sessions_ttl * 0.7) / 1000),
       },
       { 'cache-control': 'no-store' },
     )
@@ -1321,19 +1645,19 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
   function sendUnlockPage(req, res) {
     const pwEnabled = Boolean(password.enabled() && password.plaintext())
     const bodyContent = pwEnabled
-      ? `<h1>DSH 远程网关 · 密码验证</h1>
-<p>请输入在远程模块中设定的连接密码。密码仅在浏览器本地派生零知识证明，永不以明文传输；连续输入错误 3 次及以上将触发 30 秒冷却。</p>
+      ? `<h1>DSH 端到端加密 · 设备认证</h1>
+<p>首次接入请输入连接密码或一次性配对码。设备将在本地生成<strong>不可导出的 ECDSA P-256 私钥</strong>（仅公钥注册到服务端），后续自动通过一次性随机挑战签名 + AES-256-GCM 端到端加密访问，服务端与中转站均无法读取登录凭据或业务内容。</p>
 <form id="pw-form" class="pw-form">
 <div class="pw-row">
-<input id="pw-input" type="password" autocomplete="current-password" placeholder="输入远程连接密码" autofocus />
+<input id="pw-input" type="password" autocomplete="current-password" placeholder="输入连接密码（或粘贴一次性配对码）" autofocus />
 <button type="submit" id="pw-btn">加密连接</button>
 </div>
 </form>
-<div id="state">等待验证…</div>
-<p class="compat">端到端加密通道已启用（兼容 <code>#k=&lt;key&gt;</code> 密钥链接）。</p>`
-      : `<h1>需要端到端加密密钥</h1>
-<p>当前尚未设置远程连接密码，请先在 DSH 远程模块中创建密码，或使用完整加密链接打开：<code>https://…/#k=&lt;key&gt;</code></p>
-<div id="state">等待握手…</div>`
+<div id="state">正在检查本机非对称设备密钥…</div>
+<p class="compat">E2EE v3 已启用（ECDSA P-256 不可导出私钥 + 一次性 Nonce 挑战签名 + ECDH + AES-256-GCM）。</p>`
+      : `<h1>需要端到端加密设备配对</h1>
+<p>当前尚未设置远程连接密码，请先在 DSH 远程模块中创建密码、使用一次性配对码 <code>?pair=&lt;code&gt;</code>，或使用完整加密链接打开：<code>https://…/#k=&lt;key&gt;</code></p>
+<div id="state">正在检查本机非对称设备密钥…</div>`
     const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DSH 远程网关 · 密码验证</title>
@@ -1572,6 +1896,13 @@ ${bodyContent}
     revokeE2eSessions(options = {}) {
       return sessions.revoke(options)
     },
+    /** 吊销指定非对称设备公钥并断开其所有活跃 E2EE v3 会话。 */
+    revokeCredential(credId) {
+      const removed = credStore.revoke(credId)
+      const revokedSessions = sessions.revoke({ pskKid: credId, reason: 'credential revoked' })
+      return { removed, revokedSessions }
+    },
+    credentials: credStore,
     close() {
       return new Promise((resolve) => {
         try { server.closeIdleConnections?.() } catch {}

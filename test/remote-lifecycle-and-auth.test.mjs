@@ -16,7 +16,6 @@ import {
   bindProof,
 } from '../modules/remote/src/crypto.mjs'
 import { RemoteGateway } from '../modules/remote/host.js'
-import workerDefault from '../modules/remote/src/gateway-worker.js'
 
 const b64u = (buf) => Buffer.from(buf).toString('base64url')
 const clientKeyPair = () => generateRelayIdentity()

@@ -16,6 +16,7 @@ import { qrDataUrl, qrSvg } from './qr.js'
 import { loadConfig } from './src/config.mjs'
 import { KeyRing, keyRingPath } from './src/keys.mjs'
 import { ConnectPassword } from './src/password.mjs'
+import { CredentialStore } from './src/credentials.mjs'
 import { startSupervisor } from './src/supervisor.mjs'
 import { createServiceManager } from './src/service.mjs'
 import { ensureCloudflaredBinary, findInstalledCloudflared, probeCloudflaredReady } from './src/tunnel.mjs'
@@ -27,6 +28,21 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const BUNDLED_BIN = join(HERE, 'bin', 'dsh-remote.mjs')
 
 export const DEFAULT_GATEWAY_URL = 'https://mibaot.us.ci'
+export const SECONDARY_GATEWAY_URL = 'https://meapi.cc.cd:8444'
+export const GATEWAY_CHANNELS = Object.freeze([
+  { id: 'cf', url: DEFAULT_GATEWAY_URL },
+  { id: 'self', url: SECONDARY_GATEWAY_URL },
+])
+
+export function resolveGatewayChannel(gatewayUrl) {
+  if (!gatewayUrl) return 'cf'
+  try {
+    const normalized = normalizeGatewayUrl(gatewayUrl)
+    if (normalized === SECONDARY_GATEWAY_URL) return 'self'
+    if (normalized === DEFAULT_GATEWAY_URL) return 'cf'
+  } catch {}
+  return 'custom'
+}
 
 const DEFAULT_HOME = process.env.DSH_REMOTE_HOME || join(homedir(), '.dsh-remote')
 const BIN_CANDIDATES = [
@@ -359,6 +375,7 @@ export class RemoteGateway {
   #resolveRuntime = null
   #serviceInstalledCache = null
   #serviceInstalledAt = 0
+  #lastHintCacheKey = ''
   #ownedExternalAgentPid = null
 
   constructor({
@@ -372,9 +389,11 @@ export class RemoteGateway {
     resolveRuntime,
     gatewayUrl,
     hostManaged = false,
+    requireHubLogin = false,
   } = {}) {
     this.home = home
     this.hostManaged = Boolean(hostManaged)
+    this.requireHubLogin = Boolean(requireHubLogin)
     const defaultDshHome = process.env.DSH_HOME && process.env.DSH_HOME !== ''
       ? process.env.DSH_HOME
       : join(homedir(), '.dsh')
@@ -402,6 +421,7 @@ export class RemoteGateway {
     this.linkPath = join(home, 'link.txt')
     this.gatewayAgentPath = join(HERE, 'src', 'gateway-agent.mjs')
     this.gatewayIdentityPath = join(home, 'state', 'gateway-identity.json')
+    this.hubAccountPath = join(home, 'state', 'hub-account.json')
     this.gatewayConfigPath = join(home, 'state', 'gateway-config.json')
     this.gatewayAgentPidPath = join(home, 'state', 'gateway-agent.pid.json')
     this.gatewayAgentStatusPath = join(home, 'state', 'gateway-agent-status.json')
@@ -547,6 +567,12 @@ export class RemoteGateway {
       const st = await this.down({ keepFollowState: true })
       return { ok: true, enabled: false, status: st }
     }
+    if (await this.#usesWorkerRelay()) {
+      const gwUrl = await this.#effectiveGatewayUrl()
+      if (this.#requiresHubLoginFor(gwUrl) && !(await this.#readHubAccount())) {
+        throw new Error('请先在通道 2 完成账号登录后再启用自建中转服务')
+      }
+    }
     if (!this.#hasConnectPassword()) {
       throw new Error('请先创建远程连接密码后再启用远程访问')
     }
@@ -624,16 +650,143 @@ export class RemoteGateway {
     return { ok: true, mode: 'worker', status }
   }
 
-  /** 读取或生成本机持久中转身份（hostId + secret，0600 落盘）。 */
+  /** 读取已登录的自建中转通道 2 账号信息（0600 落盘）。 */
+  async #readHubAccount() {
+    const raw = await readJson(this.hubAccountPath)
+    if (!raw || typeof raw !== 'object') return null
+    const hostId = String(raw.hostId || raw.slug || '').trim().toLowerCase()
+    const secret = String(raw.secret || '').trim()
+    const email = String(raw.email || '').trim().toLowerCase()
+    if (!email || !/^[a-zA-Z0-9_-]{2,64}$/.test(hostId) || secret.length < 16) return null
+    return {
+      email,
+      slug: hostId,
+      hostId,
+      secret,
+      gatewayUrl: raw.gatewayUrl ? normalizeGatewayUrl(raw.gatewayUrl) : SECONDARY_GATEWAY_URL,
+      publicUrl: raw.publicUrl || buildHostPublicUrl(raw.gatewayUrl || SECONDARY_GATEWAY_URL, hostId),
+      loggedInAt: raw.loggedInAt || null,
+    }
+  }
+
+  /** 判断目标网关 URL 是否需要强制登录自建中转账号（通道 2 或显式开启 requireHubLogin）。 */
+  #requiresHubLoginFor(gatewayUrl) {
+    if (this.requireHubLogin) return true
+    if (!this.hostManaged) return false
+    return resolveGatewayChannel(gatewayUrl) === 'self'
+  }
+
+  /** 通道 2 账号登录/注册成功回写：持久化凭据、自动将连接密码同步为账号登录密码并拉起中转连接。 */
+  async hubLogin({ email, hostId, slug, secret, agentSecret, password, gatewayUrl, publicUrl, autoStart = true } = {}) {
+    const cleanEmail = String(email || '').trim().toLowerCase()
+    const cleanHostId = String(hostId || slug || '').trim().toLowerCase()
+    const cleanSecret = String(secret || agentSecret || '').trim()
+    const cleanPassword = typeof password === 'string' ? password : ''
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      throw new Error('无效的账号邮箱')
+    }
+    if (!/^[a-zA-Z0-9_-]{2,64}$/.test(cleanHostId)) {
+      throw new Error('无效的中转访问路径前缀')
+    }
+    if (cleanSecret.length < 16) {
+      throw new Error('无效的中转节点密钥')
+    }
+    if (cleanPassword.length < 9 || !/[a-zA-Z]/.test(cleanPassword) || !/[0-9]/.test(cleanPassword)) {
+      throw new Error('账号密码至少 9 位且同时包含字母和数字')
+    }
+
+    const targetUrl = gatewayUrl
+      ? normalizeGatewayUrl(gatewayUrl)
+      : (this.explicitGatewayUrl ? normalizeGatewayUrl(this.explicitGatewayUrl) : SECONDARY_GATEWAY_URL)
+    const assignedUrl = publicUrl || buildHostPublicUrl(targetUrl, cleanHostId)
+    const record = {
+      email: cleanEmail,
+      slug: cleanHostId,
+      hostId: cleanHostId,
+      secret: cleanSecret,
+      gatewayUrl: targetUrl,
+      publicUrl: assignedUrl,
+      loggedInAt: new Date().toISOString(),
+    }
+    await atomicWriteFile(this.hubAccountPath, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 })
+
+    // 同步本地远程连接密码 = 账号登录密码（无需用户再单独设置连接密码）
+    const cfg = this.#loadRemoteConfig()
+    await mkdir(cfg.stateDir, { recursive: true })
+    const cp = new ConnectPassword({
+      stateDir: cfg.stateDir,
+      configPassword: cfg.proxy?.connectPassword ?? null,
+    })
+    if (!cp.set(cleanPassword)) {
+      throw new Error('同步本地连接密码失败')
+    }
+
+    await this.#writeGatewayConfig({ mode: 'worker', gatewayUrl: targetUrl, enabled: true })
+    await this.#ensureDefaultConfig().catch(() => {})
+    const fileCfg = (await readJson(this.configPath)) || {}
+    if (fileCfg?.public?.mode && fileCfg.public.mode !== 'none') {
+      const nextCfg = {
+        ...fileCfg,
+        public: { ...(fileCfg.public || {}), mode: 'none', hostname: null, tunnelToken: null, refreshCommand: null },
+      }
+      await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
+    }
+
+    // 立即拉起本地中继与通道 2 反向 Agent
+    if (autoStart) {
+      const runtime = await readJson(this.runtimePath)
+      if (runtime && isAlive(runtime.pid)) {
+        await this.#ensureGatewayAgent({ localPort: runtime.listen?.port || 44691, forceRestart: true })
+        await this.#waitForAgent({ timeoutMs: 12_000 })
+      } else {
+        await this.up({ restart: false })
+      }
+    }
+
+    const status = await this.status()
+    return {
+      ok: true,
+      hubAccount: {
+        email: record.email,
+        slug: record.slug,
+        publicUrl: record.publicUrl,
+        loggedInAt: record.loggedInAt,
+      },
+      status,
+    }
+  }
+
+  /** 退出通道 2 中转账号：清除凭据并立即断开自建中转连接。 */
+  async hubLogout() {
+    await rm(this.hubAccountPath, { force: true }).catch(() => {})
+    const currentUrl = await this.#effectiveGatewayUrl()
+    if (this.#requiresHubLoginFor(currentUrl)) {
+      await this.#stopGatewayAgent()
+    }
+    return { ok: true, status: await this.status() }
+  }
+
+  /** 读取或生成本机持久中转身份（hostId + secret，0600 落盘）。通道 2 严格使用已登录账号身份。 */
   async ensureGatewayIdentity({ reset = false, gatewayUrl } = {}) {
     const resolvedUrl = gatewayUrl ? normalizeGatewayUrl(gatewayUrl) : (await this.#effectiveGatewayUrl())
     if (!resolvedUrl) return null
+    if (this.#requiresHubLoginFor(resolvedUrl)) {
+      const acct = await this.#readHubAccount()
+      if (!acct) return null
+      return {
+        hostId: acct.hostId,
+        secret: acct.secret,
+        gatewayUrl: resolvedUrl,
+        email: acct.email,
+        loggedInAt: acct.loggedInAt,
+      }
+    }
     if (!reset) {
       const existing = await readJson(this.gatewayIdentityPath)
       if (
         existing
         && typeof existing.hostId === 'string'
-        && /^[a-zA-Z0-9_-]{8,64}$/.test(existing.hostId)
+        && /^[a-zA-Z0-9_-]{2,64}$/.test(existing.hostId)
         && typeof existing.secret === 'string'
         && existing.secret.length >= 16
       ) {
@@ -655,6 +808,50 @@ export class RemoteGateway {
     return created
   }
 
+  /** 宿主 webServer/connection 启动就绪时主动写入当前真实端口与签名 Cookie（免人工点击远程弹窗，Electron 桌面端重启后零点击自动上线）。 */
+  async recordUpstreamHintFromHost({ origin, authUrl = null } = {}) {
+    try {
+      if (!origin) return false
+      const parsed = new URL(String(origin))
+      const host = normalizeSocketHost(parsed.hostname)
+      const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80))
+      if (!Number.isInteger(port) || port <= 0) return false
+      let cookie = null
+      if (authUrl) {
+        try {
+          const res = await fetch(String(authUrl), {
+            method: 'GET',
+            redirect: 'manual',
+            signal: AbortSignal.timeout(4000),
+          })
+          const setCookies = typeof res.headers.getSetCookie === 'function'
+            ? res.headers.getSetCookie()
+            : [res.headers.get('set-cookie')].filter(Boolean)
+          for (const sc of setCookies) {
+            const pair = String(sc).split(';')[0]
+            const found = extractDshAuthCookie(pair)
+            if (found) { cookie = found; break }
+          }
+        } catch {}
+      }
+      const cacheKey = `${host}:${port}:${cookie || ''}:${process.pid}`
+      if (this.#lastHintCacheKey === cacheKey) return false
+      const payload = {
+        host,
+        port,
+        cookie: cookie || null,
+        authMode: cookie ? 'cookie' : 'none',
+        pid: process.pid,
+        updatedAt: Date.now(),
+      }
+      await atomicWriteFile(this.hintPath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 })
+      this.#lastHintCacheKey = cacheKey
+      return true
+    } catch {
+      return false
+    }
+  }
+
   /** 记录当前活跃 `dsh web` / Electron 内嵌网关的真实监听地址与鉴权信息到 `state/upstream-hint.json`。 */
   async recordUpstreamHintFromRequest(req) {
     try {
@@ -664,6 +861,8 @@ export class RemoteGateway {
       const cookieHeader = req?.headers?.cookie
       const cookie = extractDshAuthCookie(cookieHeader)
       if (!cookie && hasRelayCookie(cookieHeader)) return false
+      const cacheKey = `${host}:${port}:${cookie || ''}:${process.pid}`
+      if (this.#lastHintCacheKey === cacheKey) return false
       if (!cookie) {
         const existing = await readJson(this.hintPath)
         if (existing && existing.port === port && existing.host === host && existing.cookie) {
@@ -679,6 +878,7 @@ export class RemoteGateway {
         updatedAt: Date.now(),
       }
       await atomicWriteFile(this.hintPath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 })
+      this.#lastHintCacheKey = cacheKey
       return true
     } catch {
       return false
@@ -1074,6 +1274,13 @@ export class RemoteGateway {
       return false
     }
     const mode = await this.#resolveRemoteMode()
+    if (mode === 'worker') {
+      const gwUrl = await this.#effectiveGatewayUrl()
+      if (this.#requiresHubLoginFor(gwUrl) && !(await this.#readHubAccount())) {
+        this.logger?.info?.('botmode: remote channel-2 auto-start skipped (account login required)')
+        return false
+      }
+    }
     if (mode === 'quick') {
       const cf = await this.detectCloudflared()
       if (cf.needsDownload) {
@@ -1107,6 +1314,55 @@ export class RemoteGateway {
       return true
     }
     return false
+  }
+
+  /** 切换持久连接中转通道：'cf'（通道 1：Cloudflare 云中继）或 'self'（通道 2：本机服务器 meapi.cc.cd:8444 自建直连中继）。 */
+  async setGatewayChannel({ channel } = {}) {
+    const key = String(channel ?? '').trim().toLowerCase()
+    const targetUrl = (key === 'self' || key === 'ch2' || key === '2')
+      ? SECONDARY_GATEWAY_URL
+      : ((key === 'cf' || key === 'ch1' || key === '1') ? DEFAULT_GATEWAY_URL : null)
+    if (!targetUrl) {
+      throw new Error('持久连接通道仅支持 cf（通道 1）或 self（通道 2）')
+    }
+    const prevGwCfg = await this.#readGatewayConfig()
+    const followEnabled = await this.#isFollowEnabled(prevGwCfg)
+    const hasPassword = this.#hasConnectPassword()
+    await this.#writeGatewayConfig({ mode: 'worker', gatewayUrl: targetUrl })
+    await this.#ensureDefaultConfig().catch(() => {})
+    const cfg = (await readJson(this.configPath)) || {}
+    if (cfg?.public?.mode && cfg.public.mode !== 'none') {
+      const nextCfg = {
+        ...cfg,
+        public: { ...(cfg.public || {}), mode: 'none', hostname: null, tunnelToken: null, refreshCommand: null },
+      }
+      await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
+    }
+
+    // 通道 2 必须先登录自建中转账号：未登录时立即断开旧通道 Agent 并引导登录
+    if (this.#requiresHubLoginFor(targetUrl)) {
+      const acct = await this.#readHubAccount()
+      if (!acct) {
+        await this.#stopGatewayAgent()
+        return {
+          ok: true,
+          channel: resolveGatewayChannel(targetUrl),
+          gatewayUrl: targetUrl,
+          needsHubLogin: true,
+          status: await this.status(),
+        }
+      }
+    }
+
+    await this.ensureGatewayIdentity({ gatewayUrl: targetUrl })
+    const runtime = await readJson(this.runtimePath)
+    if (runtime && isAlive(runtime.pid)) {
+      await this.#ensureGatewayAgent({ localPort: runtime.listen?.port || 44691, forceRestart: true })
+      await this.#waitForAgent({ timeoutMs: 12_000 })
+    } else if (this.hostManaged && hasPassword && followEnabled) {
+      await this.up({ restart: false })
+    }
+    return { ok: true, channel: resolveGatewayChannel(targetUrl), gatewayUrl: targetUrl, status: await this.status() }
   }
 
   /** 设置自定义中转 Worker 地址（传空字符串恢复默认中心地址，同时切入长期使用模式，保留已有开关与验证状态）。 */
@@ -1224,15 +1480,69 @@ export class RemoteGateway {
       pskKid = keyring.activePsk()?.kid ?? null
       fingerprint = keyring.fingerprint()
     } catch {}
+    let credentialsCount = 0
+    try {
+      credentialsCount = new CredentialStore({ stateDir: config.stateDir }).list().length
+    } catch {}
     return {
       enabled: Boolean(config.e2e?.enabled ?? true),
       strict: Boolean(config.e2e?.strict),
-      protoMax: 2,
+      protoMax: 3,
+      credentialsCount,
       tunnelId,
       relayKid,
       pskKid,
       fingerprint,
     }
+  }
+
+  /** 生成一次性设备配对码（仅用于 E2EE v3 非对称公钥注册，用完即焚、5 分钟过期）。 */
+  async issuePairingCode({ label = '', ttlSeconds = 300 } = {}) {
+    const config = this.#loadRemoteConfig()
+    await mkdir(config.stateDir, { recursive: true })
+    const keyring = new KeyRing({
+      statePath: keyRingPath(config.stateDir),
+      rotateHours: config.tokens.rotateHours,
+      graceMinutes: config.tokens.graceMinutes,
+      relayRotateHours: config.e2e.relayKeyRotateHours,
+    })
+    const store = new CredentialStore({ stateDir: config.stateDir, logger: this.logger })
+    const issued = store.issuePairingCode({
+      tunnelId: keyring.tunnelId,
+      label,
+      ttlMs: Math.max(30, Math.min(Number(ttlSeconds) || 300, 1800)) * 1000,
+    })
+    const st = await this.status({ qr: false })
+    const pairUrl = st.publicUrl
+      ? `${String(st.publicUrl).replace(/\/+$/u, '')}/?pair=${encodeURIComponent(issued.code)}`
+      : null
+    return {
+      ok: true,
+      code: issued.code,
+      expiresAt: issued.expiresAt,
+      ttlSec: issued.ttlSec,
+      tunnelId: keyring.tunnelId,
+      pairUrl,
+      pairQrDataUrl: pairUrl ? qrDataUrl(pairUrl) : null,
+    }
+  }
+
+  /** 列出所有已配对的非对称设备公钥（仅含公钥指纹与元数据，不含任何私钥）。 */
+  listCredentials() {
+    const config = this.#loadRemoteConfig()
+    const store = new CredentialStore({ stateDir: config.stateDir, logger: this.logger })
+    return { ok: true, credentials: store.list() }
+  }
+
+  /** 吊销一台已配对设备的公钥并断开其活跃 E2EE 会话。 */
+  revokeCredential(credId) {
+    const cleanId = String(credId || '').trim()
+    if (!cleanId) throw new Error('credId 不能为空')
+    const config = this.#loadRemoteConfig()
+    const store = new CredentialStore({ stateDir: config.stateDir, logger: this.logger })
+    const removed = store.revoke(cleanId)
+    const activeRevoked = this.#inProcessSupervisor?.edge?.revokeCredential?.(cleanId)?.revokedSessions ?? 0
+    return { ok: true, credId: cleanId, removed, revokedSessions: activeRevoked, credentials: store.list() }
   }
 
   /** 读取中心中转链接（基于本地密钥环与连接密码实时组装，不硬编码任何密码）。 */
@@ -1274,10 +1584,11 @@ export class RemoteGateway {
 
   /** 运行态 + 中心中转状态 + 链接 + 二维码。 */
   async status({ qr = true } = {}) {
-    const [runtime, savedTunnel, identity, agentMeta, agentStatus, cloudflared] = await Promise.all([
+    const [runtime, savedTunnel, fileIdentity, hubAccount, agentMeta, agentStatus, cloudflared] = await Promise.all([
       readJson(this.runtimePath),
       readJson(this.tunnelStatePath),
       readJson(this.gatewayIdentityPath),
+      this.#readHubAccount(),
       readJson(this.gatewayAgentPidPath),
       readJson(this.gatewayAgentStatusPath),
       this.detectCloudflared(),
@@ -1288,27 +1599,46 @@ export class RemoteGateway {
 
     const remoteMode = await this.#resolveRemoteMode()
     const publicMode = remoteMode === 'worker' ? 'worker' : 'quick'
-    const hasGatewayIdentity = Boolean(identity?.hostId && identity?.secret && identity?.gatewayUrl)
     const workerRelayEnabled = remoteMode === 'worker'
     const configuredGatewayUrl = await this.#effectiveGatewayUrl()
+    const requiresHubLogin = Boolean(workerRelayEnabled && this.#requiresHubLoginFor(configuredGatewayUrl))
+    const needsHubLogin = Boolean(requiresHubLogin && !hubAccount)
+    const identity = requiresHubLogin
+      ? (hubAccount ? { hostId: hubAccount.hostId, secret: hubAccount.secret, gatewayUrl: configuredGatewayUrl } : null)
+      : fileIdentity
+    const hasGatewayIdentity = Boolean(identity?.hostId && identity?.secret && identity?.gatewayUrl)
+    const publicHubAccount = hubAccount
+      ? {
+          email: hubAccount.email,
+          slug: hubAccount.slug,
+          publicUrl: buildHostPublicUrl(configuredGatewayUrl || hubAccount.gatewayUrl || SECONDARY_GATEWAY_URL, hubAccount.slug),
+          loggedInAt: hubAccount.loggedInAt,
+        }
+      : null
+    const hubAuthUrl = requiresHubLogin && configuredGatewayUrl ? `${configuredGatewayUrl.replace(/\/+$/u, '')}/auth` : null
     const e2e = this.#readE2eMeta()
     const gwCfg = await this.#readGatewayConfig()
     const followEnabled = await this.#isFollowEnabled(gwCfg)
     const hasPassword = this.#hasConnectPassword()
 
-    // 分支 A：长期使用模式（中心化 Cloudflare Workers 固定中转）
+    // 分支 A：长期使用模式（中心化 Cloudflare Workers / 自建通道 2 固定中转）
     // 无论是否已生成 gateway-identity，都严格走此分支，绝不落入分支 B 把旧的 trycloudflare.com 临时隧道地址泄露到长期模式
     if (workerRelayEnabled) {
       const agentPid = agentMeta?.pid ?? null
-      const agentAlive = hasGatewayIdentity && Boolean(this.#inProcessAgent || (agentPid && isAlive(agentPid)))
-      const agentState = !hasGatewayIdentity
-        ? 'stopped'
-        : (!agentAlive ? (running ? 'disconnected' : 'stopped') : (agentStatus?.state || 'connecting'))
-      const agentConnected = agentAlive && agentState === 'connected'
+      const agentMatchesIdentity = !agentMeta?.hostId || !identity?.hostId || agentMeta.hostId === identity.hostId
+      const agentAlive = hasGatewayIdentity
+        && agentMatchesIdentity
+        && Boolean(this.#inProcessAgent || (agentPid && isAlive(agentPid)))
+      const agentState = needsHubLogin
+        ? 'login_required'
+        : (!hasGatewayIdentity
+          ? 'stopped'
+          : (!agentAlive ? (running ? 'disconnected' : 'stopped') : (agentStatus?.state || 'connecting')))
+      const agentConnected = !needsHubLogin && agentAlive && agentState === 'connected'
       const gwBase = hasGatewayIdentity ? buildHostPublicUrl(identity.gatewayUrl, identity.hostId) : null
-      const ready = Boolean(running && localHealthy && agentConnected && gwBase)
+      const ready = Boolean(!needsHubLogin && running && localHealthy && agentConnected && gwBase)
 
-      const links = gwBase && running && agentAlive
+      const links = gwBase && running && agentAlive && !needsHubLogin
         ? this.#buildGatewayLinks(gwBase)
         : (() => {
           let connectEnabled = Boolean(runtime?.connectEnabled)
@@ -1334,18 +1664,27 @@ export class RemoteGateway {
       const cleanConnectUrl = ready && gwBase ? `${gwBase.replace(/\/+$/u, '')}/__dsh/connect` : null
       const parsed = parseGatewayLink(activeLink)
 
+      const effectiveUrl = hasGatewayIdentity ? identity.gatewayUrl : configuredGatewayUrl
       const gateway = {
         mode: 'worker-relay',
-        gatewayUrl: hasGatewayIdentity ? identity.gatewayUrl : configuredGatewayUrl,
+        channel: resolveGatewayChannel(effectiveUrl),
+        channels: GATEWAY_CHANNELS,
+        gatewayUrl: effectiveUrl,
         defaultGatewayUrl: DEFAULT_GATEWAY_URL,
+        secondaryGatewayUrl: SECONDARY_GATEWAY_URL,
         hostId: hasGatewayIdentity ? identity.hostId : null,
         publicUrl: gwBase,
         state: agentState,
         connected: agentConnected,
+        requiresLogin: requiresHubLogin,
+        needsLogin: needsHubLogin,
+        authUrl: hubAuthUrl,
         pid: agentAlive ? agentPid : null,
         connectedAt: agentAlive ? (agentStatus?.connectedAt ?? null) : null,
         reconnects: agentAlive ? (agentStatus?.reconnects ?? 0) : 0,
-        lastError: agentAlive ? (agentStatus?.lastError ?? null) : (running && hasGatewayIdentity ? '中转代理未运行' : null),
+        lastError: needsHubLogin
+          ? null
+          : (agentAlive ? (agentStatus?.lastError ?? null) : (running && hasGatewayIdentity ? '中转代理未运行' : null)),
       }
 
       const payload = {
@@ -1354,6 +1693,9 @@ export class RemoteGateway {
         hostManaged: this.hostManaged,
         followEnabled,
         hasPassword,
+        needsHubLogin,
+        hubAccount: publicHubAccount,
+        hubAuthUrl,
         running,
         healthy: ready,
         localHealthy,
@@ -1546,6 +1888,14 @@ export class RemoteGateway {
   }
 
   async #doUp({ source, restart = false } = {}) {
+    const useWorker = await this.#usesWorkerRelay()
+    if (useWorker) {
+      const gwUrl = await this.#effectiveGatewayUrl()
+      if (this.#requiresHubLoginFor(gwUrl) && !(await this.#readHubAccount())) {
+        await this.#stopGatewayAgent()
+        return { ...(await this.status()), started: false, needsHubLogin: true, error: '请先登录自建中转账号' }
+      }
+    }
     if (this.hostManaged) {
       if (!this.#hasConnectPassword()) {
         return { ...(await this.status()), started: false, needsPassword: true, error: '请先创建远程连接密码' }
@@ -1553,7 +1903,6 @@ export class RemoteGateway {
       await this.#writeGatewayConfig({ enabled: true })
     }
     let before = await this.status({ qr: false })
-    const useWorker = await this.#usesWorkerRelay()
     const strictE2e = Boolean(before.e2e?.strict)
     const hasEndpoint = this.hostManaged
       ? Boolean(before.publicUrl && before.qrUrl)

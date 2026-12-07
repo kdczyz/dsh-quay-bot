@@ -2153,6 +2153,26 @@ export function apply(ctx) {
   }), 'botmode: command')
 
   ctx.inject(['webServer', 'connection'], (scope) => {
+    // 宿主 webServer 就绪后主动把当前实时监听地址与签名 Cookie 写入 upstream-hint.json，
+    // 确保 macOS/Windows Electron 桌面端每次随机换端口重启后，远程隧道无需手动打开弹窗即可直接绑定 upstream=true。
+    scope.effect(() => {
+      const syncHint = async () => {
+        try {
+          if (typeof scope.webServer?.getOrigin !== 'function') return
+          const origin = scope.webServer.getOrigin()
+          const authUrl = typeof scope.connection?.authenticatedUrl === 'function'
+            ? scope.connection.authenticatedUrl(origin)
+            : null
+          await api.remote?.recordUpstreamHintFromHost?.({ origin, authUrl })
+        } catch {}
+      }
+      const t1 = setTimeout(() => { void syncHint() }, 300)
+      const t2 = setTimeout(() => { void syncHint() }, 2500)
+      t1.unref?.()
+      t2.unref?.()
+      return () => { clearTimeout(t1); clearTimeout(t2) }
+    }, 'botmode: remote upstream host hint sync')
+
     scope.effect(() => scope.webServer.register({
       kind: 'prefix',
       path: PREFIX.replace(/\/$/, ''),

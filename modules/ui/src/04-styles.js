@@ -99,6 +99,27 @@
  .bm-remote-explain { font-size: 12px; line-height: 1.65; color: var(--dsw-alias-label-secondary, #a2a2ad);
    padding: 10px 12px; border-radius: 10px; background: var(--dsw-alias-bg-layer-1, #191920);
    border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31); }
+ .bm-remote-channels { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+ .bm-remote-channel-btn { appearance: none; display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+   padding: 9px 11px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l2, #2d2d37);
+   background: var(--dsw-alias-bg-layer-1, #18181f); color: var(--dsw-alias-label-primary, #e7e7ea);
+   cursor: pointer; text-align: left; transition: border-color .15s, background .15s; }
+ .bm-remote-channel-btn:hover:not(:disabled) { border-color: #4d6bfe; }
+ .bm-remote-channel-btn[data-active='true'] { border-color: #4d6bfe; background: rgba(77,107,254,.14); }
+ .bm-remote-channel-btn:disabled { opacity: 0.55; cursor: default; }
+ .bm-remote-channel-name { font-size: 12.5px; font-weight: 600; line-height: 1.3; }
+ .bm-remote-channel-sub { font-size: 11px; color: var(--dsw-alias-label-secondary, #9b9ba4); font-family: ui-monospace, monospace; }
+ .bm-remote-hub-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+   padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(34,197,94,.32);
+   background: rgba(34,197,94,.08); }
+ .bm-remote-hub-meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+ .bm-remote-hub-email { font-size: 12.5px; font-weight: 600; color: var(--dsw-alias-label-primary, #e7e7ea); word-break: break-all; }
+ .bm-remote-hub-sub { font-size: 11.5px; color: var(--dsw-alias-label-secondary, #9b9ba4); line-height: 1.45; }
+ .bm-remote-auth-wrap { display: flex; flex-direction: column; gap: 8px; }
+ .bm-remote-auth-frame { width: 100%; border: 0; border-radius: 12px; background: transparent; display: block; }
+ .bm-remote-auth-foot { display: flex; justify-content: flex-end; font-size: 11.5px; }
+ .bm-remote-auth-foot a { color: #60a5fa; text-decoration: none; }
+ .bm-remote-auth-foot a:hover { text-decoration: underline; }
  .bm-remote-status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #6b7280; }
  .bm-remote-status-dot[data-state='online'] { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
  .bm-remote-status-dot[data-state='starting'] { background: #f59e0b; }

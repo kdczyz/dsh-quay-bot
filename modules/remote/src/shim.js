@@ -19,6 +19,11 @@
   const WS_ENDPOINT = `${E2E_PREFIX}/ws`
   const HANDSHAKE_ENDPOINT = `${E2E_PREFIX}/handshake`
   const BIND_ENDPOINT = `${E2E_PREFIX}/bind`
+  const V3_PAIR_ENDPOINT = `${E2E_PREFIX}/v3/pair`
+  const V3_CHALLENGE_ENDPOINT = `${E2E_PREFIX}/v3/challenge`
+  const V3_BIND_ENDPOINT = `${E2E_PREFIX}/v3/bind`
+  const V3_IDB_NAME = 'dsh-remote-e2e-v3'
+  const V3_IDB_STORE = 'credentials'
   const PSK_STORAGE = 'dshr.psk'
   const PWKEY_STORAGE = 'dshr.pwk'
   const PW_TUNNEL_STORAGE = 'dshr.pwt'
@@ -41,6 +46,7 @@
     pwKeyB64: null,
     pwTunnelId: null,
     pskKid: null,
+    credId: null,
     sid: null,
     tunnelId: null,
     protoVersion: 1,
@@ -272,9 +278,375 @@
     }
   }
 
+  // ───────────────────────── E2EE v3 不可导出非对称设备密钥（IndexedDB） ─────────────────────────
+
+  let memoryV3Cred = null
+
+  function v3OriginKey() {
+    return location.origin
+  }
+
+  function openV3Db() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') {
+        reject(new Error('indexedDB_unavailable'))
+        return
+      }
+      const req = indexedDB.open(V3_IDB_NAME, 1)
+      req.onupgradeneeded = () => {
+        const db = req.result
+        if (!db.objectStoreNames.contains(V3_IDB_STORE)) {
+          db.createObjectStore(V3_IDB_STORE, { keyPath: 'id' })
+        }
+      }
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error || new Error('idb_open_failed'))
+    })
+  }
+
+  async function loadStoredV3Credential() {
+    if (memoryV3Cred && memoryV3Cred.id === v3OriginKey()) return memoryV3Cred
+    try {
+      const db = await openV3Db()
+      const rec = await new Promise((resolve, reject) => {
+        const tx = db.transaction(V3_IDB_STORE, 'readonly')
+        const req = tx.objectStore(V3_IDB_STORE).get(v3OriginKey())
+        req.onsuccess = () => resolve(req.result || null)
+        req.onerror = () => reject(req.error)
+      })
+      db.close()
+      if (rec && rec.credId && rec.privateKey) {
+        memoryV3Cred = rec
+        return rec
+      }
+    } catch {}
+    return null
+  }
+
+  async function saveStoredV3Credential(record) {
+    const entry = { ...record, id: v3OriginKey() }
+    memoryV3Cred = entry
+    try {
+      const db = await openV3Db()
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(V3_IDB_STORE, 'readwrite')
+        tx.objectStore(V3_IDB_STORE).put(entry)
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error)
+      })
+      db.close()
+    } catch {}
+    return entry
+  }
+
+  async function clearStoredV3Credential() {
+    memoryV3Cred = null
+    try {
+      const db = await openV3Db()
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(V3_IDB_STORE, 'readwrite')
+        tx.objectStore(V3_IDB_STORE).delete(v3OriginKey())
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error)
+      })
+      db.close()
+    } catch {}
+  }
+
+  function browserDeviceLabel() {
+    const ua = String(navigator.userAgent || '')
+    const os = /iPhone|iPad|iPod/i.test(ua) ? 'iOS'
+      : (/Android/i.test(ua) ? 'Android'
+        : (/Mac OS X/i.test(ua) ? 'macOS'
+          : (/Windows/i.test(ua) ? 'Windows' : 'Linux')))
+    const br = /Edg\//i.test(ua) ? 'Edge'
+      : (/Chrome\//i.test(ua) ? 'Chrome'
+        : (/Safari\//i.test(ua) ? 'Safari'
+          : (/Firefox\//i.test(ua) ? 'Firefox' : 'Browser')))
+    return `${os} ${br}`
+  }
+
+  async function deriveSessionAesKeys({ shared, salt, kid, spk, clientPub, sid, tunnelId, useV2 }) {
+    const sidBytes = unb64u(sid)
+    const info = useV2
+      ? concatBytes(
+        textBytes('dsh-remote/v2/keys'),
+        new Uint8Array([0]),
+        textBytes(tunnelId),
+        new Uint8Array([0]),
+        textBytes(kid),
+        unb64u(spk),
+        clientPub,
+        sidBytes,
+      )
+      : concatBytes(
+        textBytes('dsh-remote/v1/keys'),
+        new Uint8Array([0]),
+        textBytes(kid),
+        unb64u(spk),
+        clientPub,
+        sidBytes,
+      )
+    const hkdfKey = await crypto.subtle.importKey('raw', shared, { name: 'HKDF' }, false, ['deriveBits'])
+    const okm = new Uint8Array(
+      await crypto.subtle.deriveBits(
+        { name: 'HKDF', hash: 'SHA-256', salt: unb64u(salt), info },
+        hkdfKey,
+        512,
+      ),
+    )
+    await loadKeys(okm.slice(0, 32), okm.slice(32, 64))
+  }
+
+  /** E2EE v3 非对称凭证挑战签名认证：每次使用一次性随机 nonce + 不可导出私钥签名 + ECDH 派生会话密钥。 */
+  async function bindV3(cred) {
+    const chRes = await rawFetch(
+      `${V3_CHALLENGE_ENDPOINT}?credId=${encodeURIComponent(cred.credId)}`,
+      { method: 'GET', credentials: 'same-origin', cache: 'no-store' },
+    )
+    if (chRes.status === 404 || chRes.status === 403) {
+      await clearStoredV3Credential()
+      const err = new Error('设备凭证已失效或已被吊销，请重新认证配对')
+      err.credentialInvalid = true
+      throw err
+    }
+    if (!chRes.ok) throw new Error(`获取 v3 挑战失败: HTTP ${String(chRes.status)}`)
+    const ch = await chRes.json()
+
+    const ecdhPair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])
+    const clientPub = new Uint8Array(await crypto.subtle.exportKey('spki', ecdhPair.publicKey))
+    const cpkB64 = b64u(clientPub)
+    const serverPub = await crypto.subtle.importKey(
+      'spki',
+      unb64u(ch.spk),
+      { name: 'ECDH', namedCurve: 'P-256' },
+      false,
+      [],
+    )
+    const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: serverPub }, ecdhPair.privateKey, 256))
+
+    const ts = Date.now()
+    const signPayload = concatBytes(
+      textBytes('dsh-remote/v3/auth'),
+      new Uint8Array([0]),
+      unb64u(ch.nonce),
+      new Uint8Array([0]),
+      textBytes(ch.tunnelId),
+      new Uint8Array([0]),
+      textBytes(String(ts)),
+      new Uint8Array([0]),
+      textBytes(cpkB64),
+      new Uint8Array([0]),
+      textBytes(ch.spk),
+    )
+    const sigBuf = new Uint8Array(
+      await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, cred.privateKey, signPayload),
+    )
+
+    const bindRes = await rawFetch(V3_BIND_ENDPOINT, {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        v: 3,
+        credId: cred.credId,
+        kid: ch.kid,
+        nonce: ch.nonce,
+        ts,
+        cpk: cpkB64,
+        sig: b64u(sigBuf),
+        tunnelId: ch.tunnelId,
+      }),
+    })
+    if (bindRes.status === 401 || bindRes.status === 403) {
+      let body = null
+      try { body = await bindRes.json() } catch {}
+      if (body?.error === 'credential_not_found' || body?.error === 'tunnel_mismatch') {
+        await clearStoredV3Credential()
+        const err = new Error('设备凭证已失效，请重新认证配对')
+        err.credentialInvalid = true
+        throw err
+      }
+      throw new Error(`设备签名认证被拒绝：${String(body?.error || bindRes.status)}`)
+    }
+    if (!bindRes.ok) throw new Error(`v3 绑定失败: HTTP ${String(bindRes.status)}`)
+    const result = await bindRes.json()
+    state.sid = result.sid
+    state.credId = result.credId || cred.credId
+    state.pskKid = state.credId
+    state.tunnelId = result.tunnelId || ch.tunnelId
+    state.protoVersion = 3
+    state.authMode = 'credential'
+    state.seq = 0
+    clearPwKey()
+    try { sessionStorage.setItem(SID_STORAGE, result.sid) } catch {}
+
+    await deriveSessionAesKeys({
+      shared,
+      salt: ch.nonce,
+      kid: ch.kid,
+      spk: ch.spk,
+      clientPub,
+      sid: result.sid,
+      tunnelId: state.tunnelId,
+      useV2: true,
+    })
+    state.handshakes += 1
+    return result
+  }
+
+  /**
+   * 一次性设备配对并切入 E2EE v3：
+   * 在浏览器本地生成 extractable:false 的 ECDSA P-256 密钥对（物理不可导出），仅将公钥 SPKI 上传注册。
+   */
+  async function pairAndBindV3({ pairCode = null, password = null, psk = null } = {}) {
+    const kp = await crypto.subtle.generateKey(
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false, // 私钥不可导出：直接结构化克隆进 IndexedDB，连 XSS 都读不到明文
+      ['sign', 'verify'],
+    )
+    const pubSpki = b64u(new Uint8Array(await crypto.subtle.exportKey('spki', kp.publicKey)))
+    const label = browserDeviceLabel()
+    let pairBody = null
+
+    if (typeof pairCode === 'string' && pairCode.trim().length > 0) {
+      pairBody = { pubSpki, pairCode: pairCode.trim(), label }
+    } else if (typeof password === 'string' && password.length > 0) {
+      const hsRes = await rawFetch(HANDSHAKE_ENDPOINT, { method: 'GET', credentials: 'same-origin', cache: 'no-store' })
+      if (!hsRes.ok) throw new Error(`握手失败: HTTP ${String(hsRes.status)}`)
+      const hs = await hsRes.json()
+      if (!hs.pwKdf || !hs.tunnelId) throw new Error('当前网关不支持零知识口令配对')
+      const pwKeyBytes = await derivePasswordKeyBytes(
+        password,
+        hs.pwKdf.salt || `dsh-e2e-pw:${hs.tunnelId}`,
+        Number(hs.pwKdf.iterations || 100000),
+      )
+      const hmacKey = await crypto.subtle.importKey('raw', pwKeyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+      const proofInput = concatBytes(
+        textBytes('dsh-remote/v2/bind-pw'),
+        new Uint8Array([0]),
+        textBytes(hs.tunnelId),
+        new Uint8Array([0]),
+        textBytes(hs.kid),
+        new Uint8Array([0]),
+        textBytes(hs.spk),
+        new Uint8Array([0]),
+        textBytes(pubSpki),
+        new Uint8Array([0]),
+        unb64u(hs.nonce),
+      )
+      const proof = b64u(new Uint8Array(await crypto.subtle.sign('HMAC', hmacKey, proofInput)))
+      pairBody = {
+        auth: 'password',
+        pubSpki,
+        kid: hs.kid,
+        nonce: hs.nonce,
+        tunnelId: hs.tunnelId,
+        proof,
+        label,
+      }
+    } else if (typeof psk === 'string' && psk.length > 0) {
+      const hsRes = await rawFetch(HANDSHAKE_ENDPOINT, { method: 'GET', credentials: 'same-origin', cache: 'no-store' })
+      if (!hsRes.ok) throw new Error(`握手失败: HTTP ${String(hsRes.status)}`)
+      const hs = await hsRes.json()
+      const hmacKey = await crypto.subtle.importKey('raw', unb64u(psk), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+      const proofInput = concatBytes(
+        textBytes('dsh-remote/v2/bind'),
+        new Uint8Array([0]),
+        textBytes(hs.tunnelId),
+        new Uint8Array([0]),
+        textBytes(hs.kid),
+        new Uint8Array([0]),
+        textBytes(hs.spk),
+        new Uint8Array([0]),
+        textBytes(pubSpki),
+        new Uint8Array([0]),
+        unb64u(hs.nonce),
+      )
+      const proof = b64u(new Uint8Array(await crypto.subtle.sign('HMAC', hmacKey, proofInput)))
+      pairBody = {
+        auth: 'psk',
+        pubSpki,
+        kid: hs.kid,
+        nonce: hs.nonce,
+        tunnelId: hs.tunnelId,
+        proof,
+        label,
+      }
+    } else {
+      throw new Error('缺少配对凭据')
+    }
+
+    const pairRes = await rawFetch(V3_PAIR_ENDPOINT, {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(pairBody),
+    })
+    if (pairRes.status === 429) {
+      let body = null
+      try { body = await pairRes.json() } catch {}
+      const sec = Number(body?.retryAfterSec || 30)
+      const err = new Error(body?.hint || `密码错误次数过多，请等待 ${sec} 秒后重试`)
+      err.cooldownSec = sec
+      throw err
+    }
+    if (pairRes.status === 401) {
+      let body = null
+      try { body = await pairRes.json() } catch {}
+      const sec = Number(body?.cooldownSec || body?.retryAfterSec || 0)
+      const err = new Error(body?.hint || (pairCode ? '一次性配对码无效或已过期' : '连接密码错误，请重新输入'))
+      if (sec > 0) err.cooldownSec = sec
+      throw err
+    }
+    if (!pairRes.ok) throw new Error(`设备配对失败: HTTP ${String(pairRes.status)}`)
+    const paired = await pairRes.json()
+    const saved = await saveStoredV3Credential({
+      credId: paired.credId,
+      tunnelId: paired.tunnelId,
+      pubSpki,
+      privateKey: kp.privateKey,
+      publicKey: kp.publicKey,
+      pairedAt: Date.now(),
+    })
+    // 清除旧版可复用凭据（密码派生键与 PSK），彻底切入不可导出私钥模式
+    clearPwKey()
+    return bindV3(saved)
+  }
+
   // ───────────────────────── 握手 / 绑定 ─────────────────────────
 
-  async function bind({ password = null } = {}) {
+  async function bind({ password = null, pairCode = null } = {}) {
+    // 1) 显式一次性配对码：直接生成不可导出 ECDSA 私钥并注册公钥
+    if (typeof pairCode === 'string' && pairCode.trim().length > 0) {
+      return pairAndBindV3({ pairCode })
+    }
+
+    // 2) 优先使用 IndexedDB 中已配对的不可导出 ECDSA P-256 设备私钥（无密码、无 bearer token）
+    if (!password) {
+      const storedCred = await loadStoredV3Credential()
+      if (storedCred) {
+        try {
+          return await bindV3(storedCred)
+        } catch (err) {
+          if (!err || !err.credentialInvalid) throw err
+        }
+      }
+    }
+
+    // 3) 首次输入连接密码：自动在本地生成不可导出 ECDSA P-256 密钥对并完成 v3 配对（明文密码永不存储）
+    if (typeof password === 'string' && password.length > 0) {
+      try {
+        return await pairAndBindV3({ password })
+      } catch (err) {
+        // 429 冷却或 401 密码错误直接抛出；仅当老服务端不支持 v3 (404/405) 时降级 v2
+        if (err && (err.cooldownSec || /密码错误|冷却/.test(String(err.message || '')))) throw err
+        if (!/HTTP (404|405|501)/.test(String(err?.message || ''))) throw err
+      }
+    }
+
     const handshake = await rawFetch(HANDSHAKE_ENDPOINT, { method: 'GET', credentials: 'same-origin', cache: 'no-store' })
     if (!handshake.ok) throw new Error(`握手失败: HTTP ${String(handshake.status)}`)
     const challenge = await handshake.json()
@@ -295,6 +667,12 @@
     } else {
       const psk = currentPsk()
       if (psk) {
+        // 服务端支持 v3 时，持有 #k= 链接也自动升级为不可导出非对称设备凭证
+        if (Number(challenge.protoMax || 1) >= 3) {
+          try {
+            return await pairAndBindV3({ psk })
+          } catch {}
+        }
         authMode = 'psk'
         secretKeyBytes = unb64u(psk)
       } else {
@@ -303,7 +681,7 @@
           authMode = 'password'
           secretKeyBytes = unb64u(savedPwKey)
         } else {
-          throw new Error('地址缺少 #k=<key> 访问密钥')
+          throw new Error('需要设备配对或密码认证')
         }
       }
     }
@@ -959,8 +1337,30 @@
 
   // ───────────────────────── 启动 ─────────────────────────
 
+  function readQueryPairCode() {
+    try {
+      const sp = new URLSearchParams(location.search)
+      const raw = sp.get('pair') || sp.get('pairCode') || ''
+      return raw.trim() || null
+    } catch {
+      return null
+    }
+  }
+
+  function stripPairFromUrl() {
+    try {
+      const u = new URL(location.href)
+      if (u.searchParams.has('pair') || u.searchParams.has('pairCode')) {
+        u.searchParams.delete('pair')
+        u.searchParams.delete('pairCode')
+        history.replaceState(null, '', u.pathname + u.search + u.hash)
+      }
+    } catch {}
+  }
+
   async function boot() {
     const psk = currentPsk()
+    const queryPairCode = readQueryPairCode()
     const pwForm = document.getElementById('pw-form')
     if (pwForm) {
       let cooldownTimer = null
@@ -975,7 +1375,7 @@
             cooldownTimer = null
             if (btn) btn.disabled = false
             if (input) { input.disabled = false; input.focus() }
-            report('冷却结束，请重新输入连接密码。', false)
+            report('冷却结束，请重新输入连接密码或配对码。', false)
             return
           }
           report(`密码错误次数过多，请冷却 ${left} 秒后再试…`, true)
@@ -989,18 +1389,35 @@
         if (cooldownTimer) return
         const input = document.getElementById('pw-input')
         const btn = document.getElementById('pw-btn')
-        const value = input ? String(input.value || '') : ''
+        const value = input ? String(input.value || '').trim() : ''
         if (!value) {
-          report('请输入连接密码', true)
+          report('请输入连接密码或一次性配对码', true)
           return
         }
         if (btn) btn.disabled = true
-        report('正在本地派生密钥并建立端到端加密会话…')
+        report('正在本地生成不可导出 ECDSA 设备私钥并建立 E2EE v3 加密会话…')
         try {
           state.keys = null
           state.sid = null
-          await bind({ password: value })
-          report('已加密解锁，正在进入…')
+          if (value.startsWith('pair:')) {
+            await bind({ pairCode: value.slice(5).trim() })
+          } else {
+            try {
+              await bind({ password: value })
+            } catch (pwErr) {
+              // 若用户输入的是直接复制的一次性配对码（22 位 base64url 且无冷却提示），自动尝试配对码通道
+              if (!pwErr?.cooldownSec && /^[A-Za-z0-9_-]{18,48}$/.test(value)) {
+                try {
+                  await bind({ pairCode: value })
+                } catch {
+                  throw pwErr
+                }
+              } else {
+                throw pwErr
+              }
+            }
+          }
+          report('设备非对称密钥配对完成，正在进入…')
           location.replace('/')
         } catch (error) {
           if (error && Number(error.cooldownSec) > 0) {
@@ -1013,23 +1430,39 @@
       })
     }
 
-    if (document.getElementById('state')) {
-      const hasPwKey = Boolean(currentPwKey(null))
-      if (!psk && !hasPwKey) {
-        report(pwForm ? '请输入远程连接密码进行加密解锁。' : '缺少 #k=<key> 访问密钥，请用完整链接打开。', !pwForm)
+    if (queryPairCode) {
+      stripPairFromUrl()
+      report('正在通过一次性配对码生成不可导出 ECDSA 私钥并注册公钥…')
+      try {
+        await bind({ pairCode: queryPairCode })
+        report('设备配对并加密解锁成功，正在进入…')
+        location.replace('/')
+        return
+      } catch (error) {
+        report(`配对失败：${String(error?.message ?? error)}`, true)
         return
       }
-      report('正在建立端到端加密会话…')
+    }
+
+    const storedV3 = await loadStoredV3Credential()
+
+    if (document.getElementById('state')) {
+      const hasPwKey = Boolean(currentPwKey(null))
+      if (!storedV3 && !psk && !hasPwKey) {
+        report(pwForm ? '请输入连接密码（或一次性配对码）完成本设备非对称密钥配对。' : '需要一次性配对码或完整加密链接打开。', !pwForm)
+        return
+      }
+      report(storedV3 ? '正在使用本机不可导出 ECDSA 私钥完成随机挑战签名认证…' : '正在建立端到端加密会话…')
       try {
         await ensureSession()
-        report('已解锁，正在进入…')
+        report('已加密解锁，正在进入…')
         location.replace('/')
       } catch (error) {
         report(`解锁失败：${String(error?.message ?? error)}`, true)
       }
       return
     }
-    if (!psk && !currentPwKey(null)) return
+    if (!storedV3 && !psk && !currentPwKey(null)) return
     ensureSession().catch((error) => {
       console.warn('[dsh-remote] session failed', error)
     })
@@ -1037,10 +1470,13 @@
 
   window.__DSH_REMOTE__ = {
     state,
-    version: 2,
+    version: 3,
     wsStats,
     bind: ensureSession,
     bindWithPassword: (password) => bind({ password }),
+    pairWithCode: (pairCode) => bind({ pairCode }),
+    clearCredential: clearStoredV3Credential,
+    credId: () => state.credId,
     pskKid: () => state.pskKid,
     tunnelId: () => state.tunnelId,
     protoVersion: () => state.protoVersion,

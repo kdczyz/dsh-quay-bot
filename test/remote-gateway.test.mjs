@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_GATEWAY_URL, RemoteGateway, buildHostPublicUrl, normalizeGatewayUrl } from '../modules/remote/host.js'
 import { createGatewayAgent, decodeBinFrame, encodeBinFrame } from '../modules/remote/src/gateway-agent.mjs'
-import { resolveInboundHost } from '../modules/remote/src/gateway-worker.js'
 import { acceptUpgrade } from '../modules/remote/src/ws.mjs'
 import { gunzipSync } from 'node:zlib'
 
@@ -17,35 +16,6 @@ function tempHome() {
 }
 
 const noopLogger = { info() {}, warn() {}, error() {}, log() {} }
-
-test('resolveInboundHost：路径/Query/Header/Cookie 精准路由且绝不跨主机 fallback', () => {
-  const mkReq = (url, headers = {}) => ({
-    url,
-    headers: new Headers(headers),
-  })
-
-  // 1) 路径第一段命中
-  const r1 = resolveInboundHost(mkReq('https://dsh-gateway.example.workers.dev/h1234567890abcdef/__dsh/health'), new URL('https://dsh-gateway.example.workers.dev/h1234567890abcdef/__dsh/health'))
-  assert.deepEqual(r1, { hostId: 'h1234567890abcdef', stripHostPrefix: true, setHostCookie: true })
-
-  // 2) 保留段 /api/remote.mux 无 Cookie 绝不 fallback
-  const r2 = resolveInboundHost(mkReq('https://dsh-gateway.example.workers.dev/api/remote.mux'), new URL('https://dsh-gateway.example.workers.dev/api/remote.mux'))
-  assert.equal(r2, null)
-
-  // 3) 保留段带 dsh-auth-gw-host Cookie 精准回源
-  const r3 = resolveInboundHost(
-    mkReq('https://dsh-gateway.example.workers.dev/api/remote.mux', { cookie: 'dsh-auth-relay=abc; dsh-auth-gw-host=h1234567890abcdef' }),
-    new URL('https://dsh-gateway.example.workers.dev/api/remote.mux'),
-  )
-  assert.deepEqual(r3, { hostId: 'h1234567890abcdef', stripHostPrefix: false, setHostCookie: false })
-
-  // 4) 自定义泛域名子域路由
-  const r4 = resolveInboundHost(
-    mkReq('https://h1234567890abcdef.gw.example.com/api/status'),
-    new URL('https://h1234567890abcdef.gw.example.com/api/status'),
-  )
-  assert.deepEqual(r4, { hostId: 'h1234567890abcdef', stripHostPrefix: false, setHostCookie: false })
-})
 
 test('normalizeGatewayUrl 与 RemoteGateway 身份生成、自定义中转地址、重置主机 ID', async () => {
   assert.equal(normalizeGatewayUrl(''), DEFAULT_GATEWAY_URL)

@@ -19,8 +19,11 @@ import { connectWebSocket } from './ws.mjs'
 const CHUNK_BYTES = 64 * 1024
 const HIGH_PRIO_MAX_RES = 32 * 1024
 const GZIP_MIN_BYTES = 1024
+const GZIP_LEVEL = 4
+const BULK_BACKPRESSURE_BYTES = 256 * 1024
 const HEARTBEAT_INTERVAL_MS = 15_000
-const HEARTBEAT_TIMEOUT_MS = 32_000
+const HEARTBEAT_TIMEOUT_RT_MS = 45_000
+const HEARTBEAT_TIMEOUT_BULK_MS = 90_000
 const INITIAL_BACKOFF_MS = 300
 const MAX_BACKOFF_MS = 10_000
 const MAX_WS_QUEUE = 512
@@ -169,6 +172,10 @@ export function createGatewayAgent({
     lane.highQueue = []
     lane.bulkQueue = []
     lane.draining = false
+    if (lane.drainTimer) {
+      clearTimeout(lane.drainTimer)
+      lane.drainTimer = null
+    }
   }
 
   const scheduleLaneDrain = (lane) => {
@@ -184,15 +191,39 @@ export function createGatewayAgent({
       clearLaneQueues(lane)
       return
     }
+    // 高优先级帧（ping、控制帧、实时 WS、小接口）始终优先下发
     while (lane.highQueue.length > 0) {
       const item = lane.highQueue.shift()
       if (item.bin) ws.sendBinary(item.data)
       else ws.sendText(item.data)
     }
+    // 大包分片受内核 TCP 发送缓冲区背压控制（≤ 256KB），避免 4MB JS/CSS 把 ping 与高优帧堵死在发送队列尾部导致假心跳超时
     if (lane.bulkQueue.length > 0) {
+      const bufferedBytes = Number(ws.socket?.writableLength || 0)
+      if (bufferedBytes > BULK_BACKPRESSURE_BYTES) {
+        if (!lane.drainTimer) {
+          const resume = () => {
+            if (lane.drainTimer) {
+              clearTimeout(lane.drainTimer)
+              lane.drainTimer = null
+            }
+            lane.lastDrainAt = Date.now()
+            scheduleLaneDrain(lane)
+          }
+          ws.socket?.once?.('drain', resume)
+          lane.drainTimer = setTimeout(() => {
+            lane.drainTimer = null
+            ws.socket?.removeListener?.('drain', resume)
+            scheduleLaneDrain(lane)
+          }, 80)
+          lane.drainTimer.unref?.()
+        }
+        return
+      }
       const item = lane.bulkQueue.shift()
       if (item.bin) ws.sendBinary(item.data)
       else ws.sendText(item.data)
+      lane.lastDrainAt = Date.now()
     }
     if (lane.highQueue.length > 0 || lane.bulkQueue.length > 0) {
       scheduleLaneDrain(lane)
@@ -319,7 +350,7 @@ export function createGatewayAgent({
             outHeaders['content-encoding'] = 'gzip'
             delete outHeaders['content-length']
             sendJson(ws, { type: 'res-start', id, status, headers: outHeaders }, false)
-            gzipStream = createGzip({ level: 1 })
+            gzipStream = createGzip({ level: GZIP_LEVEL })
             gzipStream.on('data', (gzChunk) => {
               sendRawChunks(Buffer.isBuffer(gzChunk) ? gzChunk : Buffer.from(gzChunk))
             })
@@ -366,7 +397,7 @@ export function createGatewayAgent({
             let total = buffered.length > 0 ? Buffer.concat(buffered) : Buffer.alloc(0)
             if (canGzip && total.length >= GZIP_MIN_BYTES) {
               try {
-                const compressed = gzipSync(total, { level: 1 })
+                const compressed = gzipSync(total, { level: GZIP_LEVEL })
                 if (compressed.length < total.length) {
                   total = compressed
                   outHeaders['content-encoding'] = 'gzip'
@@ -673,6 +704,7 @@ export function createGatewayAgent({
       lane.backoffMs = INITIAL_BACKOFF_MS
       lane.state = 'connected'
       lane.lastPongAt = Date.now()
+      lane.lastDrainAt = Date.now()
       lastError = null
       connectedAt = connectedAt || new Date().toISOString()
       writeStatus()
@@ -681,9 +713,15 @@ export function createGatewayAgent({
       ws.on('message', (payload, isText) => handleTunnelMessage(lane, ws, payload, isText))
       ws.on('pong', () => { lane.lastPongAt = Date.now() })
 
+      const laneTimeoutMs = lane.name === 'bulk' ? HEARTBEAT_TIMEOUT_BULK_MS : HEARTBEAT_TIMEOUT_RT_MS
       lane.heartbeatTimer = setInterval(() => {
         if (ws.closed) return
-        if (Date.now() - lane.lastPongAt > HEARTBEAT_TIMEOUT_MS) {
+        const now = Date.now()
+        // bulk 泳道正在大流量上行大文件时，若 TCP 缓冲区近期仍在持续 drain，不误判心跳超时
+        const bulkActivelyDraining = lane.name === 'bulk'
+          && (lane.bulkQueue.length > 0 || Number(ws.socket?.writableLength || 0) > 0)
+          && (now - lane.lastDrainAt < 30_000)
+        if (!bulkActivelyDraining && now - lane.lastPongAt > laneTimeoutMs) {
           lastError = `${lane.name}: heartbeat timeout`
           logger.warn?.(`[agent:${lane.name}] heartbeat timeout, reconnecting`)
           ws.close(4001, 'heartbeat timeout')
@@ -694,7 +732,7 @@ export function createGatewayAgent({
           currentE2eStrict = latestStrict
           sendJson(ws, { type: 'agent-policy', e2eStrict: currentE2eStrict }, true)
         }
-        ws.sendText('ping')
+        enqueueText(ws, 'ping', true)
       }, HEARTBEAT_INTERVAL_MS)
 
       ws.on('close', (code, reason) => {
@@ -757,8 +795,10 @@ export function createGatewayAgent({
       attempts: 0,
       backoffMs: INITIAL_BACKOFF_MS,
       lastPongAt: 0,
+      lastDrainAt: 0,
       heartbeatTimer: null,
       reconnectTimer: null,
+      drainTimer: null,
       highQueue: [],
       bulkQueue: [],
       draining: false,

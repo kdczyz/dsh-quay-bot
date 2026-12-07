@@ -17,6 +17,7 @@
           const [toast, setToast] = useState('')
           const [downloadSource, setDownloadSource] = useState('mirror')
           const [passwordInput, setPasswordInput] = useState('')
+          const [authFrameHeight, setAuthFrameHeight] = useState(470)
           const toastTimer = useRef(null)
 
           const flash = (message) => {
@@ -44,6 +45,10 @@
               return
             }
             if (inferMode(next) === 'quick' && next.cloudflared && next.cloudflared.needsDownload) {
+              setError('')
+              return
+            }
+            if (next.needsHubLogin || (next.gateway && next.gateway.needsLogin)) {
               setError('')
               return
             }
@@ -92,9 +97,73 @@
           const currentMode = inferMode(data)
           const isQuick = currentMode === 'quick'
           const isWorker = !isQuick
+          const currentChannel = (data && data.gateway && data.gateway.channel === 'self') ? 'self' : 'cf'
+          const isSelfChannel = Boolean(isWorker && currentChannel === 'self')
+          const hubAccount = (data && data.hubAccount) || null
+          const needsHubLogin = Boolean(isSelfChannel && (data && (data.needsHubLogin || (data.gateway && data.gateway.needsLogin) || !hubAccount)))
+          const hubAuthUrl = (data && (data.hubAuthUrl || (data.gateway && data.gateway.authUrl))) || 'https://meapi.cc.cd:8444/auth'
           const needsCloudflared = Boolean(hasPassword && isQuick && data && data.cloudflared && data.cloudflared.needsDownload)
           const qrImage = data && (data.qrDataUrl || data.connectQrDataUrl)
           const qrUrl = (data && (data.qrUrl || data.publicUrl)) || ''
+
+          // 监听通道 2 内嵌认证页（meapi.cc.cd:8444/auth）发回的登录/注册成功与高度自适应消息
+          useEffect(() => {
+            if (!needsHubLogin) return undefined
+            let expectedOrigin = ''
+            try { expectedOrigin = new URL(hubAuthUrl).origin } catch {}
+            const onMessage = async (event) => {
+              if (expectedOrigin && event.origin !== expectedOrigin) return
+              const msg = event && event.data
+              if (!msg || typeof msg !== 'object') return
+              if (msg.type === 'dsh-hub-auth-resize' && Number.isFinite(Number(msg.height))) {
+                const clamped = Math.max(360, Math.min(720, Math.ceil(Number(msg.height)) + 10))
+                setAuthFrameHeight(clamped)
+                return
+              }
+              if (msg.type === 'dsh-hub-auth-success' && msg.email && msg.hostId && msg.agentSecret && msg.password) {
+                setError('')
+                setBusy(t('remote.hubLoginSyncing'))
+                try {
+                  const res = await hostCommand('remote.hubLogin', {
+                    email: msg.email,
+                    hostId: msg.hostId,
+                    slug: msg.slug || msg.hostId,
+                    secret: msg.agentSecret,
+                    password: msg.password,
+                    gatewayUrl: msg.gatewayUrl,
+                    publicUrl: msg.publicUrl,
+                  })
+                  const next = (res && res.status) || (await hostRequest('remote'))
+                  setData(next)
+                  syncRemoteError(next)
+                  flash(t('remote.hubLoginSuccess'))
+                } catch (failure) {
+                  setError(String(failure && failure.message ? failure.message : failure))
+                } finally {
+                  setBusy('')
+                }
+              }
+            }
+            window.addEventListener('message', onMessage)
+            return () => window.removeEventListener('message', onMessage)
+          }, [needsHubLogin, hubAuthUrl])
+
+          const hubLogout = async () => {
+            if (busy) return
+            setError('')
+            setBusy(t('remote.hubLogout'))
+            try {
+              const res = await hostCommand('remote.hubLogout')
+              const next = (res && res.status) || (await hostRequest('remote'))
+              setData(next)
+              setError('')
+              flash(t('remote.hubLoggedOut'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
 
           const toggleFollow = async () => {
             if (busy || !hasPassword) return
@@ -129,6 +198,23 @@
               if (!(res && res.needsCloudflared)) {
                 flash(targetMode === 'quick' ? t('remote.modeSwitchedQuick') : t('remote.modeSwitchedWorker'))
               }
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const switchChannel = async (targetChannel) => {
+            if (targetChannel === currentChannel || busy) return
+            setError('')
+            setBusy(t('remote.channelSwitching'))
+            try {
+              const res = await hostCommand('remote.setChannel', { channel: targetChannel })
+              const next = (res && res.status) || (await hostRequest('remote'))
+              setData(next)
+              syncRemoteError(next)
+              flash(targetChannel === 'self' ? t('remote.channelSwitchedSelf') : t('remote.channelSwitchedCf'))
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
             } finally {
@@ -323,7 +409,39 @@
                 disabled: Boolean(busy) || passwordInput.trim().length < 4,
               }, t('remote.pwChangeBtn'))))
 
-          const switchChecked = Boolean(hasPassword && (followEnabled || (data && data.running)))
+          const switchChecked = Boolean(hasPassword && !needsHubLogin && (followEnabled || (data && data.running)))
+          const docTheme = (typeof document !== 'undefined'
+            && (document.documentElement.getAttribute('data-theme') === 'light'
+              || document.body?.classList?.contains('light')))
+            ? 'light'
+            : 'dark'
+          const embedAuthSrc = `${hubAuthUrl}${hubAuthUrl.includes('?') ? '&' : '?'}embed=1&theme=${docTheme}`
+
+          const hubAuthPane = h('div', { className: 'bm-remote-auth-wrap' },
+            h('iframe', {
+              className: 'bm-remote-auth-frame',
+              src: embedAuthSrc,
+              title: t('remote.hubLoginRequired'),
+              style: { height: `${authFrameHeight}px` },
+            }),
+            h('div', { className: 'bm-remote-auth-foot' },
+              h('a', { href: hubAuthUrl, target: '_blank', rel: 'noreferrer' }, t('remote.hubOpenStandalone'))))
+
+          const hubAccountBar = hubAccount
+            ? h('div', { className: 'bm-remote-hub-bar' },
+              h('div', { className: 'bm-remote-hub-meta' },
+                h('div', { className: 'bm-remote-hub-email' }, `${t('remote.hubAccountBadge')} · ${hubAccount.email}`),
+                h('div', { className: 'bm-remote-hub-sub' }, t('remote.hubPwSyncedHint'))),
+              h('button', {
+                type: 'button',
+                className: 'bm-remote-btn',
+                'data-danger': 'true',
+                disabled: Boolean(busy),
+                onClick: hubLogout,
+              }, t('remote.hubLogout')))
+            : null
+
+          const showTunnelControls = Boolean(!needsHubLogin && hasPassword && !needsCloudflared)
 
           const dialog = h('div', {
             className: 'bm-modal-backdrop bm-remote-backdrop',
@@ -333,14 +451,16 @@
               h('div', { className: 'bm-remote-head' },
                 h('div', null,
                   h('div', { className: 'bm-remote-title' },
-                    h('span', { className: 'bm-remote-status-dot', 'data-state': statusState }),
+                    h('span', { className: 'bm-remote-status-dot', 'data-state': needsHubLogin ? 'off' : statusState }),
                     t('remote.title')),
                   h('div', { className: 'bm-remote-sub' },
-                    hasPassword
-                      ? `${statusText} · ${switchChecked ? t('remote.followOnHint') : t('remote.followOffHint')}`
-                      : t('remote.pwGateTitle'))),
+                    needsHubLogin
+                      ? t('remote.hubLoginRequired')
+                      : (hasPassword
+                        ? `${statusText} · ${switchChecked ? t('remote.followOnHint') : t('remote.followOffHint')}`
+                        : t('remote.pwGateTitle')))),
                 h('div', { className: 'bm-remote-head-right' },
-                  hasPassword
+                  hasPassword && !needsHubLogin
                     ? h('label', { className: 'bm-remote-switch-wrap', title: t('remote.followSwitch') },
                       h('span', null, t('remote.followSwitch')),
                       h('button', {
@@ -358,32 +478,56 @@
               h('div', { className: 'bm-remote-body' },
                 !data
                   ? h('div', { className: 'bm-remote-empty' }, t('remote.starting'))
-                  : (!hasPassword
-                    ? passwordGatePane
-                    : h(React.Fragment, null,
-                      h('div', { className: 'bm-remote-tabs' },
+                  : h(React.Fragment, null,
+                    h('div', { className: 'bm-remote-tabs' },
+                      h('button', {
+                        type: 'button',
+                        className: 'bm-remote-tab',
+                        'data-active': isQuick ? 'true' : 'false',
+                        disabled: Boolean(busy),
+                        onClick: () => { void switchMode('quick') },
+                      }, t('remote.modeQuickShort')),
+                      h('button', {
+                        type: 'button',
+                        className: 'bm-remote-tab',
+                        'data-active': isWorker ? 'true' : 'false',
+                        disabled: Boolean(busy),
+                        onClick: () => { void switchMode('worker') },
+                      }, t('remote.modeWorkerShort'))),
+                    h('div', { className: 'bm-remote-explain' },
+                      isQuick ? t('remote.modeQuickExplain') : t('remote.modeWorkerExplain')),
+                    isWorker
+                      ? h('div', { className: 'bm-remote-channels' },
                         h('button', {
                           type: 'button',
-                          className: 'bm-remote-tab',
-                          'data-active': isQuick ? 'true' : 'false',
+                          className: 'bm-remote-channel-btn',
+                          'data-active': currentChannel === 'cf' ? 'true' : 'false',
                           disabled: Boolean(busy),
-                          onClick: () => { void switchMode('quick') },
-                        }, t('remote.modeQuickShort')),
+                          onClick: () => { void switchChannel('cf') },
+                        },
+                          h('span', { className: 'bm-remote-channel-name' }, t('remote.channelCf')),
+                          h('span', { className: 'bm-remote-channel-sub' }, t('remote.channelCfSub'))),
                         h('button', {
                           type: 'button',
-                          className: 'bm-remote-tab',
-                          'data-active': isWorker ? 'true' : 'false',
+                          className: 'bm-remote-channel-btn',
+                          'data-active': currentChannel === 'self' ? 'true' : 'false',
                           disabled: Boolean(busy),
-                          onClick: () => { void switchMode('worker') },
-                        }, t('remote.modeWorkerShort'))),
-                      h('div', { className: 'bm-remote-explain' },
-                        isQuick ? t('remote.modeQuickExplain') : t('remote.modeWorkerExplain')),
-                      tunnelMainPane,
-                      sharedPasswordPane)),
+                          onClick: () => { void switchChannel('self') },
+                        },
+                          h('span', { className: 'bm-remote-channel-name' }, t('remote.channelSelf')),
+                          h('span', { className: 'bm-remote-channel-sub' }, t('remote.channelSelfSub'))))
+                      : null,
+                    isSelfChannel
+                      ? (needsHubLogin
+                        ? hubAuthPane
+                        : h(React.Fragment, null, hubAccountBar, tunnelMainPane))
+                      : (!hasPassword
+                        ? passwordGatePane
+                        : h(React.Fragment, null, tunnelMainPane, sharedPasswordPane))),
                 busy ? h('div', { className: 'bm-remote-busy' }, busy) : null,
                 error ? h('div', { className: 'bm-remote-error' }, error) : null),
 
-              hasPassword && !needsCloudflared
+              showTunnelControls
                 ? h('div', { className: 'bm-remote-foot' },
                   h('div', { className: 'bm-remote-actions-bar' },
                     toast ? h('span', { className: 'bm-remote-toast', style: { marginRight: 'auto' } }, toast) : null,

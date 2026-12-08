@@ -1,3 +1,6 @@
+        /** Six prompt components shown as coverage chips in the Bot detail audit card. */
+        const PROMPT_COMPONENT_KEYS = ['role', 'context', 'task', 'constraints', 'format', 'examples']
+
         function BotForm(props) {
           const t = useT()
           const [draft, setDraft] = useState(props.initial)
@@ -215,6 +218,33 @@
                 placeholder: t('form.instructionsPlaceholder'),
                 onChange: event => setDraft({ ...draft, instructions: event.target.value }),
               })),
+            h('details', { className: 'bm-advanced' },
+              h('summary', null, t('form.promptAdvanced')),
+              h('p', { className: 'bm-form-hint' }, t('form.promptAdvancedHint')),
+              h('label', { className: 'bm-label' }, t('form.audience'),
+                h('input', {
+                  className: 'bm-input', value: draft.audience || '',
+                  placeholder: t('form.audiencePlaceholder'),
+                  onChange: event => setDraft({ ...draft, audience: event.target.value }),
+                })),
+              h('label', { className: 'bm-label' }, t('form.outputContract'),
+                h('textarea', {
+                  className: 'bm-area', value: draft.outputContract || '', rows: 2,
+                  placeholder: t('form.outputContractPlaceholder'),
+                  onChange: event => setDraft({ ...draft, outputContract: event.target.value }),
+                })),
+              h('label', { className: 'bm-label' }, t('form.escalation'),
+                h('textarea', {
+                  className: 'bm-area', value: draft.escalation || '', rows: 2,
+                  placeholder: t('form.escalationPlaceholder'),
+                  onChange: event => setDraft({ ...draft, escalation: event.target.value }),
+                })),
+              h('label', { className: 'bm-label' }, t('form.handoff'),
+                h('input', {
+                  className: 'bm-input', value: draft.handoff || '',
+                  placeholder: t('form.handoffPlaceholder'),
+                  onChange: event => setDraft({ ...draft, handoff: event.target.value }),
+                }))),
             h(BotAvatarEditor, {
               mode: props.mode,
               useCustom: avatarCustom,
@@ -422,6 +452,7 @@
               botId: props.bot.id,
               name: draft.name,
               prompt: draft.prompt,
+              contract: draft.contract,
               schedule: draft.schedule,
               tz: draft.tz,
               policy: { repeat: draft.repeat },
@@ -473,7 +504,17 @@
           const t = useT()
           const [confirming, setConfirming] = useState(false)
           const [migrating, setMigrating] = useState(false)
+          const [audit, setAudit] = useState(null)
           const bot = props.bot
+          const auditKey = `${bot.id}:${bot.updatedAt || ''}:${bot.role || ''}:${bot.instructions || ''}:${bot.audience || ''}:${bot.outputContract || ''}:${bot.escalation || ''}`
+          useEffect(() => {
+            if (typeof props.onCommand !== 'function' || !bot.id) return undefined
+            let alive = true
+            props.onCommand('prompt.audit', { botId: bot.id })
+              .then((result) => { if (alive) setAudit(result && result.audit ? result.audit : null) })
+              .catch(() => { if (alive) setAudit(null) })
+            return () => { alive = false }
+          }, [auditKey])
           const summary = props.summary
           const catalog = props.models && props.models.catalog
           const modelSelection = effectiveModelOf(catalog, bot.model)
@@ -506,6 +547,35 @@
             h('section', { className: 'bm-block' },
               h('h3', null, t('detail.instructions')),
               h('p', null, bot.instructions || t('form.instructionsPlaceholder'))),
+            bot.audience
+              ? h('section', { className: 'bm-block' }, h('h3', null, t('detail.audience')), h('p', null, bot.audience))
+              : null,
+            bot.outputContract
+              ? h('section', { className: 'bm-block' }, h('h3', null, t('detail.outputContract')), h('p', null, bot.outputContract))
+              : null,
+            bot.escalation
+              ? h('section', { className: 'bm-block' }, h('h3', null, t('detail.escalation')), h('p', null, bot.escalation))
+              : null,
+            bot.handoff
+              ? h('section', { className: 'bm-block' }, h('h3', null, t('detail.handoff')), h('p', null, bot.handoff))
+              : null,
+            audit
+              ? h('section', { className: 'bm-block bm-audit' },
+                h('div', { className: 'bm-block-head' },
+                  h('h3', null, t('prompt.title')),
+                  h('span', { className: 'bm-audit-verdict', 'data-verdict': audit.verdict },
+                    `${t(`prompt.${audit.verdict}`)} · ${Math.round((audit.score || 0) * 100)}%`)),
+                h('div', { className: 'bm-audit-parts' },
+                  PROMPT_COMPONENT_KEYS.map((key) => h('span', {
+                    key, className: 'bm-cap', 'data-state': audit.components && audit.components[key] ? 'yes' : 'no',
+                  }, t(`prompt.component.${key}`)))),
+                audit.issues && audit.issues.length > 0
+                  ? h('ul', { className: 'bm-audit-issues' },
+                    audit.issues.slice(0, 4).map((issue, index) => h('li', {
+                      key: `${issue.code}-${index}`, 'data-level': issue.level,
+                    }, issue.message)))
+                  : h('p', { className: 'bm-muted' }, t('prompt.ok')))
+              : null,
             h('section', { className: 'bm-block' },
               h('h3', null, t('detail.model')),
               h('p', null, describeModel(t, catalog, bot.model)),

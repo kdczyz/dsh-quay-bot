@@ -180,6 +180,21 @@ window.__ModuleLoader__.load({
         'pane.expand': 'Expand bot list',
         'detail.workspace': 'Workspace',
         'detail.instructions': 'Standing instructions',
+        'detail.audience': 'Serves',
+        'detail.outputContract': 'A finished answer contains',
+        'detail.escalation': 'Stop and ask me before',
+        'detail.handoff': 'Teammates hand it',
+        'prompt.title': 'Prompt check',
+        'prompt.ready': 'Ready',
+        'prompt.thin': 'Thin',
+        'prompt.vague': 'Vague',
+        'prompt.ok': 'No gaps found: role, boundaries and answer shape are stated.',
+        'prompt.component.role': 'Role',
+        'prompt.component.context': 'Context',
+        'prompt.component.task': 'Task',
+        'prompt.component.constraints': 'Limits',
+        'prompt.component.format': 'Format',
+        'prompt.component.examples': 'Examples',
         'detail.sessions': 'Sessions in this workspace',
         'detail.noSessions': 'No session yet',
         'chat.new': 'New chat',
@@ -211,6 +226,16 @@ window.__ModuleLoader__.load({
         'form.rolePlaceholder': 'e.g. Research and sources',
         'form.instructions': 'Standing instructions',
         'form.instructionsPlaceholder': 'What this Bot owns, how it should work, what it must not do.',
+        'form.promptAdvanced': 'Prompt contract (optional)',
+        'form.promptAdvancedHint': 'Explicit boundaries beat implicit expectations: who the Bot serves, what a finished answer contains, where it must stop and ask, and what a teammate hands over. Empty fields fall back to safe defaults.',
+        'form.audience': 'Serves',
+        'form.audiencePlaceholder': 'e.g. the Platform team in #platform',
+        'form.outputContract': 'A finished answer contains',
+        'form.outputContractPlaceholder': 'e.g. the result, the source link, the one next step',
+        'form.escalation': 'Stop and ask me before',
+        'form.escalationPlaceholder': 'e.g. contacting a customer, deleting a record, spending money',
+        'form.handoff': 'Teammates hand it',
+        'form.handoffPlaceholder': 'e.g. a research brief with one link per claim',
         'form.color': 'Colour',
         'form.avatar': 'Bot Avatar (optional)',
         'avatar.modeRandom': 'Random (default)',
@@ -307,6 +332,18 @@ window.__ModuleLoader__.load({
         'routine.prompt': 'Instruction',
         'routine.promptLabel': 'What it should do',
         'routine.promptPlaceholder': 'What should this Bot do when the routine fires?',
+        'routine.contract': 'Run contract (optional)',
+        'routine.contractHint': 'A routine runs while nobody watches, so every gap becomes a decision it makes alone. Say what it reads, produces, may do by itself, must ask about, and what to do when a source fails.',
+        'routine.contractInputs': 'Reads',
+        'routine.contractInputsPlaceholder': 'e.g. the Accounts sheet and the support queue for the last 7 days',
+        'routine.contractOutput': 'Produces',
+        'routine.contractOutputPlaceholder': 'e.g. a report with source links, posted in this chat',
+        'routine.contractAllowed': 'May do without asking',
+        'routine.contractAllowedPlaceholder': 'e.g. read sources, write drafts, update the report file',
+        'routine.contractApproval': 'Ask the user before',
+        'routine.contractApprovalPlaceholder': 'e.g. contacting a customer or changing a record',
+        'routine.contractFailure': 'If a source is missing or stale',
+        'routine.contractFailurePlaceholder': 'e.g. name the failed source and stop; do not reuse old data',
         'routine.hint': 'The Host evaluates this cron itself and wakes the Bot even after a restart. Example: 0 9 * * 1-5.',
         'routine.create': 'Create routine',
         'routine.delete': 'Delete',
@@ -717,20 +754,20 @@ window.__ModuleLoader__.load({
         'screen.routinesNew': 'New scheduled task',
         'remote.button': 'Remote',
         'remote.title': 'Remote access',
-        'remote.subtitle': 'Choose between temporary Cloudflare quick tunnel or permanent central Workers relay.',
-        'remote.appSubtitle': 'Two modes: Temporary (Cloudflare quick tunnel) or Permanent (central Workers fixed relay).',
+        'remote.subtitle': 'Choose between a temporary Cloudflare quick tunnel or a persistent self-hosted relay.',
+        'remote.appSubtitle': 'Two modes: Temporary (Cloudflare quick tunnel) or Persistent (self-hosted relay).',
         'remote.starting': 'Starting the gateway…',
         'remote.tunnelStarting': 'Connecting remote tunnel…',
         'remote.modeTitle': 'Connection mode',
         'remote.modeQuick': 'Temporary (Quick Tunnel)',
         'remote.modeQuickDesc': 'Uses Cloudflare temporary tunnel (trycloudflare.com). Ready to use; address changes after restart or sleep.',
-        'remote.modeWorker': 'Permanent (Workers Relay)',
-        'remote.modeWorkerDesc': 'Uses central Cloudflare Workers relay. No cloudflared needed; dedicated fixed domain per host.',
+        'remote.modeWorker': 'Persistent (Self-Hosted Relay)',
+        'remote.modeWorkerDesc': 'Uses the self-hosted direct relay (quaybot.cc.cd). No cloudflared needed; the relay address stays fixed.',
         'remote.modeActive': 'In use',
         'remote.modeSwitchingQuick': 'Switching to Temporary mode (Cloudflare quick tunnel)…',
-        'remote.modeSwitchingWorker': 'Switching to Permanent mode (central Workers relay)…',
+        'remote.modeSwitchingWorker': 'Switching to Persistent mode (self-hosted relay)…',
         'remote.modeSwitchedQuick': 'Switched to Temporary mode (Cloudflare quick tunnel)',
-        'remote.modeSwitchedWorker': 'Switched to Permanent mode (central Workers relay)',
+        'remote.modeSwitchedWorker': 'Switched to Persistent mode (self-hosted relay)',
         'remote.setupTitle': 'Download cloudflared (required for Temporary mode)',
         'remote.setupDesc': 'cloudflared was not found on this machine (~15 MB, one-time download). Choose a download source to continue:',
         'remote.sourceMirror': 'China Mirror',
@@ -740,7 +777,7 @@ window.__ModuleLoader__.load({
         'remote.downloadAndStart': 'Download & Start',
         'remote.downloadingMirror': 'Downloading cloudflared from China mirror and starting tunnel…',
         'remote.downloadingOfficial': 'Downloading cloudflared from GitHub official and starting tunnel…',
-        'remote.gatewaySection': 'Permanent · Central Workers Relay',
+        'remote.gatewaySection': 'Persistent · Self-Hosted Relay',
         'remote.gatewayHint': 'Every host gets an isolated Durable Object subdomain with a dedicated secret. Address stays fixed across restarts.',
         'remote.gatewayUrlPlaceholder': 'Relay URL (leave empty for default)',
         'remote.gatewaySaveBtn': 'Save relay URL',
@@ -773,18 +810,11 @@ window.__ModuleLoader__.load({
         'remote.modeQuickShort': 'Temporary',
         'remote.modeWorkerShort': 'Persistent',
         'remote.modeQuickExplain': 'Self-hosted Cloudflare temporary tunnel. Server restarts, DSH gateway restarts, or Cloudflare network jitters may drop the temporary tunnel and require reconnecting.',
-        'remote.modeWorkerExplain': 'End-to-end encrypted (E2EE v2) fixed tunnel. Tunnel address stays fixed and tokens/passwords are never leaked or forwarded. Switch between Channel 1 (Cloudflare cloud relay) and Channel 2 (self-hosted direct server meapi.cc.cd) for optimal routing; stays connected as long as DSH is online.',
-        'remote.channelCf': 'Channel 1 · Cloudflare Relay',
-        'remote.channelCfSub': 'mibaot.us.ci (optimized IP)',
-        'remote.channelSelf': 'Channel 2 · Self-Hosted Direct',
-        'remote.channelSelfSub': 'meapi.cc.cd:8444 (account required)',
-        'remote.channelSwitching': 'Switching relay channel…',
-        'remote.channelSwitchedCf': 'Switched to Channel 1 (Cloudflare Relay)',
-        'remote.channelSwitchedSelf': 'Switched to Channel 2 (Self-Hosted meapi.cc.cd)',
-        'remote.hubLoginRequired': 'Account login required for Channel 2',
-        'remote.hubLoginSyncing': 'Signing in and syncing connection password…',
+        'remote.modeWorkerExplain': 'End-to-end encrypted (E2EE v3) relay connection over the self-hosted direct server (quaybot.cc.cd). The tunnel address stays fixed and tokens/passwords are never leaked or forwarded; stays connected as long as DSH is online.',
+        'remote.hubLoginRequired': 'Account login required for the relay connection',
+        'remote.hubLoginSyncing': 'Signing in and enabling the relay connection…',
         'remote.hubLoginSuccess': 'Signed in — connection password synced to your account password',
-        'remote.hubLoggedOut': 'Signed out of Channel 2',
+        'remote.hubLoggedOut': 'Signed out of the relay account',
         'remote.hubLogout': 'Sign out',
         'remote.hubAccountBadge': 'Signed in',
         'remote.hubPwSyncedHint': 'Connection password automatically equals your account login password (no separate password needed).',
@@ -1021,6 +1051,21 @@ window.__ModuleLoader__.load({
         'pane.expand': '展开机器人侧栏',
         'detail.workspace': '工作区',
         'detail.instructions': '常驻指令',
+        'detail.audience': '服务对象',
+        'detail.outputContract': '完成标志',
+        'detail.escalation': '必须先问我',
+        'detail.handoff': '队友交给它的活',
+        'prompt.title': '提示词体检',
+        'prompt.ready': '可用',
+        'prompt.thin': '偏薄',
+        'prompt.vague': '含混',
+        'prompt.ok': '没有发现缺口：角色、边界与验收格式都写了。',
+        'prompt.component.role': '角色',
+        'prompt.component.context': '上下文',
+        'prompt.component.task': '任务',
+        'prompt.component.constraints': '边界',
+        'prompt.component.format': '格式',
+        'prompt.component.examples': '示例',
         'detail.sessions': '这个工作区的会话',
         'detail.noSessions': '还没有会话',
         'chat.new': '新建会话',
@@ -1052,6 +1097,16 @@ window.__ModuleLoader__.load({
         'form.rolePlaceholder': '例如：调研与查资料',
         'form.instructions': '常驻指令',
         'form.instructionsPlaceholder': '这个 Bot 负责什么、怎么工作、不能做什么。',
+        'form.promptAdvanced': '提示词契约（可选）',
+        'form.promptAdvancedHint': '写清楚的边界比默认期待好用：它服务谁、什么样的回复算完成、什么情况必须停下来问人、队友交给它什么。留空会回落到安全默认值。',
+        'form.audience': '服务对象',
+        'form.audiencePlaceholder': '例：#platform 的团队',
+        'form.outputContract': '完成标志',
+        'form.outputContractPlaceholder': '例：结论 + 来源链接 + 下一步',
+        'form.escalation': '必须先问我',
+        'form.escalationPlaceholder': '例：联系客户、删除记录、花钱',
+        'form.handoff': '队友交给它的活',
+        'form.handoffPlaceholder': '例：每条结论都带链接的调研简报',
         'form.color': '颜色',
         'form.avatar': 'Bot 形象（可选）',
         'avatar.modeRandom': '随机生成（默认）',
@@ -1148,6 +1203,18 @@ window.__ModuleLoader__.load({
         'routine.prompt': '指令',
         'routine.promptLabel': '任务要求 / 指令',
         'routine.promptPlaceholder': '例程触发时这个 Bot 要做什么？',
+        'routine.contract': '运行契约（可选）',
+        'routine.contractHint': '例程在没人看着的时候跑，每个留白都会变成它自己的决定。写清楚读什么、产出什么、能自己做什么、必须问谁、源出问题怎么办。',
+        'routine.contractInputs': '读什么',
+        'routine.contractInputsPlaceholder': '例：Accounts 表与支持队列最近 7 天',
+        'routine.contractOutput': '产出什么',
+        'routine.contractOutputPlaceholder': '例：带来源链接的周报，发到本会话',
+        'routine.contractAllowed': '可以自己做的',
+        'routine.contractAllowedPlaceholder': '例：读源数据、写草稿、更新报告文件',
+        'routine.contractApproval': '必须先问我',
+        'routine.contractApprovalPlaceholder': '例：联系客户或修改记录',
+        'routine.contractFailure': '源缺失或过期时',
+        'routine.contractFailurePlaceholder': '例：说明哪个源失败并停止，不要复用旧数据',
         'routine.hint': 'Host 自己计算 cron，重启后也会唤醒 Bot。例如：0 9 * * 1-5。',
         'routine.create': '创建例程',
         'routine.delete': '删除',
@@ -1558,20 +1625,20 @@ window.__ModuleLoader__.load({
         'screen.routinesNew': '新建定时任务',
         'remote.button': '远程',
         'remote.title': '公网访问',
-        'remote.subtitle': '支持两种独立模式：临时使用（Cloudflare 临时隧道）与长期使用（中心 Workers 固定中转）。',
-        'remote.appSubtitle': '可自由切换「临时使用（Cloudflare 临时隧道）」或「长期使用（中心 Workers 固定中转）」。',
+        'remote.subtitle': '支持两种独立模式：临时使用（Cloudflare 临时隧道）与持久连接（自建直连中继）。',
+        'remote.appSubtitle': '可自由切换「临时使用（Cloudflare 临时隧道）」或「持久连接（自建直连中继）」。',
         'remote.starting': '正在启动网关…',
         'remote.tunnelStarting': '正在建立远程连接…',
         'remote.modeTitle': '连接模式',
         'remote.modeQuick': '临时使用',
         'remote.modeQuickDesc': '使用 Cloudflare 临时隧道（trycloudflare.com），即开即用，重启或休眠后地址会变化。',
-        'remote.modeWorker': '长期使用',
-        'remote.modeWorkerDesc': '使用中心 Workers 固定中转，免安装 cloudflared，每台主机拥有长期不变的专属固定域名。',
+        'remote.modeWorker': '持久连接',
+        'remote.modeWorkerDesc': '使用自建直连中继（quaybot.cc.cd），免安装 cloudflared，中继隧道地址长期固定。',
         'remote.modeActive': '当前使用',
         'remote.modeSwitchingQuick': '正在切换到临时使用模式（Cloudflare 临时隧道）…',
-        'remote.modeSwitchingWorker': '正在切换到长期使用模式（中心 Workers 固定中转）…',
+        'remote.modeSwitchingWorker': '正在切换到持久连接（自建直连中继）…',
         'remote.modeSwitchedQuick': '已切换到临时使用模式（Cloudflare 临时隧道）',
-        'remote.modeSwitchedWorker': '已切换到长期使用模式（中心 Workers 固定中转）',
+        'remote.modeSwitchedWorker': '已切换到持久连接（自建直连中继）',
         'remote.setupTitle': '临时使用模式需下载 cloudflared 组件',
         'remote.setupDesc': '本机尚未安装 cloudflared（约 15 MB，仅首次需要下载）。请选择下载源：',
         'remote.sourceMirror': '中国大陆镜像源',
@@ -1581,7 +1648,7 @@ window.__ModuleLoader__.load({
         'remote.downloadAndStart': '下载并启动',
         'remote.downloadingMirror': '正在从中国大陆镜像源下载 cloudflared 并启动临时隧道…',
         'remote.downloadingOfficial': '正在从 GitHub 官方源下载 cloudflared 并启动临时隧道…',
-        'remote.gatewaySection': '长期使用 · 中心 Workers 固定中转',
+        'remote.gatewaySection': '持久连接 · 自建直连中继',
         'remote.gatewayHint': '每台主机自动分配独立专属子域与鉴权密钥，在独立 Durable Object 中隔离运行，重启地址不变。',
         'remote.gatewayUrlPlaceholder': '自定义中转地址（留空使用默认中心网关）',
         'remote.gatewaySaveBtn': '保存中转地址',
@@ -1614,18 +1681,11 @@ window.__ModuleLoader__.load({
         'remote.modeQuickShort': '临时连接',
         'remote.modeWorkerShort': '持久连接',
         'remote.modeQuickExplain': '自建 Cloudflare 临时隧道。当服务器重启、DSH 网关重启或 Cloudflare 临时线路发生网络抖动时，临时隧道与地址均可能丢失，需要重新扫码连接；适合临时演示或短期使用。',
-        'remote.modeWorkerExplain': '全程端到端加密（E2EE v2），固定隧道地址不变，Token 与明文密码永不泄露或转发。支持在通道 1（Cloudflare 免费云中继，高峰期可能有抖动）与通道 2（本机服务器 meapi.cc.cd 自建直连中转，独立线路更稳定）之间一键切换；只要 DSH 网关在线，中继隧道即持续在线。',
-        'remote.channelCf': '通道 1 · Cloudflare 云中继',
-        'remote.channelCfSub': 'mibaot.us.ci（优选线路）',
-        'remote.channelSelf': '通道 2 · 自建直连中转',
-        'remote.channelSelfSub': 'meapi.cc.cd:8444（需登录账号）',
-        'remote.channelSwitching': '正在切换持久连接通道…',
-        'remote.channelSwitchedCf': '已切换至通道 1（Cloudflare 云中继）',
-        'remote.channelSwitchedSelf': '已切换至通道 2（本机服务器 meapi.cc.cd）',
-        'remote.hubLoginRequired': '通道 2 需完成账号登录后方可使用',
-        'remote.hubLoginSyncing': '正在同步账号并启用通道 2…',
+        'remote.modeWorkerExplain': '全程端到端加密（E2EE v3），固定隧道地址不变，Token 与明文密码永不泄露或转发。走本机服务器 quaybot.cc.cd 的自建直连中转，线路独立更稳定；只要 DSH 网关在线，中继隧道即持续在线。',
+        'remote.hubLoginRequired': '中继连接需完成账号登录后方可使用',
+        'remote.hubLoginSyncing': '正在同步账号并启用中继连接…',
         'remote.hubLoginSuccess': '登录成功，连接密码已自动同步为账号登录密码',
-        'remote.hubLoggedOut': '已退出通道 2 中转账号',
+        'remote.hubLoggedOut': '已退出中继连接账号',
         'remote.hubLogout': '退出账号',
         'remote.hubAccountBadge': '已登录',
         'remote.hubPwSyncedHint': '连接密码已默认同步为当前账号登录密码，后期无需再单独设置连接密码。',
@@ -1820,10 +1880,26 @@ window.__ModuleLoader__.load({
     function setupInChat(draft, team, lang, update = false) {
       const zh = String(lang || '').toLowerCase().startsWith('zh')
       const roster = team.length > 0 ? team.map(member => `- ${member.name}${member.role ? ` — ${member.role}` : ''}`).join('\n') : (zh ? '- （暂无其他 Bot）' : '- (no other Bots yet)')
+      const audience = String(draft.audience || '').trim()
+      const outputContract = String(draft.outputContract || '').trim()
+      const escalation = String(draft.escalation || '').trim()
+      const handoff = String(draft.handoff || '').trim()
+      const sheetZh = [
+        audience ? `服务对象：${audience}` : '',
+        outputContract ? `完成标志：${outputContract}` : '',
+        escalation ? `必须停下来问人：${escalation}` : '',
+        handoff ? `队友交给你的活：${handoff}` : '',
+      ].filter(Boolean)
+      const sheetEn = [
+        audience ? `Audience: ${audience}` : '',
+        outputContract ? `A finished answer contains: ${outputContract}` : '',
+        escalation ? `Stop and ask the user before: ${escalation}` : '',
+        handoff ? `Teammates hand you: ${handoff}` : '',
+      ].filter(Boolean)
       if (zh) {
-        return `[Bot 初始化] 你是 ${draft.name}${draft.role ? `，职责：${draft.role}` : ''}。\n\n常驻指令：\n${draft.instructions || '（暂无）'}\n\n团队：\n${roster}\n\n请先做一件事：在**当前工作区**里建立你自己的设定文件（不存在才写，已存在就更新）：\n1. AGENTS.md：人格 + 职责 + 常驻指令 + 团队规则\n2. SOUL.md：与 AGENTS.md 相同的人格内容\n3. TEAM.md：团队成员名单\n4. .dsh/skills/team/SKILL.md：说明用团队留言板与队友沟通（读留言、发留言）\n\n然后用一句短话介绍自己，等指令。${update ? '（这是一次档案更新，不要重复自我介绍。）' : ''}`
+        return `[Bot 初始化] 你是 ${draft.name}${draft.role ? `，职责：${draft.role}` : ''}。\n\n常驻指令：\n${draft.instructions || '（暂无）'}${sheetZh.length > 0 ? `\n\n工作边界：\n${sheetZh.map(line => `- ${line}`).join('\n')}` : ''}\n\n团队：\n${roster}\n\n请先做一件事：在**当前工作区**里建立你自己的设定文件（不存在才写，已存在就更新）：\n1. AGENTS.md：人格 + 职责 + 常驻指令 + 工作边界 + 团队规则\n2. SOUL.md：与 AGENTS.md 相同的人格内容\n3. TEAM.md：团队成员名单\n4. .dsh/skills/team/SKILL.md：说明用团队留言板与队友沟通（读留言、发留言）\n\n然后用一句短话介绍自己，等指令。${update ? '（这是一次档案更新，不要重复自我介绍。）' : ''}`
       }
-      return `[Bot setup] You are ${draft.name}${draft.role ? `, role: ${draft.role}` : ''}.\n\nStanding instructions:\n${draft.instructions || '(none)'}\n\nTeam:\n${roster}\n\nFirst, write your own setup files in **this workspace** (create them if missing, update them if present):\n1. AGENTS.md: persona + role + standing instructions + team rules\n2. SOUL.md: the same persona\n3. TEAM.md: the team roster\n4. .dsh/skills/team/SKILL.md: how to talk to teammates on the team board\n\nThen introduce yourself in one short sentence and wait.${update ? ' (This is a profile update; skip the introduction.)' : ''}`
+      return `[Bot setup] You are ${draft.name}${draft.role ? `, role: ${draft.role}` : ''}.\n\nStanding instructions:\n${draft.instructions || '(none)'}${sheetEn.length > 0 ? `\n\nWorking boundaries:\n${sheetEn.map(line => `- ${line}`).join('\n')}` : ''}\n\nTeam:\n${roster}\n\nFirst, write your own setup files in **this workspace** (create them if missing, update them if present):\n1. AGENTS.md: persona + role + standing instructions + working boundaries + team rules\n2. SOUL.md: the same persona\n3. TEAM.md: the team roster\n4. .dsh/skills/team/SKILL.md: how to talk to teammates on the team board\n\nThen introduce yourself in one short sentence and wait.${update ? ' (This is a profile update; skip the introduction.)' : ''}`
     }
 
     function kickoff(name, lang) {
@@ -1941,16 +2017,6 @@ window.__ModuleLoader__.load({
  .bm-remote-explain { font-size: 12px; line-height: 1.65; color: var(--dsw-alias-label-secondary, #a2a2ad);
    padding: 10px 12px; border-radius: 10px; background: var(--dsw-alias-bg-layer-1, #191920);
    border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31); }
- .bm-remote-channels { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
- .bm-remote-channel-btn { appearance: none; display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
-   padding: 9px 11px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l2, #2d2d37);
-   background: var(--dsw-alias-bg-layer-1, #18181f); color: var(--dsw-alias-label-primary, #e7e7ea);
-   cursor: pointer; text-align: left; transition: border-color .15s, background .15s; }
- .bm-remote-channel-btn:hover:not(:disabled) { border-color: #4d6bfe; }
- .bm-remote-channel-btn[data-active='true'] { border-color: #4d6bfe; background: rgba(77,107,254,.14); }
- .bm-remote-channel-btn:disabled { opacity: 0.55; cursor: default; }
- .bm-remote-channel-name { font-size: 12.5px; font-weight: 600; line-height: 1.3; }
- .bm-remote-channel-sub { font-size: 11px; color: var(--dsw-alias-label-secondary, #9b9ba4); font-family: ui-monospace, monospace; }
  .bm-remote-hub-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px;
    padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(34,197,94,.32);
    background: rgba(34,197,94,.08); }
@@ -2031,6 +2097,25 @@ window.__ModuleLoader__.load({
       .bm-chip { margin-left: auto; font-size: 11px; line-height: 16px; padding: 1px 8px; border-radius: 999px;
         color: var(--dsw-alias-label-secondary); border: 0.5px solid var(--dsw-alias-border-l3); white-space: nowrap; }
       .bm-form-hint { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+      .bm-audit-verdict { margin-left: auto; font-size: 11px; line-height: 16px; padding: 1px 8px;
+        border-radius: 999px; border: 0.5px solid var(--dsw-alias-border-l3);
+        color: var(--dsw-alias-label-secondary); }
+      .bm-audit-verdict[data-verdict='ready'] { color: var(--dsw-alias-state-success, #1a7f37);
+        border-color: currentColor; }
+      .bm-audit-verdict[data-verdict='thin'] { color: var(--dsw-alias-state-warning, #9a6700);
+        border-color: currentColor; }
+      .bm-audit-verdict[data-verdict='vague'] { color: var(--dsw-alias-state-error, #cf222e);
+        border-color: currentColor; }
+      .bm-audit-parts { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+      .bm-audit-issues { margin: 0; padding-left: 18px; font-size: 12px; line-height: 18px;
+        color: var(--dsw-alias-label-secondary); }
+      .bm-audit-issues li[data-level='error'] { color: var(--dsw-alias-state-error, #cf222e); }
+      .bm-audit-issues li[data-level='warning'] { color: var(--dsw-alias-state-warning, #9a6700); }
+      .bm-advanced { border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md);
+        padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+      .bm-advanced > summary { cursor: pointer; font-size: 12px; line-height: 18px; font-weight: 600;
+        color: var(--dsw-alias-label-secondary); }
+      .bm-advanced[open] > summary { margin-bottom: 2px; }
       .bm-dir { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary);
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .bm-desc { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary);
@@ -4419,6 +4504,9 @@ const DS_THEME_CSS = `
                       : null)))
         }
 
+        /** Six prompt components shown as coverage chips in the Bot detail audit card. */
+        const PROMPT_COMPONENT_KEYS = ['role', 'context', 'task', 'constraints', 'format', 'examples']
+
         function BotForm(props) {
           const t = useT()
           const [draft, setDraft] = useState(props.initial)
@@ -4636,6 +4724,33 @@ const DS_THEME_CSS = `
                 placeholder: t('form.instructionsPlaceholder'),
                 onChange: event => setDraft({ ...draft, instructions: event.target.value }),
               })),
+            h('details', { className: 'bm-advanced' },
+              h('summary', null, t('form.promptAdvanced')),
+              h('p', { className: 'bm-form-hint' }, t('form.promptAdvancedHint')),
+              h('label', { className: 'bm-label' }, t('form.audience'),
+                h('input', {
+                  className: 'bm-input', value: draft.audience || '',
+                  placeholder: t('form.audiencePlaceholder'),
+                  onChange: event => setDraft({ ...draft, audience: event.target.value }),
+                })),
+              h('label', { className: 'bm-label' }, t('form.outputContract'),
+                h('textarea', {
+                  className: 'bm-area', value: draft.outputContract || '', rows: 2,
+                  placeholder: t('form.outputContractPlaceholder'),
+                  onChange: event => setDraft({ ...draft, outputContract: event.target.value }),
+                })),
+              h('label', { className: 'bm-label' }, t('form.escalation'),
+                h('textarea', {
+                  className: 'bm-area', value: draft.escalation || '', rows: 2,
+                  placeholder: t('form.escalationPlaceholder'),
+                  onChange: event => setDraft({ ...draft, escalation: event.target.value }),
+                })),
+              h('label', { className: 'bm-label' }, t('form.handoff'),
+                h('input', {
+                  className: 'bm-input', value: draft.handoff || '',
+                  placeholder: t('form.handoffPlaceholder'),
+                  onChange: event => setDraft({ ...draft, handoff: event.target.value }),
+                }))),
             h(BotAvatarEditor, {
               mode: props.mode,
               useCustom: avatarCustom,
@@ -4843,6 +4958,7 @@ const DS_THEME_CSS = `
               botId: props.bot.id,
               name: draft.name,
               prompt: draft.prompt,
+              contract: draft.contract,
               schedule: draft.schedule,
               tz: draft.tz,
               policy: { repeat: draft.repeat },
@@ -4894,7 +5010,17 @@ const DS_THEME_CSS = `
           const t = useT()
           const [confirming, setConfirming] = useState(false)
           const [migrating, setMigrating] = useState(false)
+          const [audit, setAudit] = useState(null)
           const bot = props.bot
+          const auditKey = `${bot.id}:${bot.updatedAt || ''}:${bot.role || ''}:${bot.instructions || ''}:${bot.audience || ''}:${bot.outputContract || ''}:${bot.escalation || ''}`
+          useEffect(() => {
+            if (typeof props.onCommand !== 'function' || !bot.id) return undefined
+            let alive = true
+            props.onCommand('prompt.audit', { botId: bot.id })
+              .then((result) => { if (alive) setAudit(result && result.audit ? result.audit : null) })
+              .catch(() => { if (alive) setAudit(null) })
+            return () => { alive = false }
+          }, [auditKey])
           const summary = props.summary
           const catalog = props.models && props.models.catalog
           const modelSelection = effectiveModelOf(catalog, bot.model)
@@ -4927,6 +5053,35 @@ const DS_THEME_CSS = `
             h('section', { className: 'bm-block' },
               h('h3', null, t('detail.instructions')),
               h('p', null, bot.instructions || t('form.instructionsPlaceholder'))),
+            bot.audience
+              ? h('section', { className: 'bm-block' }, h('h3', null, t('detail.audience')), h('p', null, bot.audience))
+              : null,
+            bot.outputContract
+              ? h('section', { className: 'bm-block' }, h('h3', null, t('detail.outputContract')), h('p', null, bot.outputContract))
+              : null,
+            bot.escalation
+              ? h('section', { className: 'bm-block' }, h('h3', null, t('detail.escalation')), h('p', null, bot.escalation))
+              : null,
+            bot.handoff
+              ? h('section', { className: 'bm-block' }, h('h3', null, t('detail.handoff')), h('p', null, bot.handoff))
+              : null,
+            audit
+              ? h('section', { className: 'bm-block bm-audit' },
+                h('div', { className: 'bm-block-head' },
+                  h('h3', null, t('prompt.title')),
+                  h('span', { className: 'bm-audit-verdict', 'data-verdict': audit.verdict },
+                    `${t(`prompt.${audit.verdict}`)} · ${Math.round((audit.score || 0) * 100)}%`)),
+                h('div', { className: 'bm-audit-parts' },
+                  PROMPT_COMPONENT_KEYS.map((key) => h('span', {
+                    key, className: 'bm-cap', 'data-state': audit.components && audit.components[key] ? 'yes' : 'no',
+                  }, t(`prompt.component.${key}`)))),
+                audit.issues && audit.issues.length > 0
+                  ? h('ul', { className: 'bm-audit-issues' },
+                    audit.issues.slice(0, 4).map((issue, index) => h('li', {
+                      key: `${issue.code}-${index}`, 'data-level': issue.level,
+                    }, issue.message)))
+                  : h('p', { className: 'bm-muted' }, t('prompt.ok')))
+              : null,
             h('section', { className: 'bm-block' },
               h('h3', null, t('detail.model')),
               h('p', null, describeModel(t, catalog, bot.model)),
@@ -12018,6 +12173,16 @@ const DS_THEME_CSS = `
          * optional run count (blank = unlimited). `onSubmit` receives the exact Host payload —
          * { name, prompt, schedule, tz, repeat } — and `onPreview` the next-run preview.
          */
+        /** Routine contract fields (prompts.chat: what a routine must specify when nobody is watching). */
+        const EMPTY_ROUTINE_CONTRACT = { inputs: '', output: '', allowed: '', approval: '', failure: '' }
+        const ROUTINE_CONTRACT_FIELDS = [
+          ['inputs', 'routine.contractInputs', 'routine.contractInputsPlaceholder'],
+          ['output', 'routine.contractOutput', 'routine.contractOutputPlaceholder'],
+          ['allowed', 'routine.contractAllowed', 'routine.contractAllowedPlaceholder'],
+          ['approval', 'routine.contractApproval', 'routine.contractApprovalPlaceholder'],
+          ['failure', 'routine.contractFailure', 'routine.contractFailurePlaceholder'],
+        ]
+
         function RoutineComposer(props) {
           const t = useT()
           const initial = props.initial || null
@@ -12029,6 +12194,8 @@ const DS_THEME_CSS = `
           const [time, setTime] = useState('09:00')
           const [cronText, setCronText] = useState('0 9 * * 1-5')
           const [runs, setRuns] = useState('')
+          const [contract, setContract] = useState(() => ({ ...EMPTY_ROUTINE_CONTRACT, ...(initial && initial.contract ? initial.contract : {}) }))
+          const setContractField = (key, value) => setContract(prev => ({ ...prev, [key]: value }))
           const [preview, setPreview] = useState(null)
           const [error, setError] = useState('')
           const [busy, setBusy] = useState(false)
@@ -12103,6 +12270,7 @@ const DS_THEME_CSS = `
               await props.onSubmit({
                 name: name.trim(),
                 prompt: prompt.trim(),
+                contract,
                 schedule: draft.schedule,
                 tz: routineZone,
                 repeat: draft.repeat,
@@ -12110,6 +12278,7 @@ const DS_THEME_CSS = `
               setName('')
               setPrompt('')
               setRuns('')
+              setContract({ ...EMPTY_ROUTINE_CONTRACT })
             } catch (failure) {
               setError(failure && failure.message ? failure.message : String(failure))
             } finally {
@@ -12140,6 +12309,15 @@ const DS_THEME_CSS = `
                 className: 'bm-input', rows: 3, value: prompt,
                 placeholder: t('routine.promptPlaceholder'), onChange: event => setPrompt(event.target.value),
               })),
+            h('details', { className: 'bm-advanced' },
+              h('summary', null, t('routine.contract')),
+              h('p', { className: 'bm-form-hint' }, t('routine.contractHint')),
+              ROUTINE_CONTRACT_FIELDS.map(([key, labelKey, placeholderKey]) => h('label', { key, className: 'bm-label' }, t(labelKey),
+                h('input', {
+                  className: 'bm-input', value: contract[key] || '',
+                  placeholder: t(placeholderKey),
+                  onChange: event => setContractField(key, event.target.value),
+                })))),
             h('div', { className: 'bm-label' }, t('routine.repeat'),
               h('div', { className: 'bm-seg bm-rc-seg' },
                 freqOptions.map(([value, label]) => h('button', {
@@ -12368,6 +12546,7 @@ const DS_THEME_CSS = `
               botId: bot.id,
               name: draft.name,
               prompt: draft.prompt,
+              contract: draft.contract,
               schedule: draft.schedule,
               tz: draft.tz,
               policy: { repeat: draft.repeat },
@@ -13540,6 +13719,7 @@ const DS_THEME_CSS = `
                   initial: form.mode === 'create'
                     ? {
                       name: '', role: '', instructions: '',
+                      audience: '', outputContract: '', escalation: '', handoff: '',
                       color: '',
                       avatar: null,
                       sectionId: sections[0] ? sections[0].id : 'general',
@@ -13551,6 +13731,10 @@ const DS_THEME_CSS = `
                       name: form.bot.name,
                       role: form.bot.role || '',
                       instructions: form.bot.instructions || '',
+                      audience: form.bot.audience || '',
+                      outputContract: form.bot.outputContract || '',
+                      escalation: form.bot.escalation || '',
+                      handoff: form.bot.handoff || '',
                       color: form.bot.color || COLORS[0],
                       avatar: form.bot.avatar ? { ...form.bot.avatar } : defaultClientAvatar(form.bot.color),
                       sectionId: form.bot.sectionId || 'general',
@@ -13865,11 +14049,11 @@ const DS_THEME_CSS = `
           const currentMode = inferMode(data)
           const isQuick = currentMode === 'quick'
           const isWorker = !isQuick
-          const currentChannel = (data && data.gateway && data.gateway.channel === 'self') ? 'self' : 'cf'
-          const isSelfChannel = Boolean(isWorker && currentChannel === 'self')
+          // 持久连接只保留中继连接入口：Cloudflare 云中继通道已整条下线
+          const isSelfChannel = Boolean(isWorker)
           const hubAccount = (data && data.hubAccount) || null
           const needsHubLogin = Boolean(isSelfChannel && (data && (data.needsHubLogin || (data.gateway && data.gateway.needsLogin) || !hubAccount)))
-          const hubAuthUrl = (data && (data.hubAuthUrl || (data.gateway && data.gateway.authUrl))) || 'https://meapi.cc.cd:8444/auth'
+          const hubAuthUrl = (data && (data.hubAuthUrl || (data.gateway && data.gateway.authUrl))) || 'https://quaybot.cc.cd/auth'
           const needsCloudflared = Boolean(hasPassword && isQuick && data && data.cloudflared && data.cloudflared.needsDownload)
           const qrImage = data && (data.qrDataUrl || data.connectQrDataUrl)
           const qrUrl = (data && (data.qrUrl || data.publicUrl)) || ''
@@ -13966,23 +14150,6 @@ const DS_THEME_CSS = `
               if (!(res && res.needsCloudflared)) {
                 flash(targetMode === 'quick' ? t('remote.modeSwitchedQuick') : t('remote.modeSwitchedWorker'))
               }
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
-          const switchChannel = async (targetChannel) => {
-            if (targetChannel === currentChannel || busy) return
-            setError('')
-            setBusy(t('remote.channelSwitching'))
-            try {
-              const res = await hostCommand('remote.setChannel', { channel: targetChannel })
-              const next = (res && res.status) || (await hostRequest('remote'))
-              setData(next)
-              syncRemoteError(next)
-              flash(targetChannel === 'self' ? t('remote.channelSwitchedSelf') : t('remote.channelSwitchedCf'))
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
             } finally {
@@ -14264,27 +14431,6 @@ const DS_THEME_CSS = `
                       }, t('remote.modeWorkerShort'))),
                     h('div', { className: 'bm-remote-explain' },
                       isQuick ? t('remote.modeQuickExplain') : t('remote.modeWorkerExplain')),
-                    isWorker
-                      ? h('div', { className: 'bm-remote-channels' },
-                        h('button', {
-                          type: 'button',
-                          className: 'bm-remote-channel-btn',
-                          'data-active': currentChannel === 'cf' ? 'true' : 'false',
-                          disabled: Boolean(busy),
-                          onClick: () => { void switchChannel('cf') },
-                        },
-                          h('span', { className: 'bm-remote-channel-name' }, t('remote.channelCf')),
-                          h('span', { className: 'bm-remote-channel-sub' }, t('remote.channelCfSub'))),
-                        h('button', {
-                          type: 'button',
-                          className: 'bm-remote-channel-btn',
-                          'data-active': currentChannel === 'self' ? 'true' : 'false',
-                          disabled: Boolean(busy),
-                          onClick: () => { void switchChannel('self') },
-                        },
-                          h('span', { className: 'bm-remote-channel-name' }, t('remote.channelSelf')),
-                          h('span', { className: 'bm-remote-channel-sub' }, t('remote.channelSelfSub'))))
-                      : null,
                     isSelfChannel
                       ? (needsHubLogin
                         ? hubAuthPane

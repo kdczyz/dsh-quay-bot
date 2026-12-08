@@ -7,7 +7,7 @@
  * Tasks cannot be created or changed from inside a Routine run, which stops self-multiplying schedules.
  */
 import { newId } from '../settings/store.js'
-import { DEFAULT_ROUTINE_SETTINGS, defaultPolicy, normalizePolicy } from './model.js'
+import { DEFAULT_ROUTINE_SETTINGS, defaultPolicy, normalizeContract, normalizePolicy, normalizeVars } from './model.js'
 import { legacyCronField, minGapMs, nextRun, normalizeSchedule } from './schedule.js'
 
 export class RoutineError extends Error {
@@ -113,6 +113,10 @@ export class TaskService {
     const name = (rawName ?? existing?.name ?? '').slice(0, 80) || `${bot.name} routine`
 
     const prompt = input.prompt !== undefined ? String(input.prompt ?? '').trim() : (existing?.prompt ?? '')
+    const contract = input.contract !== undefined
+      ? normalizeContract(input.contract)
+      : normalizeContract(existing?.contract)
+    const vars = input.vars !== undefined ? normalizeVars(input.vars) : normalizeVars(existing?.vars)
 
     let scheduleInput = input.schedule
     if (scheduleInput === undefined && typeof input.cron === 'string' && input.cron.trim() !== '') {
@@ -137,8 +141,9 @@ export class TaskService {
     if (prompt.length > settings.maxPromptChars) {
       throw new RoutineError('prompt_too_long', `The instruction is too long (${prompt.length} > ${settings.maxPromptChars} characters).`)
     }
-    if (isBot && (input.prompt !== undefined || !existing)) {
-      const hit = scanPrompt(prompt)
+    if (isBot && (input.prompt !== undefined || input.contract !== undefined || !existing)) {
+      const scanned = [prompt, ...Object.values(contract), ...Object.values(vars)].filter(Boolean).join('\n')
+      const hit = scanPrompt(scanned)
       if (hit) throw new RoutineError('prompt_rejected', `The instruction was rejected by the safety scan (${hit}). Unattended tasks must not override instructions, touch secrets or run remote scripts.`)
     }
 
@@ -173,7 +178,7 @@ export class TaskService {
       else if (Number.isFinite(requestedAt) && requestedAt > limit && isBot) policy.expiresAt = iso(limit)
     }
 
-    return { name, prompt, schedule, scheduleChanged, policy, origin }
+    return { name, prompt, contract, vars, schedule, scheduleChanged, policy, origin }
   }
 
   async create(actor, input = {}) {
@@ -197,6 +202,8 @@ export class TaskService {
         name: draft.name,
         kind: 'agent',
         prompt: draft.prompt,
+        contract: draft.contract,
+        vars: draft.vars,
         cron: legacyCronField(draft.schedule),
         schedule: draft.schedule,
         enabled,
@@ -251,6 +258,8 @@ export class TaskService {
       stored.botId = bot.id
       stored.name = draft.name
       stored.prompt = draft.prompt
+      stored.contract = draft.contract
+      stored.vars = draft.vars
       stored.schedule = draft.schedule
       stored.cron = legacyCronField(draft.schedule)
       stored.policy = draft.policy

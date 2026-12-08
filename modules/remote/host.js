@@ -1,6 +1,6 @@
 /**
  * 桌面端「Remote」入口：本地安全中继（127.0.0.1:44691，端到端加密 / 密码会话 / 上游 Cookie 自动维护）
- * + 中心化 Cloudflare Workers 反向 WebSocket 中转（免用户登录 Cloudflare，免安装 cloudflared，多用户独立 DO 强隔离）。
+ * + 持久连接走自建直连中继（反向 WebSocket 中转，免装 cloudflared）；原 Cloudflare 云中继入口已下线。
  *
  * 进程调用一律 execFile / spawn + 参数数组，不经过 shell。
  */
@@ -27,19 +27,25 @@ const execFileAsync = promisify(execFile)
 const HERE = dirname(fileURLToPath(import.meta.url))
 const BUNDLED_BIN = join(HERE, 'bin', 'dsh-remote.mjs')
 
-export const DEFAULT_GATEWAY_URL = 'https://mibaot.us.ci'
-export const SECONDARY_GATEWAY_URL = 'https://meapi.cc.cd:8444'
+/**
+ * 持久连接只保留中继连接（自建直连中转 quaybot.cc.cd）。
+ * 原「通道 1 · Cloudflare 云中继」入口已整条下线，旧配置里的 Cloudflare 地址在读取时自动迁移到中继连接。
+ */
+export const GATEWAY_RELAY_URL = 'https://quaybot.cc.cd'
+/** 已下线的 Cloudflare 云中继地址：仅用于识别并迁移旧偏好，不再作为可选入口。 */
+const RETIRED_CLOUDFLARE_GATEWAY_URL = 'https://mibaot.us.ci'
+/** 兼容旧调用方：默认中转地址即中继连接。 */
+export const DEFAULT_GATEWAY_URL = GATEWAY_RELAY_URL
+export const SECONDARY_GATEWAY_URL = GATEWAY_RELAY_URL
 export const GATEWAY_CHANNELS = Object.freeze([
-  { id: 'cf', url: DEFAULT_GATEWAY_URL },
-  { id: 'self', url: SECONDARY_GATEWAY_URL },
+  { id: 'self', url: GATEWAY_RELAY_URL },
 ])
 
 export function resolveGatewayChannel(gatewayUrl) {
-  if (!gatewayUrl) return 'cf'
+  if (!gatewayUrl) return 'self'
   try {
     const normalized = normalizeGatewayUrl(gatewayUrl)
-    if (normalized === SECONDARY_GATEWAY_URL) return 'self'
-    if (normalized === DEFAULT_GATEWAY_URL) return 'cf'
+    if (normalized === GATEWAY_RELAY_URL) return 'self'
   } catch {}
   return 'custom'
 }
@@ -297,23 +303,28 @@ function isAlive(pid) {
 
 export function normalizeGatewayUrl(raw) {
   const trimmed = String(raw ?? '').trim()
-  if (!trimmed) return DEFAULT_GATEWAY_URL
+  if (!trimmed) return GATEWAY_RELAY_URL
   const parsed = new URL(trimmed)
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error('中转地址必须以 https:// 或 http:// 开头')
   }
-  return `${parsed.protocol}//${parsed.host}`
+  const normalized = `${parsed.protocol}//${parsed.host}`
+  // Cloudflare 云中继入口已下线：旧地址一律迁移到中继连接
+  if (normalized === RETIRED_CLOUDFLARE_GATEWAY_URL) return GATEWAY_RELAY_URL
+  return normalized
 }
 
-/** 构造每台主机的公网根地址：自定义泛域名优先用独立子域（完美兼容 public-bot App 与浏览器 Origin 隔离），workers.dev/本地地址回退路径模式。 */
+/** 构造每台主机的公网根地址：中继连接与自定义中转统一走路径前缀（https://<domain>/<slug>）；泛域名 + 随机 hostId（h+16位hex）走独立子域。 */
 export function buildHostPublicUrl(gatewayUrl, hostId) {
   const base = normalizeGatewayUrl(gatewayUrl)
   const parsed = new URL(base)
   const host = parsed.hostname.toLowerCase()
+  const isRelayChannel = base === GATEWAY_RELAY_URL
+  const isRandomHexHostId = /^h[0-9a-f]{12,63}$/i.test(String(hostId || ''))
   const isIp = /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')
   const isLocal = host === 'localhost' || host.endsWith('.local')
   const isWorkersDev = host.endsWith('.workers.dev')
-  if (!isIp && !isLocal && !isWorkersDev && !parsed.port) {
+  if (!isRelayChannel && isRandomHexHostId && !isIp && !isLocal && !isWorkersDev && !parsed.port) {
     return `${parsed.protocol}//${hostId}.${host}`
   }
   return `${base}/${hostId}`
@@ -455,14 +466,21 @@ export class RemoteGateway {
     if (this.explicitGatewayUrl) return normalizeGatewayUrl(this.explicitGatewayUrl)
     const cfg = await this.#readGatewayConfig()
     if (cfg?.gatewayUrl) {
-      try { return normalizeGatewayUrl(cfg.gatewayUrl) } catch {}
+      try {
+        const normalized = normalizeGatewayUrl(cfg.gatewayUrl)
+        // 旧版「通道 1 · Cloudflare 云中继」入口已下线：读到旧地址时一次性把偏好迁到中继连接
+        if (normalized !== cfg.gatewayUrl) {
+          await this.#writeGatewayConfig({ gatewayUrl: normalized }).catch(() => {})
+        }
+        return normalized
+      } catch {}
     }
-    return DEFAULT_GATEWAY_URL
+    return GATEWAY_RELAY_URL
   }
 
   /**
    * 判定当前远程连接模式：
-   * - 'worker'：长期使用（中心 Cloudflare Workers 固定中转，免 cloudflared）
+   * - 'worker'：持久连接（自建直连中继固定地址，免 cloudflared）
    * - 'quick' ：临时使用（Cloudflare Quick Tunnel 临时隧道）
    * - 'offline'：离线测试模式（单测显式配置 public.mode=none + proxy.publicUrl 且无 gateway 配置）
    *
@@ -532,6 +550,10 @@ export class RemoteGateway {
       ...patch,
       updatedAt: new Date().toISOString(),
     }
+    // Cloudflare 云中继入口已下线：任何写入都只落中继连接或用户显式自定义的中转地址
+    if (typeof next.gatewayUrl === 'string' && next.gatewayUrl) {
+      try { next.gatewayUrl = normalizeGatewayUrl(next.gatewayUrl) } catch {}
+    }
     const serialized = `${JSON.stringify(next, null, 2)}\n`
     await atomicWriteFile(this.gatewayConfigPath, serialized, { mode: 0o600 })
     if (this.backupPrefsPath) {
@@ -570,7 +592,7 @@ export class RemoteGateway {
     if (await this.#usesWorkerRelay()) {
       const gwUrl = await this.#effectiveGatewayUrl()
       if (this.#requiresHubLoginFor(gwUrl) && !(await this.#readHubAccount())) {
-        throw new Error('请先在通道 2 完成账号登录后再启用自建中转服务')
+        throw new Error('请先登录中继连接账号后再启用持久连接')
       }
     }
     if (!this.#hasConnectPassword()) {
@@ -581,13 +603,13 @@ export class RemoteGateway {
     return { ok: true, enabled: true, status: st }
   }
 
-  /** 切换远程模式：'quick'（临时连接，自建 CF 临时隧道）或 'worker'（持久连接，云端中继固定隧道）。 */
+  /** 切换远程模式：'quick'（临时连接，自建 CF 临时隧道）或 'worker'（持久连接，中继连接固定隧道）。 */
   async setMode({ mode, source } = {}) {
     const normalized = mode === 'quick' ? 'quick' : (mode === 'worker' ? 'worker' : null)
     if (!normalized) {
       throw new Error('模式仅支持 quick（临时连接）或 worker（持久连接）')
     }
-    const currentUrl = (await this.#effectiveGatewayUrl()) || DEFAULT_GATEWAY_URL
+    const currentUrl = (await this.#effectiveGatewayUrl()) || GATEWAY_RELAY_URL
     const prevGwCfg = await this.#readGatewayConfig()
     const followEnabled = await this.#isFollowEnabled(prevGwCfg)
     const hasPassword = this.#hasConnectPassword()
@@ -650,7 +672,7 @@ export class RemoteGateway {
     return { ok: true, mode: 'worker', status }
   }
 
-  /** 读取已登录的自建中转通道 2 账号信息（0600 落盘）。 */
+  /** 读取已登录的中继连接账号信息（0600 落盘）。 */
   async #readHubAccount() {
     const raw = await readJson(this.hubAccountPath)
     if (!raw || typeof raw !== 'object') return null
@@ -663,20 +685,20 @@ export class RemoteGateway {
       slug: hostId,
       hostId,
       secret,
-      gatewayUrl: raw.gatewayUrl ? normalizeGatewayUrl(raw.gatewayUrl) : SECONDARY_GATEWAY_URL,
-      publicUrl: raw.publicUrl || buildHostPublicUrl(raw.gatewayUrl || SECONDARY_GATEWAY_URL, hostId),
+      gatewayUrl: raw.gatewayUrl ? normalizeGatewayUrl(raw.gatewayUrl) : GATEWAY_RELAY_URL,
+      publicUrl: raw.publicUrl || buildHostPublicUrl(raw.gatewayUrl || GATEWAY_RELAY_URL, hostId),
       loggedInAt: raw.loggedInAt || null,
     }
   }
 
-  /** 判断目标网关 URL 是否需要强制登录自建中转账号（通道 2 或显式开启 requireHubLogin）。 */
+  /** 判断目标网关 URL 是否需要强制登录中转账号（中继连接或显式开启 requireHubLogin）。 */
   #requiresHubLoginFor(gatewayUrl) {
     if (this.requireHubLogin) return true
     if (!this.hostManaged) return false
     return resolveGatewayChannel(gatewayUrl) === 'self'
   }
 
-  /** 通道 2 账号登录/注册成功回写：持久化凭据、自动将连接密码同步为账号登录密码并拉起中转连接。 */
+  /** 中继连接账号登录/注册成功回写：持久化凭据、自动将连接密码同步为账号登录密码并拉起中转连接。 */
   async hubLogin({ email, hostId, slug, secret, agentSecret, password, gatewayUrl, publicUrl, autoStart = true } = {}) {
     const cleanEmail = String(email || '').trim().toLowerCase()
     const cleanHostId = String(hostId || slug || '').trim().toLowerCase()
@@ -697,7 +719,7 @@ export class RemoteGateway {
 
     const targetUrl = gatewayUrl
       ? normalizeGatewayUrl(gatewayUrl)
-      : (this.explicitGatewayUrl ? normalizeGatewayUrl(this.explicitGatewayUrl) : SECONDARY_GATEWAY_URL)
+      : (this.explicitGatewayUrl ? normalizeGatewayUrl(this.explicitGatewayUrl) : GATEWAY_RELAY_URL)
     const assignedUrl = publicUrl || buildHostPublicUrl(targetUrl, cleanHostId)
     const record = {
       email: cleanEmail,
@@ -732,7 +754,7 @@ export class RemoteGateway {
       await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
     }
 
-    // 立即拉起本地中继与通道 2 反向 Agent
+    // 立即拉起本地中继与中继连接反向 Agent
     if (autoStart) {
       const runtime = await readJson(this.runtimePath)
       if (runtime && isAlive(runtime.pid)) {
@@ -756,7 +778,7 @@ export class RemoteGateway {
     }
   }
 
-  /** 退出通道 2 中转账号：清除凭据并立即断开自建中转连接。 */
+  /** 退出中继连接账号：清除凭据并立即断开中继连接。 */
   async hubLogout() {
     await rm(this.hubAccountPath, { force: true }).catch(() => {})
     const currentUrl = await this.#effectiveGatewayUrl()
@@ -766,7 +788,7 @@ export class RemoteGateway {
     return { ok: true, status: await this.status() }
   }
 
-  /** 读取或生成本机持久中转身份（hostId + secret，0600 落盘）。通道 2 严格使用已登录账号身份。 */
+  /** 读取或生成本机持久中转身份（hostId + secret，0600 落盘）。中继连接严格使用已登录账号身份。 */
   async ensureGatewayIdentity({ reset = false, gatewayUrl } = {}) {
     const resolvedUrl = gatewayUrl ? normalizeGatewayUrl(gatewayUrl) : (await this.#effectiveGatewayUrl())
     if (!resolvedUrl) return null
@@ -891,7 +913,7 @@ export class RemoteGateway {
     const defaults = {
       version: 1,
       listen: { host: '127.0.0.1', port: 44691 },
-      // 中心 Cloudflare Worker 反向中转模式：本地 relay 仅监听 127.0.0.1，不再依赖 cloudflared
+      // 中继连接模式：本地 relay 仅监听 127.0.0.1，不再依赖 cloudflared
       public: { mode: 'none' },
       upstream: {
         mode: 'auto',
@@ -1174,7 +1196,7 @@ export class RemoteGateway {
     return { ok: true, installed: true, path: binPath, source: normalized }
   }
 
-  /** 启动/复用本机 gateway-agent（主动反向连接中心 Cloudflare Worker）。 */
+  /** 启动/复用本机 gateway-agent（主动反向连接中继连接）。 */
   async #ensureGatewayAgent({ localPort = 44691, forceRestart = false } = {}) {
     const identity = await this.ensureGatewayIdentity()
     if (!identity) return { ok: false, error: 'gateway-disabled' }
@@ -1316,15 +1338,15 @@ export class RemoteGateway {
     return false
   }
 
-  /** 切换持久连接中转通道：'cf'（通道 1：Cloudflare 云中继）或 'self'（通道 2：本机服务器 meapi.cc.cd:8444 自建直连中继）。 */
+  /** 持久连接只提供中继连接（自建直连中转 quaybot.cc.cd）；Cloudflare 云中继入口已下线。 */
   async setGatewayChannel({ channel } = {}) {
     const key = String(channel ?? '').trim().toLowerCase()
-    const targetUrl = (key === 'self' || key === 'ch2' || key === '2')
-      ? SECONDARY_GATEWAY_URL
-      : ((key === 'cf' || key === 'ch1' || key === '1') ? DEFAULT_GATEWAY_URL : null)
-    if (!targetUrl) {
-      throw new Error('持久连接通道仅支持 cf（通道 1）或 self（通道 2）')
+    // '' 表示「使用唯一入口」；其余历史别名统一落到中继连接，任何 Cloudflare 通道请求都不再受理
+    const accepted = ['', 'self', 'ch2', '2', 'relay', '中继']
+    if (!accepted.includes(key)) {
+      throw new Error('持久连接仅支持中继连接（quaybot.cc.cd），Cloudflare 通道已移除')
     }
+    const targetUrl = GATEWAY_RELAY_URL
     const prevGwCfg = await this.#readGatewayConfig()
     const followEnabled = await this.#isFollowEnabled(prevGwCfg)
     const hasPassword = this.#hasConnectPassword()
@@ -1339,7 +1361,7 @@ export class RemoteGateway {
       await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
     }
 
-    // 通道 2 必须先登录自建中转账号：未登录时立即断开旧通道 Agent 并引导登录
+    // 中继连接必须先登录中转账号：未登录时立即断开旧 Agent 并引导登录
     if (this.#requiresHubLoginFor(targetUrl)) {
       const acct = await this.#readHubAccount()
       if (!acct) {
@@ -1365,10 +1387,10 @@ export class RemoteGateway {
     return { ok: true, channel: resolveGatewayChannel(targetUrl), gatewayUrl: targetUrl, status: await this.status() }
   }
 
-  /** 设置自定义中转 Worker 地址（传空字符串恢复默认中心地址，同时切入长期使用模式，保留已有开关与验证状态）。 */
+  /** 设置自定义中转地址（传空字符串恢复中继连接，同时切入持久连接模式，保留已有开关与验证状态）。 */
   async gatewaySetUrl({ gatewayUrl } = {}) {
     const raw = String(gatewayUrl ?? '').trim()
-    const nextUrl = raw ? normalizeGatewayUrl(raw) : DEFAULT_GATEWAY_URL
+    const nextUrl = raw ? normalizeGatewayUrl(raw) : GATEWAY_RELAY_URL
     await this.#writeGatewayConfig({ mode: 'worker', gatewayUrl: nextUrl })
     await this.ensureGatewayIdentity({ gatewayUrl: nextUrl })
     const runtime = await readJson(this.runtimePath)
@@ -1404,7 +1426,7 @@ export class RemoteGateway {
       ).catch(() => {})
     }
 
-    // Worker 模式下同步重连 agent，让中心 Cloudflare Worker DO 边缘秒级切换严格拦截策略
+    // 中继连接模式下同步重连 agent，让中继边缘秒级切换严格拦截策略
     if ((await this.#usesWorkerRelay()) && runtime && isAlive(runtime.pid)) {
       await this.#ensureGatewayAgent({ localPort: runtime.listen?.port || 44691, forceRestart: true })
       await this.#waitForAgent({ timeoutMs: 12_000 })
@@ -1611,7 +1633,7 @@ export class RemoteGateway {
       ? {
           email: hubAccount.email,
           slug: hubAccount.slug,
-          publicUrl: buildHostPublicUrl(configuredGatewayUrl || hubAccount.gatewayUrl || SECONDARY_GATEWAY_URL, hubAccount.slug),
+          publicUrl: buildHostPublicUrl(configuredGatewayUrl || hubAccount.gatewayUrl || GATEWAY_RELAY_URL, hubAccount.slug),
           loggedInAt: hubAccount.loggedInAt,
         }
       : null
@@ -1621,7 +1643,7 @@ export class RemoteGateway {
     const followEnabled = await this.#isFollowEnabled(gwCfg)
     const hasPassword = this.#hasConnectPassword()
 
-    // 分支 A：长期使用模式（中心化 Cloudflare Workers / 自建通道 2 固定中转）
+    // 分支 A：长期使用模式（中继连接固定中转，Cloudflare 云中继入口已下线）
     // 无论是否已生成 gateway-identity，都严格走此分支，绝不落入分支 B 把旧的 trycloudflare.com 临时隧道地址泄露到长期模式
     if (workerRelayEnabled) {
       const agentPid = agentMeta?.pid ?? null
@@ -1670,8 +1692,8 @@ export class RemoteGateway {
         channel: resolveGatewayChannel(effectiveUrl),
         channels: GATEWAY_CHANNELS,
         gatewayUrl: effectiveUrl,
-        defaultGatewayUrl: DEFAULT_GATEWAY_URL,
-        secondaryGatewayUrl: SECONDARY_GATEWAY_URL,
+        defaultGatewayUrl: GATEWAY_RELAY_URL,
+        relayGatewayUrl: GATEWAY_RELAY_URL,
         hostId: hasGatewayIdentity ? identity.hostId : null,
         publicUrl: gwBase,
         state: agentState,
@@ -1794,8 +1816,11 @@ export class RemoteGateway {
       e2e,
       gateway: workerRelayEnabled ? {
         mode: 'worker-relay',
+        channel: resolveGatewayChannel(configuredGatewayUrl),
+        channels: GATEWAY_CHANNELS,
         gatewayUrl: configuredGatewayUrl,
-        defaultGatewayUrl: DEFAULT_GATEWAY_URL,
+        defaultGatewayUrl: GATEWAY_RELAY_URL,
+        relayGatewayUrl: GATEWAY_RELAY_URL,
         hostId: null,
         publicUrl: null,
         state: 'stopped',
@@ -1877,7 +1902,7 @@ export class RemoteGateway {
     }
   }
 
-  /** 启动/恢复远程中转服务（本地 relay + 中心 Cloudflare Worker 反向连接），并发自动去重。 */
+  /** 启动/恢复远程中转服务（本地 relay + 中继连接反向连接），并发自动去重。 */
   async up({ source, restart = false } = {}) {
     if (this.#upInFlight) return this.#upInFlight
     const task = this.#doUp({ source, restart }).finally(() => {
@@ -1991,7 +2016,7 @@ export class RemoteGateway {
       }
     }
 
-    // 2) 中心 Cloudflare Worker 模式：启动/重连 gateway-agent
+    // 2) 中继连接模式：启动/重连 gateway-agent
     if (useWorker) {
       const runtime = await readJson(this.runtimePath)
       const localPort = runtime?.listen?.port || this.#loadRemoteConfig().listen?.port || 44691

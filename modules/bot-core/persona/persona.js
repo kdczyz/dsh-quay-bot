@@ -16,6 +16,14 @@
 import { join } from 'node:path'
 import { readTextFile, writeTextFile } from '../../settings/store.js'
 import { BUILTIN_SKILLS_ROOT } from './isolation.js'
+import {
+  auditBotPrompt,
+  botPromptSpec,
+  renderIdentitySheet,
+  renderOutputContract,
+  renderTeammateLine,
+  renderWorkingContext,
+} from './prompt-structure.js'
 
 const oneLine = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
 
@@ -218,7 +226,7 @@ export const personaBlock = async (store, bot, state, options = {}) => {
   const teammates = state.bots.filter(member => member.id !== bot.id)
   const roster = teammates.length === 0
     ? '(no other Bots yet)'
-    : teammates.map(member => `- ${member.name}${member.role ? ` — ${member.role}` : ''} [id: ${member.id}]`).join('\n')
+    : teammates.map(member => renderTeammateLine(member)).join('\n')
   const isRoomSession = options.kind === 'room'
   const memoryHubBlock = typeof options.memoryPromptBlock === 'string' ? options.memoryPromptBlock.trim() : ''
   const mcpPromptBlock = typeof options.mcpPromptBlock === 'string' ? options.mcpPromptBlock.trim() : ''
@@ -227,6 +235,20 @@ export const personaBlock = async (store, bot, state, options = {}) => {
   const effectiveWorkspace = (room?.workDir && room.workDir.trim() !== '')
     ? room.workDir.trim()
     : (bot.dir || '(unknown)')
+
+  // Structured prompt spec (prompts.chat component model): the persona block now states
+  // role, audience, capabilities, limits, session context and answer shape explicitly
+  // instead of leaving them implicit behind SOUL.md.
+  const spec = botPromptSpec(bot, {
+    kind: isRoomSession ? 'room' : 'primary',
+    roomId: options.roomId || '',
+    workspace: effectiveWorkspace,
+    tools: Array.isArray(options.toolNames) ? options.toolNames : [],
+    model: options.model,
+  })
+  const identitySheet = renderIdentitySheet(spec)
+  const workingContext = renderWorkingContext(spec)
+  const outputContract = renderOutputContract(spec)
 
   const executionProtocol = [
     '## Execution Protocol, Skills & Memory Contract',
@@ -278,12 +300,19 @@ export const personaBlock = async (store, bot, state, options = {}) => {
     '',
     roster,
     '',
+    ...identitySheet,
+    '',
+    ...workingContext,
+    '',
     ...executionProtocol,
     '',
-    ...(mcpPromptBlock !== '' ? [mcpPromptBlock, ''] : []),
     '## Session Rules',
     '',
     ...rules,
+    '',
+    ...outputContract,
+    '',
+    ...(mcpPromptBlock !== '' ? [mcpPromptBlock, ''] : []),
     formatBlock !== '' ? `\n${formatBlock}` : '',
     memoryHubBlock !== '' ? `\n${memoryHubBlock}` : '',
     memory.trim() !== '' ? `\n## Your Operational Memory (MEMORY.md)\n\n${memory.trim()}` : '',
@@ -292,3 +321,24 @@ export const personaBlock = async (store, bot, state, options = {}) => {
 }
 
 export const botBrief = (bot) => `${bot.name}${bot.role ? ` — ${oneLine(bot.role)}` : ''}`
+
+/**
+ * The exact persona assembly a live Agent receives, plus the prompt audit that the
+ * Settings panel shows. One call, so preview and runtime can never drift apart.
+ *
+ * @param {object} store - Bot store.
+ * @param {object} bot - Stored Bot record.
+ * @param {object} state - Store state.
+ * @param {object} [options] - Same options `personaBlock` accepts (`kind`, `roomId`, `toolNames`, `model`, blocks).
+ */
+export const personaPreview = async (store, bot, state, options = {}) => {
+  const persona = await personaBlock(store, bot, state, options)
+  const spec = botPromptSpec(bot, options)
+  return {
+    botId: bot?.id ?? '',
+    kind: spec.kind,
+    persona,
+    audit: auditBotPrompt(spec),
+    promptSpec: spec,
+  }
+}

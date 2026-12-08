@@ -117,6 +117,42 @@ export const normalizePolicy = (input, base = defaultPolicy()) => {
   }
 }
 
+
+/**
+ * The routine contract (prompts.chat "What a Routine Must Specify"): what it reads,
+ * what it produces, what it may do alone, where it must stop, and what to do when a
+ * source fails. Empty fields are omitted from the run prompt.
+ */
+export const ROUTINE_CONTRACT_LIMITS = Object.freeze({ field: 600 })
+export const ROUTINE_MAX_VARS = 40
+
+export const normalizeContract = (contract) => {
+  const source = contract && typeof contract === 'object' ? contract : {}
+  const field = (value) => (typeof value === 'string' ? value.trim().slice(0, ROUTINE_CONTRACT_LIMITS.field) : '')
+  return {
+    inputs: field(source.inputs),
+    output: field(source.output),
+    allowed: field(source.allowed),
+    approval: field(source.approval),
+    failure: field(source.failure),
+  }
+}
+
+const VAR_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/** Variable slot values for `${name:default}` slots in a routine instruction. */
+export const normalizeVars = (vars) => {
+  if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return {}
+  const out = {}
+  for (const [key, value] of Object.entries(vars)) {
+    if (Object.keys(out).length >= ROUTINE_MAX_VARS) break
+    if (!VAR_KEY_RE.test(key)) continue
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') continue
+    out[key] = String(value).trim().slice(0, ROUTINE_CONTRACT_LIMITS.field)
+  }
+  return out
+}
+
 const normalizeOrigin = (origin) => {
   const source = origin && typeof origin === 'object' ? origin : {}
   return {
@@ -159,6 +195,8 @@ export const normalizeRoutine = (routine) => {
     name: typeof routine.name === 'string' ? routine.name : 'Routine',
     kind: 'agent',
     prompt: typeof routine.prompt === 'string' ? routine.prompt : '',
+    contract: normalizeContract(routine.contract),
+    vars: normalizeVars(routine.vars),
     cron: legacyCronField(schedule),
     schedule,
     enabled: routine.enabled !== false,

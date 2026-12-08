@@ -777,6 +777,7 @@
                   initial: form.mode === 'create'
                     ? {
                       name: '', role: '', instructions: '',
+                      audience: '', outputContract: '', escalation: '', handoff: '',
                       color: '',
                       avatar: null,
                       sectionId: sections[0] ? sections[0].id : 'general',
@@ -788,6 +789,10 @@
                       name: form.bot.name,
                       role: form.bot.role || '',
                       instructions: form.bot.instructions || '',
+                      audience: form.bot.audience || '',
+                      outputContract: form.bot.outputContract || '',
+                      escalation: form.bot.escalation || '',
+                      handoff: form.bot.handoff || '',
                       color: form.bot.color || COLORS[0],
                       avatar: form.bot.avatar ? { ...form.bot.avatar } : defaultClientAvatar(form.bot.color),
                       sectionId: form.bot.sectionId || 'general',

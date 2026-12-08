@@ -3,6 +3,16 @@
          * optional run count (blank = unlimited). `onSubmit` receives the exact Host payload —
          * { name, prompt, schedule, tz, repeat } — and `onPreview` the next-run preview.
          */
+        /** Routine contract fields (prompts.chat: what a routine must specify when nobody is watching). */
+        const EMPTY_ROUTINE_CONTRACT = { inputs: '', output: '', allowed: '', approval: '', failure: '' }
+        const ROUTINE_CONTRACT_FIELDS = [
+          ['inputs', 'routine.contractInputs', 'routine.contractInputsPlaceholder'],
+          ['output', 'routine.contractOutput', 'routine.contractOutputPlaceholder'],
+          ['allowed', 'routine.contractAllowed', 'routine.contractAllowedPlaceholder'],
+          ['approval', 'routine.contractApproval', 'routine.contractApprovalPlaceholder'],
+          ['failure', 'routine.contractFailure', 'routine.contractFailurePlaceholder'],
+        ]
+
         function RoutineComposer(props) {
           const t = useT()
           const initial = props.initial || null
@@ -14,6 +24,8 @@
           const [time, setTime] = useState('09:00')
           const [cronText, setCronText] = useState('0 9 * * 1-5')
           const [runs, setRuns] = useState('')
+          const [contract, setContract] = useState(() => ({ ...EMPTY_ROUTINE_CONTRACT, ...(initial && initial.contract ? initial.contract : {}) }))
+          const setContractField = (key, value) => setContract(prev => ({ ...prev, [key]: value }))
           const [preview, setPreview] = useState(null)
           const [error, setError] = useState('')
           const [busy, setBusy] = useState(false)
@@ -88,6 +100,7 @@
               await props.onSubmit({
                 name: name.trim(),
                 prompt: prompt.trim(),
+                contract,
                 schedule: draft.schedule,
                 tz: routineZone,
                 repeat: draft.repeat,
@@ -95,6 +108,7 @@
               setName('')
               setPrompt('')
               setRuns('')
+              setContract({ ...EMPTY_ROUTINE_CONTRACT })
             } catch (failure) {
               setError(failure && failure.message ? failure.message : String(failure))
             } finally {
@@ -125,6 +139,15 @@
                 className: 'bm-input', rows: 3, value: prompt,
                 placeholder: t('routine.promptPlaceholder'), onChange: event => setPrompt(event.target.value),
               })),
+            h('details', { className: 'bm-advanced' },
+              h('summary', null, t('routine.contract')),
+              h('p', { className: 'bm-form-hint' }, t('routine.contractHint')),
+              ROUTINE_CONTRACT_FIELDS.map(([key, labelKey, placeholderKey]) => h('label', { key, className: 'bm-label' }, t(labelKey),
+                h('input', {
+                  className: 'bm-input', value: contract[key] || '',
+                  placeholder: t(placeholderKey),
+                  onChange: event => setContractField(key, event.target.value),
+                })))),
             h('div', { className: 'bm-label' }, t('routine.repeat'),
               h('div', { className: 'bm-seg bm-rc-seg' },
                 freqOptions.map(([value, label]) => h('button', {
@@ -353,6 +376,7 @@
               botId: bot.id,
               name: draft.name,
               prompt: draft.prompt,
+              contract: draft.contract,
               schedule: draft.schedule,
               tz: draft.tz,
               policy: { repeat: draft.repeat },

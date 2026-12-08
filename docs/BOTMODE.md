@@ -140,7 +140,10 @@ $DSH_HOME/botmode/
 | `section.save` / `section.delete` | `sectionId?`, `name` | 分组 |
 | `room.save` / `room.delete` | `roomId?`, `draft` | Group Room（含 `mode` / `leadBotId` / `workDir` / `purpose` / `notes` / `tokenLimit` / `idleRoundLimit` / 可选 `maxRounds` `maxMessages`） |
 | `room.send` / `room.control` | `roomId`, `text` / `action` | 发消息（默认 Soft Steer 软插话，`/stop` 强停）/ `continue` `stop` `resume_bot` |
-| `routine.save` / `routine.delete` / `routine.toggle` / `routine.run` | 见页面 | 例程 |
+| `routine.save` / `routine.delete` / `routine.toggle` / `routine.run` | 见页面，另可带 `contract`（inputs/output/allowed/approval/failure）与 `vars` | 例程 |
+| `routine.audit` | `routineId?`, `draft?` | 例程提示词审计：问句、跨会话指代、缺产出/止损线、无默认值变量 |
+| `prompt.audit` | `botId`, `draft?` | 按草稿实时审计 Bot 人格：六要素覆盖与缺口 code |
+| `prompt.preview` | `botId`, `roomId?` | 返回该 Bot 真正收到的整段 persona（+ 审计结果），不改任何状态 |
 | `approval.decide` / `question.decide` | `approvalId` / `questionId`, `decision` / `answers` | 工具审批 `once` `session` `always` `deny` 与交互提问回答 |
 | `memory.select` | `providerId` | 全局热切换所有 Bot 使用的记忆库插件 |
 | `memory.configure` | `providerId?`, `teamId?`, `userId?`, `prefetchEnabled?`, `syncEnabled?`, `syncGroupRooms?`, `config?` | 更新记忆策略或插件配置并热重载 |

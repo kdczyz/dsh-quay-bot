@@ -571,6 +571,12 @@ export class BotStore {
       name: typeof bot.name === 'string' && bot.name !== '' ? bot.name : bot.id,
       role: typeof bot.role === 'string' ? bot.role : '',
       instructions: typeof bot.instructions === 'string' ? bot.instructions : '',
+      // Structured prompt fields (prompts.chat component model): audience, answer shape,
+      // stop line and the handoff this Bot accepts from teammates.
+      audience: typeof bot.audience === 'string' ? bot.audience : '',
+      outputContract: typeof bot.outputContract === 'string' ? bot.outputContract : '',
+      escalation: typeof bot.escalation === 'string' ? bot.escalation : '',
+      handoff: typeof bot.handoff === 'string' ? bot.handoff : '',
       color: baseColor,
       avatar,
       sectionId: 'general',

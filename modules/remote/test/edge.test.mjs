@@ -69,9 +69,9 @@ test('health 端点公开可用', async () => {
   assert.equal(body.upstream, true)
 })
 
-test('未认证访问返回 401 解锁页并引用 shim', async () => {
+test('未认证访问返回 200 解锁页并引用 shim（内置浏览器不会把表单当错误页）', async () => {
   const response = await fetch(`${base}/`, { headers: { accept: 'text/html' } })
-  assert.equal(response.status, 401)
+  assert.equal(response.status, 200)
   const html = await response.text()
   assert.equal(html.includes('/__dsh/shim.js'), true)
   assert.equal(html.includes('#k='), true)
@@ -172,9 +172,9 @@ test('会话 cookie 可访问静态页且注入 shim', async () => {
   assert.equal(html.indexOf('/__dsh/shim.js') < html.indexOf('<body>'), true)
 })
 
-test('静态资源未认证返回 401（不泄露上游页面）', async () => {
+test('静态资源未认证只返回解锁页（不泄露上游页面）', async () => {
   const response = await fetch(`${base}/`, { headers: { accept: 'text/html' } })
-  assert.equal(response.status, 401)
+  assert.equal(response.status, 200)
   const html = await response.text()
   assert.equal(html.includes('fake dsh'), false)
 })

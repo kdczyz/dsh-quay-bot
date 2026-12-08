@@ -68,5 +68,36 @@ assert.equal(chats.length, 2)
 assert.equal(chats[0].kind, 'primary')
 assert.equal(chats[1].kind, 'child')
 
+// 5. Prompt engineering commands: audit the draft, preview the exact persona, audit a routine.
+const auditDraft = await api.command({
+  type: 'prompt.audit',
+  botId: 'bot1',
+  draft: {
+    role: 'Reads the support queue and hands the writer a brief',
+    instructions: 'Read the queue. Never invent a ticket.',
+    audience: 'the Product team',
+    outputContract: 'three complaints with links and the next step',
+    escalation: 'contacting a customer',
+  },
+})
+assert.equal(auditDraft.botId, 'bot1')
+assert.equal(auditDraft.audit.verdict, 'ready', JSON.stringify(auditDraft.audit.issues))
+assert.equal(auditDraft.audit.components.role, true)
+
+const storedAudit = await api.command({ type: 'prompt.audit', botId: 'bot1' })
+assert.equal(storedAudit.audit.verdict, 'vague', 'a Bot with no role and no instructions is flagged')
+
+const preview = await api.command({ type: 'prompt.preview', botId: 'bot1' })
+assert.ok(preview.persona.includes('## Identity Sheet'))
+assert.ok(preview.persona.includes('## Output Contract'))
+assert.equal(preview.audit.verdict, 'vague')
+
+const routineAudit = await api.command({
+  type: 'routine.audit',
+  draft: { prompt: 'Every morning check my inbox. Should I reply?' },
+})
+assert.ok(routineAudit.audit.issues.some(issue => issue.code === 'asks_a_question'))
+assert.equal(routineAudit.audit.verdict, 'vague')
+
 console.log('chat API tests: all passed')
 rmSync(root, { recursive: true, force: true })

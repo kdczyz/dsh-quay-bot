@@ -8,7 +8,7 @@
 import { exec, execFile, spawn } from 'node:child_process'
 import { closeSync, existsSync, openSync, readFile } from 'node:fs'
 import { chmod, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { ensureDir, httpRequest, readJson, sleep, writeJsonAtomic } from './util.mjs'
 
@@ -565,14 +565,39 @@ export class Tunnel {
     return this.token
   }
 
-  #args() {
+  /**
+   * quick 模式的隔离配置路径。
+   * cloudflared 任何模式都会先读全局 ~/.cloudflared/config.yml；里面若残留 named tunnel 的 ingress，
+   * 临时隧道 URL 的请求会全部落到 catch-all `http_status:404`——隧道显示建立成功，但对外打不开。
+   * 因此 quick 模式必须显式指定一份自己的配置（该文件不能为空，否则 cloudflared 报 "was empty" 后退出）。
+   */
+  #quickConfigFile() {
+    return join(this.config.stateDir || join(this.config.home, 'state'), 'cloudflared-quick.yml')
+  }
+
+  async #ensureQuickConfigFile() {
+    const file = this.#quickConfigFile()
+    try { ensureDir(dirname(file)) } catch {}
+    await writeFile(
+      file,
+      '# dsh-remote quick tunnel — isolated cloudflared config\n'
+        + '# 显式隔离全局 ~/.cloudflared/config.yml 的 named tunnel ingress，避免临时隧道被 404 兜底规则吃掉。\n'
+        + 'no-autoupdate: true\n',
+      { mode: 0o600 },
+    ).catch(() => {})
+    return file
+  }
+
+  #args({ quickConfigFile = null } = {}) {
     const target = `http://${this.config.listen.host}:${String(this.config.listen.port)}`
     const protoArgs = this.activeProtocol ? ['--protocol', this.activeProtocol] : []
     // 边缘 IP 版本：默认强制 IPv4。很多机器 IPv6 到 CF 7844 不通，auto 会优先试 IPv6 导致首次建连超时
     const edgeIp = String(this.config.public?.edgeIpVersion ?? '4').trim()
     const ipArgs = ['4', '6'].includes(edgeIp) ? ['--edge-ip-version', edgeIp] : []
     if (this.config.public.mode === 'quick') {
-      return { args: ['tunnel', ...protoArgs, ...ipArgs, '--url', target, '--no-autoupdate'], env: {} }
+      const args = ['tunnel', ...protoArgs, ...ipArgs, '--url', target, '--no-autoupdate']
+      if (quickConfigFile) args.push('--config', quickConfigFile)
+      return { args, env: {} }
     }
     const args = ['tunnel', ...protoArgs, ...ipArgs, '--no-autoupdate', 'run']
     const env = {}
@@ -586,7 +611,8 @@ export class Tunnel {
     this.state = 'starting'
     this.onState(this.state)
     if (this.config.public.mode === 'named' && this.config.public.refreshCommand) await this.#refreshToken()
-    const { args, env } = this.#args()
+    const quickConfigFile = this.config.public.mode === 'quick' ? await this.#ensureQuickConfigFile() : null
+    const { args, env } = this.#args({ quickConfigFile })
     let command
     try {
       command = await ensureCloudflaredBinary({

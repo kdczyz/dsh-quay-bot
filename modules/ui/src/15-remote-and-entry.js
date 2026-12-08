@@ -97,11 +97,11 @@
           const currentMode = inferMode(data)
           const isQuick = currentMode === 'quick'
           const isWorker = !isQuick
-          const currentChannel = (data && data.gateway && data.gateway.channel === 'self') ? 'self' : 'cf'
-          const isSelfChannel = Boolean(isWorker && currentChannel === 'self')
+          // 持久连接只保留中继连接入口：Cloudflare 云中继通道已整条下线
+          const isSelfChannel = Boolean(isWorker)
           const hubAccount = (data && data.hubAccount) || null
           const needsHubLogin = Boolean(isSelfChannel && (data && (data.needsHubLogin || (data.gateway && data.gateway.needsLogin) || !hubAccount)))
-          const hubAuthUrl = (data && (data.hubAuthUrl || (data.gateway && data.gateway.authUrl))) || 'https://meapi.cc.cd:8444/auth'
+          const hubAuthUrl = (data && (data.hubAuthUrl || (data.gateway && data.gateway.authUrl))) || 'https://quaybot.cc.cd/auth'
           const needsCloudflared = Boolean(hasPassword && isQuick && data && data.cloudflared && data.cloudflared.needsDownload)
           const qrImage = data && (data.qrDataUrl || data.connectQrDataUrl)
           const qrUrl = (data && (data.qrUrl || data.publicUrl)) || ''
@@ -198,23 +198,6 @@
               if (!(res && res.needsCloudflared)) {
                 flash(targetMode === 'quick' ? t('remote.modeSwitchedQuick') : t('remote.modeSwitchedWorker'))
               }
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
-          const switchChannel = async (targetChannel) => {
-            if (targetChannel === currentChannel || busy) return
-            setError('')
-            setBusy(t('remote.channelSwitching'))
-            try {
-              const res = await hostCommand('remote.setChannel', { channel: targetChannel })
-              const next = (res && res.status) || (await hostRequest('remote'))
-              setData(next)
-              syncRemoteError(next)
-              flash(targetChannel === 'self' ? t('remote.channelSwitchedSelf') : t('remote.channelSwitchedCf'))
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
             } finally {
@@ -496,27 +479,6 @@
                       }, t('remote.modeWorkerShort'))),
                     h('div', { className: 'bm-remote-explain' },
                       isQuick ? t('remote.modeQuickExplain') : t('remote.modeWorkerExplain')),
-                    isWorker
-                      ? h('div', { className: 'bm-remote-channels' },
-                        h('button', {
-                          type: 'button',
-                          className: 'bm-remote-channel-btn',
-                          'data-active': currentChannel === 'cf' ? 'true' : 'false',
-                          disabled: Boolean(busy),
-                          onClick: () => { void switchChannel('cf') },
-                        },
-                          h('span', { className: 'bm-remote-channel-name' }, t('remote.channelCf')),
-                          h('span', { className: 'bm-remote-channel-sub' }, t('remote.channelCfSub'))),
-                        h('button', {
-                          type: 'button',
-                          className: 'bm-remote-channel-btn',
-                          'data-active': currentChannel === 'self' ? 'true' : 'false',
-                          disabled: Boolean(busy),
-                          onClick: () => { void switchChannel('self') },
-                        },
-                          h('span', { className: 'bm-remote-channel-name' }, t('remote.channelSelf')),
-                          h('span', { className: 'bm-remote-channel-sub' }, t('remote.channelSelfSub'))))
-                      : null,
                     isSelfChannel
                       ? (needsHubLogin
                         ? hubAuthPane

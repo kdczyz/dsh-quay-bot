@@ -83,8 +83,8 @@ export async function startSupervisor({ config, logger, registerSignals = true }
     runtime.fingerprint = keys.fingerprint()
     runtime.e2eStrict = Boolean(config.e2e.strict)
     runtime.tunnel = tunnel.status()
-    // App 直连通道只在使用者显式开启时暴露；token 长期复用，避免已连接设备失效
-    runtime.appLink = config.proxy.appBridge && runtime.publicUrl ? keys.appLink(runtime.publicUrl) : null
+    // App 直连通道只在非严格模式且显式开启时暴露；token 长期复用，避免已连接设备失效
+    runtime.appLink = config.proxy.appBridge && !runtime.e2eStrict && runtime.publicUrl ? keys.appLink(runtime.publicUrl) : null
     // 自托管扫码深链：隧道地址 + 连接密码，手机一扫自动填好，网关重启后 token 变化无感
     const secret = connectPassword.plaintext()
     runtime.connectLink = runtime.publicUrl && secret
@@ -159,14 +159,19 @@ export async function startSupervisor({ config, logger, registerSignals = true }
       persist()
       logger.info('connect password changed', { enabled: runtime.connectEnabled, revokedPlain, revokedE2e })
     }
-    if (config.proxy.appBridge && runtime.publicUrl) {
-      const appLink = keys.appLink(runtime.publicUrl)
-      if (appLink !== runtime.appLink) {
-        const revoked = edge.revokePlainSessions?.('app', { keepToken: keys.appToken() }) ?? 0
-        runtime.appLink = appLink
-        persist()
-        logger.info('app link rotated', { appLink, revokedSessions: revoked })
-      }
+    // 与 persist() 共用同一判定：严格零知识模式下 App 直连通道关闭，nextAppLink 恒为 null，
+    // 绝不能再拿 keys.appLink() 与 runtime.appLink(null) 比较——否则每 1.5s 触发一次
+    // 「app link rotated」并反复吊销明文会话（曾导致 runtime.json 高频重写、已连接设备被踢）。
+    const nextAppLink = (config.proxy.appBridge && !runtime.e2eStrict && runtime.publicUrl)
+      ? keys.appLink(runtime.publicUrl)
+      : null
+    if (nextAppLink !== runtime.appLink) {
+      const revoked = nextAppLink
+        ? (edge.revokePlainSessions?.('app', { keepToken: keys.appToken() }) ?? 0)
+        : 0
+      runtime.appLink = nextAppLink
+      persist()
+      if (nextAppLink) logger.info('app link rotated', { appLink: nextAppLink, revokedSessions: revoked })
     }
     const next = checkScheduled ? keys.rotatePsk() : keys.activePsk()
     if (next && next.kid !== runtime.pskKid) {

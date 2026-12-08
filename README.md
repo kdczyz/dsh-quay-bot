@@ -377,6 +377,7 @@ BotScreen 网关（`127.0.0.1:6200`）另有一套 API：管理面 `/api/screens
 
 ## 相关文档
 
+- [Bot 提示词工程](./docs/PROMPT-ENGINEERING.md) —— 分层装配、六要素落点、审计 code、例程契约与变量槽
 - [Bot 模式实现细则](./docs/BOTMODE.md) —— Host API、命令表、持久状态、目录规范、测试覆盖
 - [BotScreen 设计文档](./docs/BOTSCREEN.md) —— 状态机与租约、REST/MCP 面、踩坑记录、容量实测、与 Hermes 对照
 - [群聊 / 记忆 / Remote 设计细则](./docs/DETAIL.md)

@@ -111,7 +111,7 @@ test('密码错误 3 次及以上触发冷却（E2EE v2 /__dsh/bind 与 /__dsh/c
     const unlockRes = await fetch(`${gw.base}/__dsh/connect`, {
       headers: { accept: 'text/html' },
     })
-    assert.equal(unlockRes.status, 401)
+    assert.equal(unlockRes.status, 200)
     const unlockHtml = await unlockRes.text()
     assert.ok(unlockHtml.includes('id="pw-form"'))
     assert.ok(unlockHtml.includes('密码验证'))

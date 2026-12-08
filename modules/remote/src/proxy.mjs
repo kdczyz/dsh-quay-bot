@@ -1683,7 +1683,9 @@ ${bodyContent}
 </div>
 <script src="/__dsh/shim.js" data-dsh-remote="unlock"></script>
 </body></html>`
-    res.writeHead(401, {
+    // 解锁页是「登录表单」而不是鉴权失败：返回 200，否则微信/QQ 内置浏览器与部分 WebView
+    // 会把 401 直接渲染成错误页，手机扫码看到的就是「打不开」而不是密码输入框。
+    res.writeHead(200, {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
       'referrer-policy': 'no-referrer',

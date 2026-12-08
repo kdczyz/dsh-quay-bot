@@ -40,7 +40,8 @@ import {
   readTextFile,
   writeTextFile,
 } from '../settings/store.js'
-import { seedInitialMemoryHub, syncBotFiles, syncTeamFiles } from '../bot-core/persona/persona.js'
+import { personaPreview, seedInitialMemoryHub, syncBotFiles, syncTeamFiles } from '../bot-core/persona/persona.js'
+import { auditBotPrompt, auditRoutinePrompt, botPromptSpec } from '../bot-core/persona/prompt-structure.js'
 import { nextCronTime } from '../scheduler/cron.js'
 import { normalizeRoutineSettings } from '../scheduler/model.js'
 import { botModelCatalog, resolveBotSelection } from '../bot-core/persona/models.js'
@@ -1684,6 +1685,8 @@ export class BotApi {
     const type = stringOr(payload?.type)
     switch (type) {
       case 'bot.save': return this.saveBot(payload)
+      case 'prompt.audit': return this.auditPrompt(payload)
+      case 'prompt.preview': return this.previewPrompt(payload)
       case 'bot.model.set': return this.saveBot({
         botId: payload?.botId,
         draft: {
@@ -1743,6 +1746,8 @@ export class BotApi {
         schedule: payload?.schedule,
         tz: payload?.tz,
         prompt: payload?.prompt,
+        contract: payload?.contract,
+        vars: payload?.vars,
         enabled: payload?.enabled,
         policy: payload?.policy,
       })
@@ -1751,6 +1756,7 @@ export class BotApi {
       case 'routine.run': return this.routines.runNow(stringOr(payload.routineId))
       case 'routine.renew': return this.routines.renew(stringOr(payload.routineId), payload?.days)
       case 'routine.history': return this.routines.history(stringOr(payload.routineId), payload?.limit)
+      case 'routine.audit': return this.auditRoutine(payload)
       case 'routine.preview': return this.routines.previewSchedule(payload?.schedule ?? payload?.cron, payload?.tz)
       case 'routine.notices.read': return this.routines.markNoticesRead(payload?.ids)
       case 'routine.notices.clear': return this.routines.clearNotices()
@@ -3025,6 +3031,41 @@ export class BotApi {
     return { ok: true, botId: bot.id }
   }
 
+  /**
+   * Deterministic prompt audit for the Settings panel: what this Bot's persona is
+   * missing before it ever runs a turn (role, audience, stop line, answer shape).
+   * Audits the on-screen draft when one is supplied, so the panel reacts while typing.
+   */
+  async auditPrompt(payload) {
+    const botId = stringOr(payload?.botId)
+    const bot = this.store.bot(botId)
+    if (!bot) throw new Error('Unknown Bot.')
+    const draft = payload?.draft && typeof payload.draft === 'object' ? payload.draft : {}
+    const spec = botPromptSpec({ ...bot, ...draft }, { workspace: bot.dir })
+    return { botId: bot.id, audit: auditBotPrompt(spec) }
+  }
+
+  /** The exact persona assembly a live Agent receives (Settings preview, no side effects). */
+  async previewPrompt(payload) {
+    const botId = stringOr(payload?.botId)
+    const bot = this.store.bot(botId)
+    if (!bot) throw new Error('Unknown Bot.')
+    const roomId = stringOr(payload?.roomId)
+    return personaPreview(this.store, bot, this.store.state, {
+      kind: roomId === '' ? 'primary' : 'room',
+      roomId,
+    })
+  }
+
+  /** Routine prompt audit: is this unattended instruction self-contained and bounded? */
+  async auditRoutine(payload) {
+    const routineId = stringOr(payload?.routineId)
+    const stored = routineId === '' ? undefined : this.store.routine(routineId)
+    const draft = payload?.draft && typeof payload.draft === 'object' ? payload.draft : {}
+    const routine = stored ? { ...stored, ...draft } : draft
+    return { routineId, audit: auditRoutinePrompt(routine) }
+  }
+
   async readLogs(payload) {
     const limit = clampInt(payload?.limit, 10, 200, 60)
     const roomId = stringOr(payload?.roomId)
@@ -3115,6 +3156,10 @@ export class BotApi {
         existing.name = name
         existing.role = stringOr(draft.role, existing.role)
         existing.instructions = stringOr(draft.instructions, existing.instructions)
+        existing.audience = stringOr(draft.audience, existing.audience ?? '')
+        existing.outputContract = stringOr(draft.outputContract, existing.outputContract ?? '')
+        existing.escalation = stringOr(draft.escalation, existing.escalation ?? '')
+        existing.handoff = stringOr(draft.handoff, existing.handoff ?? '')
         const nextColorInput = typeof draft.color === 'string' && draft.color.trim() !== ''
           ? draft.color.trim()
           : existing.color
@@ -3184,6 +3229,10 @@ export class BotApi {
         name,
         role: stringOr(draft.role),
         instructions: stringOr(draft.instructions),
+        audience: stringOr(draft.audience),
+        outputContract: stringOr(draft.outputContract),
+        escalation: stringOr(draft.escalation),
+        handoff: stringOr(draft.handoff),
         color: avatar.color,
         avatar,
         sectionId,

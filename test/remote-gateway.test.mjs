@@ -21,7 +21,8 @@ test('normalizeGatewayUrl 与 RemoteGateway 身份生成、自定义中转地址
   assert.equal(normalizeGatewayUrl(''), DEFAULT_GATEWAY_URL)
   assert.equal(normalizeGatewayUrl('https://gw.example.com/some/path'), 'https://gw.example.com')
   assert.throws(() => normalizeGatewayUrl('ftp://bad.example.com'))
-  assert.equal(buildHostPublicUrl('https://mibaot.us.ci', 'h0123456789abcdef'), 'https://h0123456789abcdef.mibaot.us.ci')
+  // 旧 Cloudflare 云中继地址已下线：读取即迁移到中继连接（路径前缀）
+  assert.equal(buildHostPublicUrl('https://mibaot.us.ci', 'h0123456789abcdef'), 'https://quaybot.cc.cd/h0123456789abcdef')
   assert.equal(buildHostPublicUrl('https://dsh-gateway.foo.workers.dev', 'h0123456789abcdef'), 'https://dsh-gateway.foo.workers.dev/h0123456789abcdef')
   assert.equal(buildHostPublicUrl('http://127.0.0.1:8787', 'h0123456789abcdef'), 'http://127.0.0.1:8787/h0123456789abcdef')
 

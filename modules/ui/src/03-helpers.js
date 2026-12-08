@@ -115,10 +115,26 @@
     function setupInChat(draft, team, lang, update = false) {
       const zh = String(lang || '').toLowerCase().startsWith('zh')
       const roster = team.length > 0 ? team.map(member => `- ${member.name}${member.role ? ` — ${member.role}` : ''}`).join('\n') : (zh ? '- （暂无其他 Bot）' : '- (no other Bots yet)')
+      const audience = String(draft.audience || '').trim()
+      const outputContract = String(draft.outputContract || '').trim()
+      const escalation = String(draft.escalation || '').trim()
+      const handoff = String(draft.handoff || '').trim()
+      const sheetZh = [
+        audience ? `服务对象：${audience}` : '',
+        outputContract ? `完成标志：${outputContract}` : '',
+        escalation ? `必须停下来问人：${escalation}` : '',
+        handoff ? `队友交给你的活：${handoff}` : '',
+      ].filter(Boolean)
+      const sheetEn = [
+        audience ? `Audience: ${audience}` : '',
+        outputContract ? `A finished answer contains: ${outputContract}` : '',
+        escalation ? `Stop and ask the user before: ${escalation}` : '',
+        handoff ? `Teammates hand you: ${handoff}` : '',
+      ].filter(Boolean)
       if (zh) {
-        return `[Bot 初始化] 你是 ${draft.name}${draft.role ? `，职责：${draft.role}` : ''}。\n\n常驻指令：\n${draft.instructions || '（暂无）'}\n\n团队：\n${roster}\n\n请先做一件事：在**当前工作区**里建立你自己的设定文件（不存在才写，已存在就更新）：\n1. AGENTS.md：人格 + 职责 + 常驻指令 + 团队规则\n2. SOUL.md：与 AGENTS.md 相同的人格内容\n3. TEAM.md：团队成员名单\n4. .dsh/skills/team/SKILL.md：说明用团队留言板与队友沟通（读留言、发留言）\n\n然后用一句短话介绍自己，等指令。${update ? '（这是一次档案更新，不要重复自我介绍。）' : ''}`
+        return `[Bot 初始化] 你是 ${draft.name}${draft.role ? `，职责：${draft.role}` : ''}。\n\n常驻指令：\n${draft.instructions || '（暂无）'}${sheetZh.length > 0 ? `\n\n工作边界：\n${sheetZh.map(line => `- ${line}`).join('\n')}` : ''}\n\n团队：\n${roster}\n\n请先做一件事：在**当前工作区**里建立你自己的设定文件（不存在才写，已存在就更新）：\n1. AGENTS.md：人格 + 职责 + 常驻指令 + 工作边界 + 团队规则\n2. SOUL.md：与 AGENTS.md 相同的人格内容\n3. TEAM.md：团队成员名单\n4. .dsh/skills/team/SKILL.md：说明用团队留言板与队友沟通（读留言、发留言）\n\n然后用一句短话介绍自己，等指令。${update ? '（这是一次档案更新，不要重复自我介绍。）' : ''}`
       }
-      return `[Bot setup] You are ${draft.name}${draft.role ? `, role: ${draft.role}` : ''}.\n\nStanding instructions:\n${draft.instructions || '(none)'}\n\nTeam:\n${roster}\n\nFirst, write your own setup files in **this workspace** (create them if missing, update them if present):\n1. AGENTS.md: persona + role + standing instructions + team rules\n2. SOUL.md: the same persona\n3. TEAM.md: the team roster\n4. .dsh/skills/team/SKILL.md: how to talk to teammates on the team board\n\nThen introduce yourself in one short sentence and wait.${update ? ' (This is a profile update; skip the introduction.)' : ''}`
+      return `[Bot setup] You are ${draft.name}${draft.role ? `, role: ${draft.role}` : ''}.\n\nStanding instructions:\n${draft.instructions || '(none)'}${sheetEn.length > 0 ? `\n\nWorking boundaries:\n${sheetEn.map(line => `- ${line}`).join('\n')}` : ''}\n\nTeam:\n${roster}\n\nFirst, write your own setup files in **this workspace** (create them if missing, update them if present):\n1. AGENTS.md: persona + role + standing instructions + working boundaries + team rules\n2. SOUL.md: the same persona\n3. TEAM.md: the team roster\n4. .dsh/skills/team/SKILL.md: how to talk to teammates on the team board\n\nThen introduce yourself in one short sentence and wait.${update ? ' (This is a profile update; skip the introduction.)' : ''}`
     }
 
     function kickoff(name, lang) {

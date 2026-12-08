@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
@@ -297,5 +297,95 @@ test('tunnel HTTP 429 限流：快速识别不空等 45s、禁止重复并发重
   } finally {
     await tunnel.stop({ keepProcess: false }).catch(() => {})
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Tunnel quick 模式：显式 --config 隔离全局 ~/.cloudflared/config.yml，named 模式不注入该配置', async () => {
+  if (process.platform === 'win32') return
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-remote-quickcfg-'))
+  mkdirSync(join(dir, 'state'), { recursive: true })
+  mkdirSync(join(dir, 'logs'), { recursive: true })
+
+  const argsFile = join(dir, 'spawn-args.json')
+  const fakeBin = join(dir, 'fake-cloudflared.mjs')
+  writeFileSync(fakeBin, [
+    `#!${process.execPath}`,
+    "import { writeFileSync } from 'node:fs'",
+    'const args = process.argv.slice(2)',
+    'if (args.includes("--version")) { console.log("cloudflared version 2026.0.0"); process.exit(0) }',
+    `writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify(args))`,
+    'console.log("INF Your quick Tunnel has been created! Visit it at: https://quick-config-test.trycloudflare.com")',
+    'setInterval(() => {}, 60000)',
+  ].join('\n'))
+  chmodSync(fakeBin, 0o755)
+
+  const baseCli = {
+    home: dir,
+    listen: { host: '127.0.0.1', port: 44695 },
+    public: { mode: 'quick', protocol: 'http2', cloudflared: fakeBin },
+    tunnel: { urlWaitMs: 12_000, restartBackoffMs: 200, maxBackoffMs: 1000, healthIntervalMs: 60_000 },
+  }
+  const config = loadConfig({ env: { ...process.env, DSH_REMOTE_HOME: dir }, cli: baseCli })
+  const tunnel = new Tunnel({ config, logger: noopLogger })
+  try {
+    await tunnel.start()
+    const deadline = Date.now() + 8_000
+    while (!existsSync(argsFile) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.equal(existsSync(argsFile), true, 'cloudflared 必须被拉起')
+    const args = JSON.parse(readFileSync(argsFile, 'utf8'))
+    const idx = args.indexOf('--config')
+    assert.equal(idx >= 0, true, 'quick 模式必须显式传 --config，否则会继承全局 ~/.cloudflared/config.yml 的 ingress')
+    const quickConfigPath = args[idx + 1]
+    assert.equal(quickConfigPath, join(dir, 'state', 'cloudflared-quick.yml'))
+    assert.equal(existsSync(quickConfigPath), true)
+    const body = readFileSync(quickConfigPath, 'utf8')
+    assert.match(body, /no-autoupdate:\s*true/u)
+    assert.equal(body.trim().length > 0, true, '隔离配置不能为空，cloudflared 遇到空文件会直接退出')
+    await tunnel.stop({ keepProcess: false })
+  } finally {
+    await tunnel.stop({ keepProcess: false }).catch(() => {})
+    rmSync(dir, { recursive: true, force: true })
+  }
+
+  // named 模式不得注入 quick 隔离配置（named 走 token / 用户自己的 --config）
+  const namedDir = mkdtempSync(join(tmpdir(), 'dsh-remote-namedcfg-'))
+  mkdirSync(join(namedDir, 'state'), { recursive: true })
+  mkdirSync(join(namedDir, 'logs'), { recursive: true })
+  const namedArgsFile = join(namedDir, 'spawn-args.json')
+  const namedBin = join(namedDir, 'fake-cloudflared.mjs')
+  writeFileSync(namedBin, [
+    `#!${process.execPath}`,
+    "import { writeFileSync } from 'node:fs'",
+    'const args = process.argv.slice(2)',
+    'if (args.includes("--version")) { console.log("cloudflared version 2026.0.0"); process.exit(0) }',
+    `writeFileSync(${JSON.stringify(namedArgsFile)}, JSON.stringify(args))`,
+    'setInterval(() => {}, 60000)',
+  ].join('\n'))
+  chmodSync(namedBin, 0o755)
+  const namedCfg = loadConfig({
+    env: { ...process.env, DSH_REMOTE_HOME: namedDir },
+    cli: {
+      home: namedDir,
+      listen: { host: '127.0.0.1', port: 44694 },
+      public: { mode: 'named', cloudflared: namedBin, tunnelToken: 'tok_abcdefghijklmnopqrstuvwx' },
+      tunnel: { urlWaitMs: 2_000, restartBackoffMs: 200, maxBackoffMs: 1000, healthIntervalMs: 60_000 },
+    },
+  })
+  const namedTunnel = new Tunnel({ config: namedCfg, logger: noopLogger })
+  try {
+    await namedTunnel.start().catch(() => {})
+    const deadline = Date.now() + 6_000
+    while (!existsSync(namedArgsFile) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    if (existsSync(namedArgsFile)) {
+      const args = JSON.parse(readFileSync(namedArgsFile, 'utf8'))
+      assert.equal(args.some((item) => String(item).includes('cloudflared-quick.yml')), false)
+    }
+  } finally {
+    await namedTunnel.stop({ keepProcess: false }).catch(() => {})
+    rmSync(namedDir, { recursive: true, force: true })
   }
 })

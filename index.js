@@ -640,11 +640,26 @@ export function apply(ctx) {
       await memory.ensureReady().catch(() => undefined)
       const memoryPromptBlock = memory.systemPromptBlockForBot(bot)
       const mcpPromptBlock = mcp.systemPromptIndexBlock()
+      // Capability inventory for the identity sheet: what this Bot can actually call,
+      // minus the tools Bot Mode denies upstream (normal-mode-only) and its own denies.
+      const toolNames = (() => {
+        try {
+          const tools = agent.ctx.get('tools')
+          const view = tools && typeof tools.view === 'function' ? tools.view(agent) : undefined
+          const names = new Set(view?.restrictableNames ?? [])
+          for (const denied of (Array.isArray(bot.tools?.deny) ? bot.tools.deny : [])) names.delete(denied)
+          return [...names].filter(name => !isNormalModeOnlyTool(name)).sort()
+        } catch (_error) {
+          return []
+        }
+      })()
       const persona = await personaBlock(store, bot, store.state, {
         kind: isRoom ? 'room' : 'primary',
         roomId: meta?.roomId || '',
         memoryPromptBlock,
         mcpPromptBlock,
+        toolNames,
+        model: resolveBotSelection(ctx, bot),
       })
       agent.ctx.effect(() => {
         const prompt = agent.ctx.get('systemPrompt')

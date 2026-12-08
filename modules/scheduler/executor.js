@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto'
 import { DEFAULT_ROUTINE_SETTINGS } from './model.js'
 import { isSilentReply } from './deliver.js'
 import { nextRun } from './schedule.js'
+import { compileVariables, renderRoutineContract } from '../bot-core/persona/prompt-structure.js'
 
 const HOUR_MS = 3_600_000
 const DAY_MS = 86_400_000
@@ -37,16 +38,26 @@ const fingerprint = (message) => createHash('sha1')
 
 const iso = (value = new Date()) => (value instanceof Date ? value : new Date(value)).toISOString()
 
-export const buildRunPrompt = (routine, run) => [
-  `[Scheduled task: ${routine.name}]`,
-  `This is an unattended ${run.trigger === 'manual' ? 'manual' : 'scheduled'} run (run ${run.runId}).`
-    + ' Nobody is watching, so do not ask questions and NEVER request browser/screen human takeover (`screen_request_help` is strictly forbidden for scheduled/background runs).'
-    + ' If a CAPTCHA or human-verification challenge appears, solve it autonomously first.'
-    + ' If automation is blocked, a personal login factor (unsupported passkey / MFA / biometric / QR) is required, or a purchase/disclosure/ambiguous-retry confirmation is needed, stop cleanly and report clearly what needs the user\'s attention.',
-  'Only reply with exactly `[SILENT]` when the task instruction below explicitly requests silence or no notification.',
-  '',
-  routine.prompt,
-].join('\n')
+export const buildRunPrompt = (routine, run) => {
+  // `${name:default}` slots are filled from the routine's stored values; a slot with
+  // neither a value nor a default stays visible and is called out, so the run reports
+  // the unknown instead of inventing one (prompts.chat variable slots).
+  const compiled = compileVariables(routine.prompt ?? '', routine.vars ?? {})
+  return [
+    `[Scheduled task: ${routine.name}]`,
+    `This is an unattended ${run.trigger === 'manual' ? 'manual' : 'scheduled'} run (run ${run.runId}).`
+      + ' Nobody is watching, so do not ask questions and NEVER request browser/screen human takeover (`screen_request_help` is strictly forbidden for scheduled/background runs).'
+      + ' If a CAPTCHA or human-verification challenge appears, solve it autonomously first.'
+      + ' If automation is blocked, a personal login factor (unsupported passkey / MFA / biometric / QR) is required, or a purchase/disclosure/ambiguous-retry confirmation is needed, stop cleanly and report clearly what needs the user\'s attention.',
+    'Only reply with exactly `[SILENT]` when the task instruction below explicitly requests silence or no notification.',
+    ...renderRoutineContract(routine),
+    '',
+    compiled.text,
+    ...(compiled.missing.length > 0
+      ? ['', `[Unfilled slots: ${compiled.missing.join(', ')}. Treat them as unknown, say so in the result, and do not invent a value.]`]
+      : []),
+  ].join('\n')
+}
 
 export class Executor {
   #active = 0

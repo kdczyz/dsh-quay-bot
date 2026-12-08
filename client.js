@@ -14072,7 +14072,7 @@ const DS_THEME_CSS = `
                 setAuthFrameHeight(clamped)
                 return
               }
-              if (msg.type === 'dsh-hub-auth-success' && msg.email && msg.hostId && msg.agentSecret && msg.password) {
+              if (msg.type === 'dsh-hub-auth-success' && msg.email && msg.hostId && msg.agentSecret) {
                 setError('')
                 setBusy(t('remote.hubLoginSyncing'))
                 try {
@@ -14081,7 +14081,7 @@ const DS_THEME_CSS = `
                     hostId: msg.hostId,
                     slug: msg.slug || msg.hostId,
                     secret: msg.agentSecret,
-                    password: msg.password,
+                    ...(msg.password ? { password: msg.password } : {}),
                     gatewayUrl: msg.gatewayUrl,
                     publicUrl: msg.publicUrl,
                   })
@@ -14350,7 +14350,10 @@ const DS_THEME_CSS = `
               || document.body?.classList?.contains('light')))
             ? 'light'
             : 'dark'
-          const embedAuthSrc = `${hubAuthUrl}${hubAuthUrl.includes('?') ? '&' : '?'}embed=1&theme=${docTheme}`
+          const parentOriginParam = (typeof window !== 'undefined' && window.location && window.location.origin)
+            ? `&parentOrigin=${encodeURIComponent(window.location.origin)}`
+            : ''
+          const embedAuthSrc = `${hubAuthUrl}${hubAuthUrl.includes('?') ? '&' : '?'}embed=1&theme=${docTheme}${parentOriginParam}`
 
           const hubAuthPane = h('div', { className: 'bm-remote-auth-wrap' },
             h('iframe', {

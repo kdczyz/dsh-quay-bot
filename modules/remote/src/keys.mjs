@@ -77,7 +77,7 @@ export class KeyRing {
       const gwPath = join(dirname(this.statePath), 'gateway-identity.json')
       if (!existsSync(gwPath)) return null
       const gw = readJson(gwPath, null)
-      if (gw && typeof gw.hostId === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(gw.hostId)) {
+      if (gw && typeof gw.hostId === 'string' && /^[a-zA-Z0-9_-]{2,64}(?:\/[a-zA-Z0-9_-]{1,32})?$/.test(gw.hostId)) {
         return gw.hostId
       }
     } catch {}

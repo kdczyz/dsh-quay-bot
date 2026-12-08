@@ -330,6 +330,8 @@ export function buildHostPublicUrl(gatewayUrl, hostId) {
   return `${base}/${hostId}`
 }
 
+const VALID_HOST_ID_RE = /^[a-zA-Z0-9_-]{2,64}(?:\/[a-zA-Z0-9_-]{1,32})?$/
+
 export function newHostId() {
   return `h${randomBytes(8).toString('hex')}`
 }
@@ -677,12 +679,13 @@ export class RemoteGateway {
     const raw = await readJson(this.hubAccountPath)
     if (!raw || typeof raw !== 'object') return null
     const hostId = String(raw.hostId || raw.slug || '').trim().toLowerCase()
+    const slug = String(raw.slug || hostId.split('/')[0] || '').trim().toLowerCase()
     const secret = String(raw.secret || '').trim()
     const email = String(raw.email || '').trim().toLowerCase()
-    if (!email || !/^[a-zA-Z0-9_-]{2,64}$/.test(hostId) || secret.length < 16) return null
+    if (!email || !VALID_HOST_ID_RE.test(hostId) || secret.length < 16) return null
     return {
       email,
-      slug: hostId,
+      slug,
       hostId,
       secret,
       gatewayUrl: raw.gatewayUrl ? normalizeGatewayUrl(raw.gatewayUrl) : GATEWAY_RELAY_URL,
@@ -698,22 +701,23 @@ export class RemoteGateway {
     return resolveGatewayChannel(gatewayUrl) === 'self'
   }
 
-  /** 中继连接账号登录/注册成功回写：持久化凭据、自动将连接密码同步为账号登录密码并拉起中转连接。 */
+  /** 中继连接账号登录/注册成功回写：持久化凭据、可选同步连接密码并拉起中转连接。 */
   async hubLogin({ email, hostId, slug, secret, agentSecret, password, gatewayUrl, publicUrl, autoStart = true } = {}) {
     const cleanEmail = String(email || '').trim().toLowerCase()
     const cleanHostId = String(hostId || slug || '').trim().toLowerCase()
+    const cleanSlug = String(slug || cleanHostId.split('/')[0] || '').trim().toLowerCase()
     const cleanSecret = String(secret || agentSecret || '').trim()
     const cleanPassword = typeof password === 'string' ? password : ''
     if (!cleanEmail || !cleanEmail.includes('@')) {
       throw new Error('无效的账号邮箱')
     }
-    if (!/^[a-zA-Z0-9_-]{2,64}$/.test(cleanHostId)) {
+    if (!VALID_HOST_ID_RE.test(cleanHostId)) {
       throw new Error('无效的中转访问路径前缀')
     }
     if (cleanSecret.length < 16) {
       throw new Error('无效的中转节点密钥')
     }
-    if (cleanPassword.length < 9 || !/[a-zA-Z]/.test(cleanPassword) || !/[0-9]/.test(cleanPassword)) {
+    if (cleanPassword.length > 0 && (cleanPassword.length < 9 || !/[a-zA-Z]/.test(cleanPassword) || !/[0-9]/.test(cleanPassword))) {
       throw new Error('账号密码至少 9 位且同时包含字母和数字')
     }
 
@@ -723,7 +727,7 @@ export class RemoteGateway {
     const assignedUrl = publicUrl || buildHostPublicUrl(targetUrl, cleanHostId)
     const record = {
       email: cleanEmail,
-      slug: cleanHostId,
+      slug: cleanSlug,
       hostId: cleanHostId,
       secret: cleanSecret,
       gatewayUrl: targetUrl,
@@ -732,15 +736,17 @@ export class RemoteGateway {
     }
     await atomicWriteFile(this.hubAccountPath, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 })
 
-    // 同步本地远程连接密码 = 账号登录密码（无需用户再单独设置连接密码）
-    const cfg = this.#loadRemoteConfig()
-    await mkdir(cfg.stateDir, { recursive: true })
-    const cp = new ConnectPassword({
-      stateDir: cfg.stateDir,
-      configPassword: cfg.proxy?.connectPassword ?? null,
-    })
-    if (!cp.set(cleanPassword)) {
-      throw new Error('同步本地连接密码失败')
+    // 若调用方传入了密码，同步更新本地连接密码；若未传（解耦模式），保留本机已有连接密码
+    if (cleanPassword.length > 0) {
+      const cfg = this.#loadRemoteConfig()
+      await mkdir(cfg.stateDir, { recursive: true })
+      const cp = new ConnectPassword({
+        stateDir: cfg.stateDir,
+        configPassword: cfg.proxy?.connectPassword ?? null,
+      })
+      if (!cp.set(cleanPassword)) {
+        throw new Error('同步本地连接密码失败')
+      }
     }
 
     await this.#writeGatewayConfig({ mode: 'worker', gatewayUrl: targetUrl, enabled: true })
@@ -754,8 +760,8 @@ export class RemoteGateway {
       await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
     }
 
-    // 立即拉起本地中继与中继连接反向 Agent
-    if (autoStart) {
+    // 立即拉起本地中继与中继连接反向 Agent（若本机已设置连接密码）
+    if (autoStart && (!this.hostManaged || this.#hasConnectPassword())) {
       const runtime = await readJson(this.runtimePath)
       if (runtime && isAlive(runtime.pid)) {
         await this.#ensureGatewayAgent({ localPort: runtime.listen?.port || 44691, forceRestart: true })
@@ -771,6 +777,7 @@ export class RemoteGateway {
       hubAccount: {
         email: record.email,
         slug: record.slug,
+        hostId: record.hostId,
         publicUrl: record.publicUrl,
         loggedInAt: record.loggedInAt,
       },
@@ -808,7 +815,7 @@ export class RemoteGateway {
       if (
         existing
         && typeof existing.hostId === 'string'
-        && /^[a-zA-Z0-9_-]{2,64}$/.test(existing.hostId)
+        && VALID_HOST_ID_RE.test(existing.hostId)
         && typeof existing.secret === 'string'
         && existing.secret.length >= 16
       ) {
@@ -1633,7 +1640,8 @@ export class RemoteGateway {
       ? {
           email: hubAccount.email,
           slug: hubAccount.slug,
-          publicUrl: buildHostPublicUrl(configuredGatewayUrl || hubAccount.gatewayUrl || GATEWAY_RELAY_URL, hubAccount.slug),
+          hostId: hubAccount.hostId,
+          publicUrl: buildHostPublicUrl(configuredGatewayUrl || hubAccount.gatewayUrl || GATEWAY_RELAY_URL, hubAccount.hostId),
           loggedInAt: hubAccount.loggedInAt,
         }
       : null

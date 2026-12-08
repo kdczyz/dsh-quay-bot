@@ -20,6 +20,7 @@ import {
   bindProof,
   deriveKeys,
   derivePasswordKey,
+  derivePasswordKeyFromKdf,
   encodeLengthPrefixed,
   frameAadExtra,
   openFrame,
@@ -306,7 +307,7 @@ test('E2EE v3 兼容 Android Keystore ASN.1 DER 签名、零知识密码自动�
 
     const hs = await (await fetch(`${viaEdge}/__dsh/handshake`)).json()
     assert.equal(hs.protoMax, PROTO_VERSION_V3)
-    const pwKey = derivePasswordKey('RelayPass999', hs.tunnelId)
+    const pwKey = derivePasswordKeyFromKdf('RelayPass999', hs.pwKdf, hs.tunnelId)
     const proof = bindProof(pwKey, {
       kid: hs.kid,
       spk: hs.spk,

@@ -1811,8 +1811,10 @@ export class RemoteGateway {
       link: this.hostManaged ? null : (activeLink || null),
       appLink: this.hostManaged ? null : activeAppLink,
       appBridge: this.hostManaged ? false : Boolean(activeAppLink),
+      // 零知识口令不再把明文密码拼进深链，非托管模式的 connectLink 因而恒为空；connectEnabled 以
+      // 「是否已设置口令」为准，否则链接为空会把已启用的口令认证误报成关闭
       connectLink: this.hostManaged ? cleanConnectUrl : activeConnectLink,
-      connectEnabled: this.hostManaged ? hasPassword : Boolean(activeConnectLink && runtime?.connectEnabled),
+      connectEnabled: hasPassword,
       e2e,
       gateway: workerRelayEnabled ? {
         mode: 'worker-relay',

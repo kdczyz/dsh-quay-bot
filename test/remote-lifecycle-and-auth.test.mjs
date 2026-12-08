@@ -12,7 +12,7 @@ import { SessionStore } from '../modules/remote/src/sessions.mjs'
 import { createEdge } from '../modules/remote/src/proxy.mjs'
 import {
   generateRelayIdentity,
-  derivePasswordKey,
+  derivePasswordKeyFromKdf,
   bindProof,
 } from '../modules/remote/src/crypto.mjs'
 import { RemoteGateway } from '../modules/remote/host.js'
@@ -78,7 +78,8 @@ async function createAuthTestRelay({ fake, strict = false, password = 'correct-p
 async function attemptBindWithPassword(base, password) {
   const hs = await (await fetch(`${base}/__dsh/handshake`)).json()
   const kp = clientKeyPair()
-  const pwKey = derivePasswordKey(password, hs.tunnelId)
+  // 服务端下发的 pwKdf 才是派生依据：v2 口令记录带独立随机盐，只认 tunnelId 会与校验器不一致
+  const pwKey = derivePasswordKeyFromKdf(password, hs.pwKdf, hs.tunnelId)
   const proof = bindProof(pwKey, {
     kid: hs.kid,
     spk: hs.spk,

@@ -85,7 +85,7 @@ export async function startSupervisor({ config, logger, registerSignals = true }
     runtime.tunnel = tunnel.status()
     // App 直连通道只在非严格模式且显式开启时暴露；token 长期复用，避免已连接设备失效
     runtime.appLink = config.proxy.appBridge && !runtime.e2eStrict && runtime.publicUrl ? keys.appLink(runtime.publicUrl) : null
-    // 自托管扫码深链：隧道地址 + 连接密码，手机一扫自动填好，网关重启后 token 变化无感
+    // 口令已改为零知识校验器落盘，明文密码不再可读：深链只保留隧道地址，密码由手机端本地派生
     const secret = connectPassword.plaintext()
     runtime.connectLink = runtime.publicUrl && secret
       ? `${String(runtime.publicUrl).replace(/\/+$/u, '')}/__dsh/connect?password=${encodeURIComponent(secret)}`
@@ -144,7 +144,7 @@ export async function startSupervisor({ config, logger, registerSignals = true }
         logger.info('e2e strict mode changed', { strict: config.e2e.strict, revokedPlain })
       }
     }
-    // 连接密码由 CLI 写入 0600 文件，校验实时读取；这里刷新缓存的扫码深链
+    // 连接密码由 CLI 写入 0600 文件且只存 PBKDF2 校验器，明文不可读：深链不携带密码
     const secret = connectPassword.plaintext()
     const nextConnectLink = runtime.publicUrl && secret
       ? `${String(runtime.publicUrl).replace(/\/+$/u, '')}/__dsh/connect?password=${encodeURIComponent(secret)}`

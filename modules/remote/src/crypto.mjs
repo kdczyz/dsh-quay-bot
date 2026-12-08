@@ -86,6 +86,25 @@ export function derivePasswordKey(password, tunnelId, iterations = PASSWORD_KDF_
   )
 }
 
+/**
+ * 按服务端下发的 KDF 参数派生口令密钥。
+ *
+ * `/__dsh/handshake` 里 0600 口令文件若已是 v2 记录，盐是该记录自带的随机盐而非 tunnelId，
+ * 客户端（shim / 手机端）也按同一份参数派生；任何只认 tunnelId 的派生都会与校验器不一致。
+ * 没有下发参数时回退到旧的 tunnelId 盐，保持对老网关的兼容。
+ */
+export function derivePasswordKeyFromKdf(password, kdf, fallbackTunnelId = '') {
+  const salt = typeof kdf?.salt === 'string' ? kdf.salt : ''
+  if (salt.length === 0) return derivePasswordKey(password, fallbackTunnelId)
+  if (typeof password !== 'string' || password.length === 0) {
+    throw new TypeError('password 必须是非空字符串')
+  }
+  const iterations = Number.isInteger(kdf.iterations) && kdf.iterations > 0
+    ? kdf.iterations
+    : PASSWORD_KDF_ITERATIONS
+  return pbkdf2Sync(Buffer.from(password, 'utf8'), Buffer.from(salt, 'utf8'), iterations, KEY_LEN, 'sha256')
+}
+
 /** 构造帧 AAD 附加域：v2 将 tunnelId 强绑定进每帧 AES-GCM AAD，杜绝跨隧道密文混用。 */
 export function frameAadExtra(direction, tunnelId = null) {
   const dir = String(direction || '')

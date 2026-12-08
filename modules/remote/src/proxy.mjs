@@ -355,7 +355,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     const identity = keys.identity
     const tunnelId = keys.tunnelId
     const challenge = sessions.issueChallenge(identity, { tunnelId })
-    const pwEnabled = Boolean(password.enabled() && password.plaintext())
+    const pwEnabled = Boolean(password.enabled())
     const authModes = pwEnabled ? ['credential', 'psk', 'password'] : ['credential', 'psk']
     sendJson(
       res,
@@ -373,9 +373,8 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         fingerprint: keys.fingerprint(),
         e2eStrict: isStrictE2e(),
         authModes,
-        pwKdf: pwEnabled
-          ? { algo: 'PBKDF2-SHA256', iterations: PASSWORD_KDF_ITERATIONS, salt: passwordKdfSalt(tunnelId) }
-          : null,
+        // 使用密码库里的 KDF 参数（v2 记录带自己的 salt），否则客户端派生密钥与服务端校验器不一致
+        pwKdf: pwEnabled ? password.kdfParams(tunnelId) : null,
       },
       { 'cache-control': 'no-store' },
     )
@@ -433,12 +432,11 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
           { 'retry-after': String(cooldown.retryAfterSec) },
         )
       }
-      const pwPlain = password.plaintext()
-      if (!password.enabled() || !pwPlain) {
+      const pwKey = password.derivedKey(effectiveTunnelId)
+      if (!password.enabled() || !pwKey) {
         stats.rejected += 1
         return deny(res, 503, 'connect_password_not_set')
       }
-      const pwKey = derivePasswordKey(pwPlain, effectiveTunnelId)
       verified = verifyBindProof(pwKey, {
         kid,
         spk: identity.spki,
@@ -616,13 +614,12 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         stats.rejected += 1
         return deny(res, 403, 'tunnel_mismatch')
       }
-      const pwPlain = password.plaintext()
-      if (!password.enabled() || !pwPlain) {
+      const pwKey = password.derivedKey(expectedTunnelId)
+      if (!password.enabled() || !pwKey) {
         stats.rejected += 1
         return deny(res, 503, 'connect_password_not_set')
       }
       const identity = keys.identityById(kid) ?? keys.identity
-      const pwKey = derivePasswordKey(pwPlain, expectedTunnelId)
       const ok = verifyBindProof(pwKey, {
         kid,
         spk: identity.spki,
@@ -1643,7 +1640,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
   }
 
   function sendUnlockPage(req, res) {
-    const pwEnabled = Boolean(password.enabled() && password.plaintext())
+    const pwEnabled = Boolean(password.enabled())
     const bodyContent = pwEnabled
       ? `<h1>DSH 端到端加密 · 设备认证</h1>
 <p>首次接入请输入连接密码或一次性配对码。设备将在本地生成<strong>不可导出的 ECDSA P-256 私钥</strong>（仅公钥注册到服务端），后续自动通过一次性随机挑战签名 + AES-256-GCM 端到端加密访问，服务端与中转站均无法读取登录凭据或业务内容。</p>

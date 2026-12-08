@@ -41,14 +41,19 @@ Cookie: dsh-auth-<hash>=v1.<payload>.<sig>
 ```json
 {
   "connectEnabled": true,
-  "connectLink": "https://TUNNEL/__dsh/connect?password=CONNECT_PASSWORD",
+  "connectLink": null,
+  "qrUrl": "https://TUNNEL/__dsh/connect",
   "connectQrDataUrl": "data:image/svg+xml;base64,...",
   "connectSvg": "<svg .../>"
 }
 ```
 
-- `connectLink` 已把**隧道地址 + 连接密码**都编码好：手机/public-bot 扫码后自动填充，无需手输任何 token。
-- 连接密码通过远程模块设置：`remote.setPassword { "password": "..." }`，或 CLI `dsh-remote password set --value ...`，或配置 `proxy.connectPassword` / 环境变量 `DSH_REMOTE_CONNECT_PASSWORD`。密码以 0600 文件 + 哈希保存。
+- **深链不再携带密码**：口令改为零知识校验后，`connectLink` 恒为 `null`，对外只给无密码的
+  `https://TUNNEL/__dsh/connect`（`qrUrl` / 二维码）。手机端扫码后本地完成 PBKDF2-SHA256 派生，
+  再用零知识证明（v2 `/__dsh/bind`、v3 `/__dsh/v3/pair`）登录，明文密码永不上网、永不落盘。
+- 连接密码通过远程模块设置：`remote.setPassword { "password": "..." }`，或 CLI `dsh-remote password set --value ...`，或配置 `proxy.connectPassword` / 环境变量 `DSH_REMOTE_CONNECT_PASSWORD`。
+  落盘文件 `connect-password.json`（0600）只保存 `{ version: 2, kdf, iterations, salt, verifier }`，
+  历史版本残留的明文 `value` 会在加载时原位迁移并擦除。
 - **网关重启后 launch token 会变，但连接密码不变**：relay 收到密码后会用当前的实时 launch token 换会话，手机端完全无感。这是自托管模式的核心。
 
 - `link` 的 `#k=` 是 **E2E PSK，只给浏览器**；App 不要当 launch token 用。
@@ -203,7 +208,7 @@ Authorization: Bearer <WEBHOOK_SECRET>
 ## 6. public-bot 对接清单（Checklist）
 
 **自托管（推荐）**
-1. 从 `remote.status` 拿 `connectLink` / `connectQrDataUrl`，二维码已含隧道地址 + 连接密码，扫码自动填充。
+1. 从 `remote.status` 拿 `qrUrl` / `connectQrDataUrl`，二维码只含隧道地址；密码由用户在客户端输入（本地派生，不上网）。
 2. `GET|POST /__dsh/connect` 提交密码换 `dsh-auth-relay` cookie，CookieJar 持久化 `dsh-auth-*`。
 3. 网关重启后 launch token 变化无需任何操作，用同一密码重连即可。
 4. 数据面与业务 API 同下方第 5-8 条。

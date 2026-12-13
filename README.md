@@ -104,6 +104,16 @@ Quay Bot 就是把这四件事**逐项落到 DeepSeek Harness 的真能力上**�
 - 弹窗就是一张「App 连接页」：零依赖 QR 编码器渲染的二维码 + 完整 `?token=` 链接 + 复制 / 刷新 / 轮换 App 令牌 / 停止映射，顶部 chip 显示在线状态、隧道模式、PSK kid 与 PID。
 - 浏览器侧端到端加密链接走 CLI（`dsh-remote link`，密钥在 URL fragment 里，Cloudflare 与 CDN 日志看不到）；App 直连链接是明文 token，弹窗里已明确标注这一点。
 
+#### 持久连接 · 自带登录页的自建中继
+
+- 「持久连接」模式下，插件不再依赖任何第三方页面：仓库自带 `server/`（零依赖 Node 中继），
+  一次部署即拥有 `GET /auth` 账号门户（登录 / 注册 / 多设备签发）、`/agent/<hostId>` 反向 Agent 通道与 `/<hostId>/...` 公网透传。
+- 部署见 [`server/README.md`](./server/README.md)：`PORT=8787 PUBLIC_ORIGIN=https://relay.example.com node server/index.mjs`，
+  再按 `server/nginx.conf.example` 与 `server/dsh-relay.service` 挂 TLS 与开机自启。
+- 插件的「持久连接」面板里可直接填**自建中转地址**、展开**手动导入节点凭据**；
+  登录框若探测到中继没有 `/auth`（HTTP 404 / 非登录页），会显示红色诊断条并提供一键「改用临时连接」，不再留一块空白 iframe。
+- 账号库、设备密钥与令牌都在你自己的服务器上（`DATA_DIR`，0600）；业务流量仍由主机侧本机 relay 做端到端加密，中继只搬字节。
+
 ### 形象、产物与富格式
 
 - **原生 Bot 形象**：19 款内置形象 + 12 套黏土色板 + 自定义 JSON，12 字段偏好（`avatarId` / `customJson` / `color` / `eyeColor` / `material` / `clay` / `yaw` / `pitch` / `orbit` / `badge` / `depth` / `followPointer`），拖动可 3D 旋转、轻点可「逗一下」，状态随 Agent 信号在 `idle / thinking / working / waiting / blocked / done` 间过渡。

@@ -1,0 +1,25 @@
+[Unit]
+Description=DSH self-hosted relay (account portal + reverse agent tunnel)
+Documentation=https://github.com/kdczyz/dsh-quay-bot/tree/main/server
+After=network.target
+
+[Service]
+Type=simple
+User=relay
+Group=relay
+WorkingDirectory=/opt/dsh-relay
+Environment=PORT=8787
+Environment=HOST=127.0.0.1
+Environment=PUBLIC_ORIGIN=https://relay.example.com
+Environment=DATA_DIR=/var/lib/dsh-relay
+Environment=ALLOW_REGISTER=1
+ExecStart=/usr/bin/node /opt/dsh-relay/server/index.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

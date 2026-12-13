@@ -664,7 +664,11 @@ window.__ModuleLoader__.load({
         'tabs.new': 'New tab',
         'layout.resize': 'Drag to resize',
         'empty.selectBot': 'Choose a Bot conversation',
-        'empty.selectBotSub': 'Pick a Bot on the left, or click me to morph',
+        'empty.selectBotSub': 'Choose a conversation from the sidebar or jump back into one of your recent Bots.',
+        'empty.eyebrow': 'BOT WORKSPACE',
+        'empty.welcomeTitle': 'Pick up where you left off',
+        'empty.welcomeBody': 'Choose a Bot conversation from the sidebar, or create a new Bot for a different task.',
+        'empty.recentBots': 'Recent Bots',
         'empty.morph': 'Morph',
         'empty.morphPoke': 'Poke me',
         'empty.morphHint': 'My eyes follow your cursor · click me to poke',
@@ -1535,7 +1539,11 @@ window.__ModuleLoader__.load({
         'tabs.new': '新建标签页',
         'layout.resize': '拖拽调整宽度',
         'empty.selectBot': '选择一个 Bot 会话吧',
-        'empty.selectBotSub': '从左侧挑一个 Bot，或者点我换个形象',
+        'empty.selectBotSub': '从侧栏选择会话，或从最近使用中快速继续。',
+        'empty.eyebrow': 'BOT 工作台',
+        'empty.welcomeTitle': '从上次的进度继续',
+        'empty.welcomeBody': '从侧栏打开一个 Bot 会话，或创建新的 Bot 来处理不同任务。',
+        'empty.recentBots': '最近使用',
         'empty.morph': '换一个形象',
         'empty.morphPoke': '逗一下',
         'empty.morphHint': '眼睛会跟着你的鼠标转 · 点我逗一下',
@@ -3533,6 +3541,56 @@ const DS_THEME_CSS = `
       .bm-chat-dm .bm-code pre { line-height: 19px; }
       .bm-compose-seat .bm-compose, .bm-compose-wrap .bm-compose { border-radius: 18px; }
       .bm-send-btn { color: var(--dsw-alias-label-primary-inverted, #fff); }
+
+      /* Bot home: give the unselected state a clear starting point while keeping
+         the existing avatar and recent Bot shortcuts interactive. */
+      .bm-page-split > .bm-pane { width: 280px; }
+      .bm-pane { padding-left: 10px; padding-right: 10px; }
+      .bm-pane .bm-frow { min-height: 48px; padding: 7px 9px; }
+      .bm-pane .bm-frow[data-active='true'] { box-shadow: inset 2px 0 var(--dsw-alias-brand-primary, #4d6bfe); }
+      .bm-pane .bm-section { padding-top: 15px; }
+      .bm-empty-companion { justify-content: flex-start; padding: clamp(28px, 6vh, 68px) 28px 40px; }
+      .bm-empty-welcome { width: min(760px, 100%); margin: 0 auto; text-align: left; }
+      .bm-empty-eyebrow { color: var(--dsw-alias-brand-primary, #4d6bfe); font-size: 10px; line-height: 15px;
+        font-weight: 700; letter-spacing: .12em; margin-bottom: 7px; }
+      .bm-empty-title { font-family: inherit; font-style: normal; font-weight: 650; font-size: clamp(23px, 2.5vw, 30px);
+        letter-spacing: -.035em; line-height: 1.25; color: var(--dsw-alias-label-primary); }
+      .bm-empty-sub { margin: 7px 0 0; font-size: 13px; line-height: 20px; }
+      .bm-empty-hero { display: flex; align-items: center; gap: clamp(18px, 4vw, 40px); margin-top: 24px;
+        padding: 22px 28px; border-radius: 16px; text-align: left; border: 0.5px solid var(--dsw-alias-border-l2);
+        background: linear-gradient(115deg, color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 6%, var(--dsw-alias-bg-base)) 0%, var(--dsw-alias-card-fill) 70%); }
+      .bm-empty-avatar-card { flex: 0 0 190px; min-height: 176px; border-radius: 13px; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 0; background: color-mix(in srgb, var(--dsw-alias-bg-base) 75%, transparent); }
+      .bm-empty-avatar-card .bm-companion-stage { margin: 0; }
+      .bm-empty-avatar-card .bm-companion-hint { font-size: 10px; line-height: 15px; }
+      .bm-empty-hero-copy { min-width: 0; flex: 1; }
+      .bm-empty-hero-copy h2 { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+      .bm-empty-hero-copy p { max-width: 400px; margin: 7px 0 16px; color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 19px; }
+      .bm-empty-hero-copy .bm-btn { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 13px; }
+      .bm-empty-recent { margin-top: 23px; }
+      .bm-empty-recent-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;
+        color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 600; }
+      .bm-empty-recent-head span:last-child { color: var(--dsw-alias-label-tertiary); font-size: 10px; font-weight: 400; }
+      .bm-empty-bot-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .bm-empty-bot { appearance: none; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 9px 11px;
+        color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+        border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-card-fill);
+        transition: border-color 120ms ease, transform 120ms ease, background 120ms ease; }
+      .bm-empty-bot:hover { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 42%, var(--dsw-alias-border-l2));
+        background: var(--dsw-alias-interactive-bg-hover); transform: translateY(-1px); }
+      .bm-empty-bot > span:nth-child(2) { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-empty-bot-arrow { color: var(--dsw-alias-label-tertiary); font-size: 14px; }
+      @media (max-width: 760px) {
+        .bm-empty-hero { padding: 16px; gap: 14px; }
+        .bm-empty-avatar-card { flex-basis: 130px; min-height: 150px; }
+        .bm-empty-avatar-card .bm-companion-stage { transform: scale(.82); }
+      }
+      @media (max-width: 520px) {
+        .bm-empty-companion { padding: 24px 16px; }
+        .bm-empty-hero { flex-direction: column; align-items: stretch; }
+        .bm-empty-avatar-card { min-height: 125px; flex-basis: auto; }
+        .bm-empty-bot-list { grid-template-columns: 1fr; }
+      }
     `
     return {
       inject: ['slots', 'layout', 'locale', 'sessions', 'uiWorkspace'],
@@ -10654,7 +10712,7 @@ const DS_THEME_CSS = `
           const t = useT()
           const { engine } = useAvatarEngine()
           const bots = Array.isArray(props.bots) ? props.bots : []
-          const COMPANION_PX = 168
+          const COMPANION_PX = 136
           const [avatar, setAvatar] = useState(() => pickRandomClientAvatar(null))
           const [pop, setPop] = useState(false)
           const mountRef = useRef(null)
@@ -10696,25 +10754,49 @@ const DS_THEME_CSS = `
             window.setTimeout(() => setPop(false), 460)
           }
 
+          const recentBots = [...bots]
+            .sort((a, b) => (Date.parse(b.lastTurnAt || '') || 0) - (Date.parse(a.lastTurnAt || '') || 0))
+            .slice(0, 4)
           return h('div', { className: 'bm-empty-companion' },
-            h('div', { className: 'bm-empty-title' }, t('empty.selectBot')),
-            h('div', {
-              className: 'bm-companion-stage',
-              'data-pop': pop ? 'true' : undefined,
-              role: 'button',
-              tabIndex: 0,
-              'aria-label': t('empty.morphPoke'),
-              onClick: poke,
-              onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); poke() } },
-              style: { width: `${COMPANION_PX}px`, height: `${COMPANION_PX + 8}px` },
-            }, h('span', {
-              ref: mountRef,
-              className: 'bm-avatar-live bm-companion-avatar',
-              style: { width: `${COMPANION_PX}px`, height: `${COMPANION_PX}px` },
-            })),
-            bots.length === 0
-              ? h('button', { className: 'bm-btn primary', onClick: () => props.onCreate && props.onCreate() }, t('page.empty.cta'))
-              : null)
+            h('div', { className: 'bm-empty-welcome' },
+              h('div', { className: 'bm-empty-eyebrow' }, t('empty.eyebrow')),
+              h('div', { className: 'bm-empty-title' }, t('empty.selectBot')),
+              h('p', { className: 'bm-empty-sub' }, t('empty.selectBotSub')),
+              h('div', { className: 'bm-empty-hero' },
+                h('div', { className: 'bm-empty-avatar-card' },
+                  h('div', {
+                    className: 'bm-companion-stage',
+                    'data-pop': pop ? 'true' : undefined,
+                    role: 'button',
+                    tabIndex: 0,
+                    'aria-label': t('empty.morphPoke'),
+                    onClick: poke,
+                    onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); poke() } },
+                    style: { width: `${COMPANION_PX}px`, height: `${COMPANION_PX + 8}px` },
+                  }, h('span', {
+                    ref: mountRef,
+                    className: 'bm-avatar-live bm-companion-avatar',
+                    style: { width: `${COMPANION_PX}px`, height: `${COMPANION_PX}px` },
+                  })),
+                  h('span', { className: 'bm-companion-hint' }, t('empty.morphHint'))),
+                h('div', { className: 'bm-empty-hero-copy' },
+                  h('h2', null, t('empty.welcomeTitle')),
+                  h('p', null, t('empty.welcomeBody')),
+                  h('button', { className: 'bm-btn primary', onClick: () => props.onCreate && props.onCreate() },
+                    h(PlusCircleIcon, { size: 15 }), t('page.new')))),
+              recentBots.length
+                ? h('div', { className: 'bm-empty-recent' },
+                  h('div', { className: 'bm-empty-recent-head' },
+                    h('span', null, t('empty.recentBots')),
+                    h('span', null, `${bots.length}`)),
+                  h('div', { className: 'bm-empty-bot-list' }, recentBots.map(bot => h('button', {
+                    key: bot.id,
+                    className: 'bm-empty-bot',
+                    onClick: () => props.onPick && props.onPick(bot),
+                  }, h(BotAvatarBadge, { bot, size: 'sm' }),
+                  h('span', null, bot.name),
+                  h('span', { className: 'bm-empty-bot-arrow' }, '→')))))
+                : null))
         }
 
         const HELP_CATEGORY_LABELS = {
@@ -13970,6 +14052,10 @@ const DS_THEME_CSS = `
           const [downloadSource, setDownloadSource] = useState('mirror')
           const [passwordInput, setPasswordInput] = useState('')
           const [authFrameHeight, setAuthFrameHeight] = useState(470)
+          const [manualOpen, setManualOpen] = useState(false)
+          const [manual, setManual] = useState({ email: '', hostId: '', secret: '', password: '' })
+          const [gatewayInput, setGatewayInput] = useState('')
+          const [probeTick, setProbeTick] = useState(0)
           const toastTimer = useRef(null)
 
           const flash = (message) => {
@@ -14110,6 +14196,56 @@ const DS_THEME_CSS = `
               setData(next)
               setError('')
               flash(t('remote.hubLoggedOut'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const submitManualLogin = async () => {
+            if (busy) return
+            const email = String(manual.email || '').trim()
+            const hostId = String(manual.hostId || '').trim()
+            const secret = String(manual.secret || '').trim()
+            const password = String(manual.password || '')
+            if (!email.includes('@')) { setError('请填写账号邮箱'); return }
+            if (!hostId) { setError('请填写节点 ID（hostId）'); return }
+            if (secret.length < 16) { setError('节点密钥至少 16 位'); return }
+            setError('')
+            setBusy(t('remote.hubLoginSyncing'))
+            try {
+              const res = await hostCommand('remote.hubLogin', {
+                email,
+                hostId,
+                slug: hostId,
+                secret,
+                ...(password ? { password } : {}),
+              })
+              const next = (res && res.status) || (await hostRequest('remote'))
+              setData(next)
+              syncRemoteError(next)
+              setManualOpen(false)
+              flash(t('remote.hubLoginSuccess'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const applyGatewayUrl = async () => {
+            if (busy) return
+            const url = String(gatewayInput || '').trim()
+            setError('')
+            setBusy('正在切换中转地址…')
+            try {
+              const res = await hostCommand('remote.gatewaySetUrl', { gatewayUrl: url })
+              const next = (res && res.status) || (await hostRequest('remote'))
+              setData(next)
+              syncRemoteError(next)
+              setProbeTick((n) => n + 1)
+              flash('中转地址已切换')
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
             } finally {
@@ -14355,13 +14491,108 @@ const DS_THEME_CSS = `
             : ''
           const embedAuthSrc = `${hubAuthUrl}${hubAuthUrl.includes('?') ? '&' : '?'}embed=1&theme=${docTheme}${parentOriginParam}`
 
+          const authProbe = (data && (data.hubAuthProbe || (data.gateway && data.gateway.authProbe))) || null
+          const authBroken = Boolean(authProbe && authProbe.ok === false)
+          const manualField = (label, key, options = {}) => h('label', {
+            style: { display: 'block', marginBottom: '6px' },
+          },
+          h('span', { style: { display: 'block', fontSize: '11.5px', opacity: 0.72, marginBottom: '3px' } }, label),
+          h('input', {
+            type: options.password ? 'password' : 'text',
+            value: manual[key],
+            placeholder: options.placeholder || '',
+            autoComplete: 'off',
+            onChange: (event) => setManual({ ...manual, [key]: event.target.value }),
+            style: {
+              width: '100%', height: '30px', borderRadius: '7px', padding: '0 8px',
+              border: '1px solid rgba(127,127,127,.35)', background: 'transparent',
+              color: 'inherit', fontSize: '12.5px',
+            },
+          }))
+
+          const manualPane = h('div', {
+            style: { borderTop: '1px solid rgba(127,127,127,.22)', marginTop: '10px', paddingTop: '10px' },
+          },
+          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' } },
+            h('div', { style: { fontSize: '12px', opacity: 0.8 } }, '手动导入节点凭据（中继侧签发 hostId / 密钥）'),
+            h('button', {
+              type: 'button',
+              className: 'bm-remote-btn',
+              onClick: () => setManualOpen((open) => !open),
+            }, manualOpen ? '收起' : '展开')),
+          manualOpen
+            ? h('div', { style: { marginTop: '8px' } },
+              manualField('账号邮箱', 'email', { placeholder: 'you@example.com' }),
+              manualField('节点 ID (hostId)', 'hostId', { placeholder: 'h0123456789abcdef' }),
+              manualField('节点密钥 (secret)', 'secret', { placeholder: '至少 16 位' }),
+              manualField('连接密码（可选）', 'password', { password: true, placeholder: '留空则保留本机现有密码' }),
+              h('button', {
+                type: 'button',
+                className: 'bm-remote-btn',
+                'data-primary': 'true',
+                disabled: Boolean(busy),
+                onClick: submitManualLogin,
+              }, busy || '导入并连接'))
+            : null,
+          h('div', {
+            style: { borderTop: '1px solid rgba(127,127,127,.22)', marginTop: '10px', paddingTop: '10px' },
+          },
+          h('div', { style: { fontSize: '12px', opacity: 0.8, marginBottom: '6px' } }, '自建中转地址（自带 /auth 登录页的中继服务）'),
+          h('div', { style: { display: 'flex', gap: '6px' } },
+            h('input', {
+              type: 'text',
+              value: gatewayInput,
+              placeholder: (data && data.gateway && data.gateway.gatewayUrl) || 'https://relay.example.com',
+              onChange: (event) => setGatewayInput(event.target.value),
+              style: {
+                flex: 1, minWidth: 0, height: '30px', borderRadius: '7px', padding: '0 8px',
+                border: '1px solid rgba(127,127,127,.35)', background: 'transparent',
+                color: 'inherit', fontSize: '12.5px',
+              },
+            }),
+            h('button', {
+              type: 'button',
+              className: 'bm-remote-btn',
+              disabled: Boolean(busy),
+              onClick: applyGatewayUrl,
+            }, '切换')),
+          h('div', { style: { fontSize: '11px', opacity: 0.6, marginTop: '6px', lineHeight: 1.6 } },
+            '部署方式见仓库 server/README.md：node server/index.mjs，自带账号注册、登录页、反向 Agent 通道与公网透传。')))
+
           const hubAuthPane = h('div', { className: 'bm-remote-auth-wrap' },
+            authBroken
+              ? h('div', {
+                style: {
+                  background: 'rgba(239,68,68,.12)', border: '1px solid rgba(239,68,68,.42)',
+                  borderRadius: '9px', padding: '9px 11px', marginBottom: '8px',
+                  fontSize: '12px', lineHeight: 1.65, color: 'inherit',
+                },
+              },
+              h('div', { style: { fontWeight: 600, marginBottom: '2px' } }, '中继账号门户不可用'),
+              h('div', null, `${authProbe && authProbe.url ? authProbe.url : hubAuthUrl} · ${authProbe && authProbe.status ? `HTTP ${authProbe.status}` : (authProbe && authProbe.error ? authProbe.error : '不可达')}`),
+              authProbe && authProbe.hint ? h('div', { style: { opacity: 0.78 } }, authProbe.hint) : null,
+              h('div', { style: { display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap' } },
+                h('button', {
+                  type: 'button',
+                  className: 'bm-remote-btn',
+                  disabled: Boolean(busy),
+                  onClick: () => { void switchMode('quick') },
+                }, '改用临时连接'),
+                h('button', {
+                  type: 'button',
+                  className: 'bm-remote-btn',
+                  disabled: Boolean(busy),
+                  onClick: () => { setProbeTick((n) => n + 1); void load({ silent: true }) },
+                }, '重新探测')))
+              : null,
             h('iframe', {
+              key: `hub-auth-${probeTick}`,
               className: 'bm-remote-auth-frame',
               src: embedAuthSrc,
               title: t('remote.hubLoginRequired'),
               style: { height: `${authFrameHeight}px` },
             }),
+            manualPane,
             h('div', { className: 'bm-remote-auth-foot' },
               h('a', { href: hubAuthUrl, target: '_blank', rel: 'noreferrer' }, t('remote.hubOpenStandalone'))))
 

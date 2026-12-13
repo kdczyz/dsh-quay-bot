@@ -25,7 +25,7 @@
           const t = useT()
           const { engine } = useAvatarEngine()
           const bots = Array.isArray(props.bots) ? props.bots : []
-          const COMPANION_PX = 168
+          const COMPANION_PX = 136
           const [avatar, setAvatar] = useState(() => pickRandomClientAvatar(null))
           const [pop, setPop] = useState(false)
           const mountRef = useRef(null)
@@ -67,25 +67,49 @@
             window.setTimeout(() => setPop(false), 460)
           }
 
+          const recentBots = [...bots]
+            .sort((a, b) => (Date.parse(b.lastTurnAt || '') || 0) - (Date.parse(a.lastTurnAt || '') || 0))
+            .slice(0, 4)
           return h('div', { className: 'bm-empty-companion' },
-            h('div', { className: 'bm-empty-title' }, t('empty.selectBot')),
-            h('div', {
-              className: 'bm-companion-stage',
-              'data-pop': pop ? 'true' : undefined,
-              role: 'button',
-              tabIndex: 0,
-              'aria-label': t('empty.morphPoke'),
-              onClick: poke,
-              onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); poke() } },
-              style: { width: `${COMPANION_PX}px`, height: `${COMPANION_PX + 8}px` },
-            }, h('span', {
-              ref: mountRef,
-              className: 'bm-avatar-live bm-companion-avatar',
-              style: { width: `${COMPANION_PX}px`, height: `${COMPANION_PX}px` },
-            })),
-            bots.length === 0
-              ? h('button', { className: 'bm-btn primary', onClick: () => props.onCreate && props.onCreate() }, t('page.empty.cta'))
-              : null)
+            h('div', { className: 'bm-empty-welcome' },
+              h('div', { className: 'bm-empty-eyebrow' }, t('empty.eyebrow')),
+              h('div', { className: 'bm-empty-title' }, t('empty.selectBot')),
+              h('p', { className: 'bm-empty-sub' }, t('empty.selectBotSub')),
+              h('div', { className: 'bm-empty-hero' },
+                h('div', { className: 'bm-empty-avatar-card' },
+                  h('div', {
+                    className: 'bm-companion-stage',
+                    'data-pop': pop ? 'true' : undefined,
+                    role: 'button',
+                    tabIndex: 0,
+                    'aria-label': t('empty.morphPoke'),
+                    onClick: poke,
+                    onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); poke() } },
+                    style: { width: `${COMPANION_PX}px`, height: `${COMPANION_PX + 8}px` },
+                  }, h('span', {
+                    ref: mountRef,
+                    className: 'bm-avatar-live bm-companion-avatar',
+                    style: { width: `${COMPANION_PX}px`, height: `${COMPANION_PX}px` },
+                  })),
+                  h('span', { className: 'bm-companion-hint' }, t('empty.morphHint'))),
+                h('div', { className: 'bm-empty-hero-copy' },
+                  h('h2', null, t('empty.welcomeTitle')),
+                  h('p', null, t('empty.welcomeBody')),
+                  h('button', { className: 'bm-btn primary', onClick: () => props.onCreate && props.onCreate() },
+                    h(PlusCircleIcon, { size: 15 }), t('page.new')))),
+              recentBots.length
+                ? h('div', { className: 'bm-empty-recent' },
+                  h('div', { className: 'bm-empty-recent-head' },
+                    h('span', null, t('empty.recentBots')),
+                    h('span', null, `${bots.length}`)),
+                  h('div', { className: 'bm-empty-bot-list' }, recentBots.map(bot => h('button', {
+                    key: bot.id,
+                    className: 'bm-empty-bot',
+                    onClick: () => props.onPick && props.onPick(bot),
+                  }, h(BotAvatarBadge, { bot, size: 'sm' }),
+                  h('span', null, bot.name),
+                  h('span', { className: 'bm-empty-bot-arrow' }, '→')))))
+                : null))
         }
 
         const HELP_CATEGORY_LABELS = {

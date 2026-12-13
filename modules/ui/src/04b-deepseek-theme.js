@@ -60,4 +60,54 @@ const DS_THEME_CSS = `
       .bm-chat-dm .bm-code pre { line-height: 19px; }
       .bm-compose-seat .bm-compose, .bm-compose-wrap .bm-compose { border-radius: 18px; }
       .bm-send-btn { color: var(--dsw-alias-label-primary-inverted, #fff); }
+
+      /* Bot home: give the unselected state a clear starting point while keeping
+         the existing avatar and recent Bot shortcuts interactive. */
+      .bm-page-split > .bm-pane { width: 280px; }
+      .bm-pane { padding-left: 10px; padding-right: 10px; }
+      .bm-pane .bm-frow { min-height: 48px; padding: 7px 9px; }
+      .bm-pane .bm-frow[data-active='true'] { box-shadow: inset 2px 0 var(--dsw-alias-brand-primary, #4d6bfe); }
+      .bm-pane .bm-section { padding-top: 15px; }
+      .bm-empty-companion { justify-content: flex-start; padding: clamp(28px, 6vh, 68px) 28px 40px; }
+      .bm-empty-welcome { width: min(760px, 100%); margin: 0 auto; text-align: left; }
+      .bm-empty-eyebrow { color: var(--dsw-alias-brand-primary, #4d6bfe); font-size: 10px; line-height: 15px;
+        font-weight: 700; letter-spacing: .12em; margin-bottom: 7px; }
+      .bm-empty-title { font-family: inherit; font-style: normal; font-weight: 650; font-size: clamp(23px, 2.5vw, 30px);
+        letter-spacing: -.035em; line-height: 1.25; color: var(--dsw-alias-label-primary); }
+      .bm-empty-sub { margin: 7px 0 0; font-size: 13px; line-height: 20px; }
+      .bm-empty-hero { display: flex; align-items: center; gap: clamp(18px, 4vw, 40px); margin-top: 24px;
+        padding: 22px 28px; border-radius: 16px; text-align: left; border: 0.5px solid var(--dsw-alias-border-l2);
+        background: linear-gradient(115deg, color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 6%, var(--dsw-alias-bg-base)) 0%, var(--dsw-alias-card-fill) 70%); }
+      .bm-empty-avatar-card { flex: 0 0 190px; min-height: 176px; border-radius: 13px; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 0; background: color-mix(in srgb, var(--dsw-alias-bg-base) 75%, transparent); }
+      .bm-empty-avatar-card .bm-companion-stage { margin: 0; }
+      .bm-empty-avatar-card .bm-companion-hint { font-size: 10px; line-height: 15px; }
+      .bm-empty-hero-copy { min-width: 0; flex: 1; }
+      .bm-empty-hero-copy h2 { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+      .bm-empty-hero-copy p { max-width: 400px; margin: 7px 0 16px; color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 19px; }
+      .bm-empty-hero-copy .bm-btn { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 13px; }
+      .bm-empty-recent { margin-top: 23px; }
+      .bm-empty-recent-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;
+        color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 600; }
+      .bm-empty-recent-head span:last-child { color: var(--dsw-alias-label-tertiary); font-size: 10px; font-weight: 400; }
+      .bm-empty-bot-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .bm-empty-bot { appearance: none; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 9px 11px;
+        color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+        border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-card-fill);
+        transition: border-color 120ms ease, transform 120ms ease, background 120ms ease; }
+      .bm-empty-bot:hover { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 42%, var(--dsw-alias-border-l2));
+        background: var(--dsw-alias-interactive-bg-hover); transform: translateY(-1px); }
+      .bm-empty-bot > span:nth-child(2) { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-empty-bot-arrow { color: var(--dsw-alias-label-tertiary); font-size: 14px; }
+      @media (max-width: 760px) {
+        .bm-empty-hero { padding: 16px; gap: 14px; }
+        .bm-empty-avatar-card { flex-basis: 130px; min-height: 150px; }
+        .bm-empty-avatar-card .bm-companion-stage { transform: scale(.82); }
+      }
+      @media (max-width: 520px) {
+        .bm-empty-companion { padding: 24px 16px; }
+        .bm-empty-hero { flex-direction: column; align-items: stretch; }
+        .bm-empty-avatar-card { min-height: 125px; flex-basis: auto; }
+        .bm-empty-bot-list { grid-template-columns: 1fr; }
+      }
     `

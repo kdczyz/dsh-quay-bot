@@ -104,6 +104,18 @@ Quay Bot maps each of those onto **real DeepSeek Harness primitives** instead of
 - The dialog is an app-connection page: a QR code from the zero-dependency encoder, the full `?token=` link, and copy / refresh / rotate app token / stop. Chips show liveness, tunnel mode, PSK kid and PID.
 - Browser-side end-to-end links go through the CLI (`dsh-remote link`, key in the URL fragment, invisible to Cloudflare and CDN logs). The app link is a plaintext token, and the dialog says so explicitly.
 
+#### Persistent mode · self-hosted relay with a built-in login page
+
+- Persistent mode no longer depends on any third-party page. The repo ships `server/`, a zero-dependency Node relay that serves
+  `GET /auth` (sign in / sign up / multi-device issuing), the `/agent/<hostId>` reverse-agent channel and `/<hostId>/...` public forwarding.
+- Deploy with `PORT=8787 PUBLIC_ORIGIN=https://relay.example.com node server/index.mjs`; TLS and systemd samples live in
+  [`server/README.md`](./server/README.md), `server/nginx.conf.example` and `server/dsh-relay.service`.
+- In the plugin you can point persistent mode at your own relay URL, or import node credentials by hand.
+  If `/auth` on the configured relay is missing (HTTP 404 or not a login page), the dialog shows a red diagnostic strip and a
+  one-click switch to the temporary tunnel instead of an empty iframe.
+- Accounts, device secrets and tokens stay on your server (`DATA_DIR`, mode 0600); traffic is still end-to-end encrypted by the
+  host-side relay, and the middlebox only moves bytes.
+
 ### Avatars, artifacts and rich formatting
 
 - **Native Bot avatars**: 19 bundled avatars, 12 clay palettes and custom JSON, with a 12-field preference set (`avatarId` / `customJson` / `color` / `eyeColor` / `material` / `clay` / `yaw` / `pitch` / `orbit` / `badge` / `depth` / `followPointer`). Drag to rotate in 3D, tap to poke; state follows agent signals across `idle / thinking / working / waiting / blocked / done`.

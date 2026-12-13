@@ -18,6 +18,10 @@
           const [downloadSource, setDownloadSource] = useState('mirror')
           const [passwordInput, setPasswordInput] = useState('')
           const [authFrameHeight, setAuthFrameHeight] = useState(470)
+          const [manualOpen, setManualOpen] = useState(false)
+          const [manual, setManual] = useState({ email: '', hostId: '', secret: '', password: '' })
+          const [gatewayInput, setGatewayInput] = useState('')
+          const [probeTick, setProbeTick] = useState(0)
           const toastTimer = useRef(null)
 
           const flash = (message) => {
@@ -158,6 +162,56 @@
               setData(next)
               setError('')
               flash(t('remote.hubLoggedOut'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const submitManualLogin = async () => {
+            if (busy) return
+            const email = String(manual.email || '').trim()
+            const hostId = String(manual.hostId || '').trim()
+            const secret = String(manual.secret || '').trim()
+            const password = String(manual.password || '')
+            if (!email.includes('@')) { setError('请填写账号邮箱'); return }
+            if (!hostId) { setError('请填写节点 ID（hostId）'); return }
+            if (secret.length < 16) { setError('节点密钥至少 16 位'); return }
+            setError('')
+            setBusy(t('remote.hubLoginSyncing'))
+            try {
+              const res = await hostCommand('remote.hubLogin', {
+                email,
+                hostId,
+                slug: hostId,
+                secret,
+                ...(password ? { password } : {}),
+              })
+              const next = (res && res.status) || (await hostRequest('remote'))
+              setData(next)
+              syncRemoteError(next)
+              setManualOpen(false)
+              flash(t('remote.hubLoginSuccess'))
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const applyGatewayUrl = async () => {
+            if (busy) return
+            const url = String(gatewayInput || '').trim()
+            setError('')
+            setBusy('正在切换中转地址…')
+            try {
+              const res = await hostCommand('remote.gatewaySetUrl', { gatewayUrl: url })
+              const next = (res && res.status) || (await hostRequest('remote'))
+              setData(next)
+              syncRemoteError(next)
+              setProbeTick((n) => n + 1)
+              flash('中转地址已切换')
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
             } finally {
@@ -403,13 +457,108 @@
             : ''
           const embedAuthSrc = `${hubAuthUrl}${hubAuthUrl.includes('?') ? '&' : '?'}embed=1&theme=${docTheme}${parentOriginParam}`
 
+          const authProbe = (data && (data.hubAuthProbe || (data.gateway && data.gateway.authProbe))) || null
+          const authBroken = Boolean(authProbe && authProbe.ok === false)
+          const manualField = (label, key, options = {}) => h('label', {
+            style: { display: 'block', marginBottom: '6px' },
+          },
+          h('span', { style: { display: 'block', fontSize: '11.5px', opacity: 0.72, marginBottom: '3px' } }, label),
+          h('input', {
+            type: options.password ? 'password' : 'text',
+            value: manual[key],
+            placeholder: options.placeholder || '',
+            autoComplete: 'off',
+            onChange: (event) => setManual({ ...manual, [key]: event.target.value }),
+            style: {
+              width: '100%', height: '30px', borderRadius: '7px', padding: '0 8px',
+              border: '1px solid rgba(127,127,127,.35)', background: 'transparent',
+              color: 'inherit', fontSize: '12.5px',
+            },
+          }))
+
+          const manualPane = h('div', {
+            style: { borderTop: '1px solid rgba(127,127,127,.22)', marginTop: '10px', paddingTop: '10px' },
+          },
+          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' } },
+            h('div', { style: { fontSize: '12px', opacity: 0.8 } }, '手动导入节点凭据（中继侧签发 hostId / 密钥）'),
+            h('button', {
+              type: 'button',
+              className: 'bm-remote-btn',
+              onClick: () => setManualOpen((open) => !open),
+            }, manualOpen ? '收起' : '展开')),
+          manualOpen
+            ? h('div', { style: { marginTop: '8px' } },
+              manualField('账号邮箱', 'email', { placeholder: 'you@example.com' }),
+              manualField('节点 ID (hostId)', 'hostId', { placeholder: 'h0123456789abcdef' }),
+              manualField('节点密钥 (secret)', 'secret', { placeholder: '至少 16 位' }),
+              manualField('连接密码（可选）', 'password', { password: true, placeholder: '留空则保留本机现有密码' }),
+              h('button', {
+                type: 'button',
+                className: 'bm-remote-btn',
+                'data-primary': 'true',
+                disabled: Boolean(busy),
+                onClick: submitManualLogin,
+              }, busy || '导入并连接'))
+            : null,
+          h('div', {
+            style: { borderTop: '1px solid rgba(127,127,127,.22)', marginTop: '10px', paddingTop: '10px' },
+          },
+          h('div', { style: { fontSize: '12px', opacity: 0.8, marginBottom: '6px' } }, '自建中转地址（自带 /auth 登录页的中继服务）'),
+          h('div', { style: { display: 'flex', gap: '6px' } },
+            h('input', {
+              type: 'text',
+              value: gatewayInput,
+              placeholder: (data && data.gateway && data.gateway.gatewayUrl) || 'https://relay.example.com',
+              onChange: (event) => setGatewayInput(event.target.value),
+              style: {
+                flex: 1, minWidth: 0, height: '30px', borderRadius: '7px', padding: '0 8px',
+                border: '1px solid rgba(127,127,127,.35)', background: 'transparent',
+                color: 'inherit', fontSize: '12.5px',
+              },
+            }),
+            h('button', {
+              type: 'button',
+              className: 'bm-remote-btn',
+              disabled: Boolean(busy),
+              onClick: applyGatewayUrl,
+            }, '切换')),
+          h('div', { style: { fontSize: '11px', opacity: 0.6, marginTop: '6px', lineHeight: 1.6 } },
+            '部署方式见仓库 server/README.md：node server/index.mjs，自带账号注册、登录页、反向 Agent 通道与公网透传。')))
+
           const hubAuthPane = h('div', { className: 'bm-remote-auth-wrap' },
+            authBroken
+              ? h('div', {
+                style: {
+                  background: 'rgba(239,68,68,.12)', border: '1px solid rgba(239,68,68,.42)',
+                  borderRadius: '9px', padding: '9px 11px', marginBottom: '8px',
+                  fontSize: '12px', lineHeight: 1.65, color: 'inherit',
+                },
+              },
+              h('div', { style: { fontWeight: 600, marginBottom: '2px' } }, '中继账号门户不可用'),
+              h('div', null, `${authProbe && authProbe.url ? authProbe.url : hubAuthUrl} · ${authProbe && authProbe.status ? `HTTP ${authProbe.status}` : (authProbe && authProbe.error ? authProbe.error : '不可达')}`),
+              authProbe && authProbe.hint ? h('div', { style: { opacity: 0.78 } }, authProbe.hint) : null,
+              h('div', { style: { display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap' } },
+                h('button', {
+                  type: 'button',
+                  className: 'bm-remote-btn',
+                  disabled: Boolean(busy),
+                  onClick: () => { void switchMode('quick') },
+                }, '改用临时连接'),
+                h('button', {
+                  type: 'button',
+                  className: 'bm-remote-btn',
+                  disabled: Boolean(busy),
+                  onClick: () => { setProbeTick((n) => n + 1); void load({ silent: true }) },
+                }, '重新探测')))
+              : null,
             h('iframe', {
+              key: `hub-auth-${probeTick}`,
               className: 'bm-remote-auth-frame',
               src: embedAuthSrc,
               title: t('remote.hubLoginRequired'),
               style: { height: `${authFrameHeight}px` },
             }),
+            manualPane,
             h('div', { className: 'bm-remote-auth-foot' },
               h('a', { href: hubAuthUrl, target: '_blank', rel: 'noreferrer' }, t('remote.hubOpenStandalone'))))
 

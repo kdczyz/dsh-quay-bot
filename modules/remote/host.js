@@ -315,6 +315,80 @@ export function normalizeGatewayUrl(raw) {
 }
 
 /** 构造每台主机的公网根地址：中继连接与自定义中转统一走路径前缀（https://<domain>/<slug>）；泛域名 + 随机 hostId（h+16位hex）走独立子域。 */
+/**
+ * 中继账号门户地址：优先显式覆盖（gateway-config.authUrl 或 DSH_RELAY_AUTH_URL），
+ * 否则回落到 `<gatewayUrl>/auth`。自建中转只需把 gatewayUrl 指向自己的服务即可。
+ */
+export function resolveHubAuthUrl(gatewayUrl, override = null) {
+  const explicit = String(override ?? '').trim() || String(process.env.DSH_RELAY_AUTH_URL ?? '').trim()
+  if (explicit) return explicit.replace(/\/+$/u, '')
+  const base = String(gatewayUrl ?? '').trim()
+  if (!base) return null
+  return `${base.replace(/\/+$/u, '')}/auth`
+}
+
+const HUB_AUTH_PROBE_TTL_MS = 60_000
+const hubAuthProbeCache = new Map()
+
+/**
+ * 探测账号门户是否真的可用（防止中继侧没有 /auth 时插件里只剩一块空白 iframe）。
+ * 结果缓存 60s，避免状态轮询把网络打满。
+ */
+export async function probeHubAuthUrl(url, { timeoutMs = 2500 } = {}) {
+  const target = String(url ?? '').trim()
+  if (!target) return null
+  const cached = hubAuthProbeCache.get(target)
+  if (cached && Date.now() - cached.at < HUB_AUTH_PROBE_TTL_MS) return cached.value
+  let value
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    let res
+    try {
+      res = await fetch(target, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: { accept: 'text/html,application/xhtml+xml' },
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+    const contentType = String(res.headers.get('content-type') || '')
+    let looksLikeAuthPage = false
+    if (contentType.includes('text/html')) {
+      const text = (await res.text().catch(() => '')).slice(0, 6000)
+      looksLikeAuthPage = /dsh-hub-auth-success|中继账号|relay account|type="password"/iu.test(text)
+    }
+    value = {
+      url: target,
+      status: res.status,
+      contentType,
+      ok: Boolean(res.ok && looksLikeAuthPage),
+    }
+    if (!value.ok) {
+      value.hint = res.ok
+        ? '该地址返回的不是账号登录页，请确认中继服务已启用 /auth'
+        : `账号门户返回 HTTP ${res.status}`
+    }
+  } catch (error) {
+    value = {
+      url: target,
+      status: 0,
+      ok: false,
+      error: String(error?.message ?? error),
+      hint: '账号门户不可达，请检查中继地址或改用临时连接',
+    }
+  }
+  hubAuthProbeCache.set(target, { at: Date.now(), value })
+  return value
+}
+
+export function invalidateHubAuthProbe(url = null) {
+  if (url) hubAuthProbeCache.delete(String(url))
+  else hubAuthProbeCache.clear()
+}
+
 export function buildHostPublicUrl(gatewayUrl, hostId) {
   const base = normalizeGatewayUrl(gatewayUrl)
   const parsed = new URL(base)
@@ -694,11 +768,18 @@ export class RemoteGateway {
     }
   }
 
-  /** 判断目标网关 URL 是否需要强制登录中转账号（中继连接或显式开启 requireHubLogin）。 */
+  /**
+   * 判断目标网关 URL 是否需要强制登录中转账号。
+   * - 默认中继（quaybot.cc.cd）与自建中转都要求账号登录：账号签发 hostId + 反向 Agent 密钥；
+   * - 显式 requireHubLogin 时一律要求；
+   * - 非 hostManaged（CLI / 自管）保持宽松，沿用本机 gateway-identity。
+   */
   #requiresHubLoginFor(gatewayUrl) {
     if (this.requireHubLogin) return true
     if (!this.hostManaged) return false
-    return resolveGatewayChannel(gatewayUrl) === 'self'
+    const base = String(gatewayUrl ?? '').trim()
+    if (!base) return false
+    return resolveGatewayChannel(base) === 'self' || base !== GATEWAY_RELAY_URL
   }
 
   /** 中继连接账号登录/注册成功回写：持久化凭据、可选同步连接密码并拉起中转连接。 */
@@ -749,6 +830,7 @@ export class RemoteGateway {
       }
     }
 
+    invalidateHubAuthProbe()
     await this.#writeGatewayConfig({ mode: 'worker', gatewayUrl: targetUrl, enabled: true })
     await this.#ensureDefaultConfig().catch(() => {})
     const fileCfg = (await readJson(this.configPath)) || {}
@@ -1398,7 +1480,8 @@ export class RemoteGateway {
   async gatewaySetUrl({ gatewayUrl } = {}) {
     const raw = String(gatewayUrl ?? '').trim()
     const nextUrl = raw ? normalizeGatewayUrl(raw) : GATEWAY_RELAY_URL
-    await this.#writeGatewayConfig({ mode: 'worker', gatewayUrl: nextUrl })
+    invalidateHubAuthProbe()
+    await this.#writeGatewayConfig({ mode: 'worker', gatewayUrl: nextUrl, authUrl: null })
     await this.ensureGatewayIdentity({ gatewayUrl: nextUrl })
     const runtime = await readJson(this.runtimePath)
     if (runtime && isAlive(runtime.pid)) {
@@ -1645,9 +1728,10 @@ export class RemoteGateway {
           loggedInAt: hubAccount.loggedInAt,
         }
       : null
-    const hubAuthUrl = requiresHubLogin && configuredGatewayUrl ? `${configuredGatewayUrl.replace(/\/+$/u, '')}/auth` : null
-    const e2e = this.#readE2eMeta()
     const gwCfg = await this.#readGatewayConfig()
+    const hubAuthUrl = requiresHubLogin ? resolveHubAuthUrl(configuredGatewayUrl, gwCfg?.authUrl) : null
+    const hubAuthProbe = requiresHubLogin ? await probeHubAuthUrl(hubAuthUrl) : null
+    const e2e = this.#readE2eMeta()
     const followEnabled = await this.#isFollowEnabled(gwCfg)
     const hasPassword = this.#hasConnectPassword()
 
@@ -1709,6 +1793,7 @@ export class RemoteGateway {
         requiresLogin: requiresHubLogin,
         needsLogin: needsHubLogin,
         authUrl: hubAuthUrl,
+        authProbe: hubAuthProbe,
         pid: agentAlive ? agentPid : null,
         connectedAt: agentAlive ? (agentStatus?.connectedAt ?? null) : null,
         reconnects: agentAlive ? (agentStatus?.reconnects ?? 0) : 0,
@@ -1726,6 +1811,7 @@ export class RemoteGateway {
         needsHubLogin,
         hubAccount: publicHubAccount,
         hubAuthUrl,
+        hubAuthProbe,
         running,
         healthy: ready,
         localHealthy,

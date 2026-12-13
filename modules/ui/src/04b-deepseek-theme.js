@@ -64,6 +64,7 @@ const DS_THEME_CSS = `
       /* Bot home: give the unselected state a clear starting point while keeping
          the existing avatar and recent Bot shortcuts interactive. */
       .bm-page-split > .bm-pane { width: 280px; }
+      .bm-page-split > .bm-pane[data-collapsed='true'] { width: 56px; }
       .bm-pane { padding-left: 10px; padding-right: 10px; }
       .bm-pane .bm-frow { min-height: 48px; padding: 7px 9px; }
       .bm-pane .bm-frow[data-active='true'] { box-shadow: inset 2px 0 var(--dsw-alias-brand-primary, #4d6bfe); }

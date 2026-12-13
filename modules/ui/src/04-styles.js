@@ -106,7 +106,6 @@
  .bm-remote-hub-email { font-size: 12.5px; font-weight: 600; color: var(--dsw-alias-label-primary, #e7e7ea); word-break: break-all; }
  .bm-remote-hub-sub { font-size: 11.5px; color: var(--dsw-alias-label-secondary, #9b9ba4); line-height: 1.45; }
  .bm-remote-auth-wrap { display: flex; flex-direction: column; gap: 8px; }
- .bm-remote-auth-frame { width: 100%; border: 0; border-radius: 12px; background: transparent; display: block; }
  .bm-remote-auth-foot { display: flex; justify-content: flex-end; font-size: 11.5px; }
  .bm-remote-auth-foot a { color: #60a5fa; text-decoration: none; }
  .bm-remote-auth-foot a:hover { text-decoration: underline; }

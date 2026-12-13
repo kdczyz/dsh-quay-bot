@@ -606,7 +606,6 @@
               onClick: toHarness,
             }, h(PanelIcon, { size: 17 })))
           const brandHeader = h('div', { className: 'bm-ds-brand' },
-            h('span', { className: 'bm-ds-brand-mark' }),
             h('span', { className: 'bm-ds-brand-name' },
               h('span', { className: 'bm-ds-brand-word' }, 'deepseek'),
               h('span', { className: 'bm-ds-brand-tag' }, 'HARNESS')))
@@ -615,7 +614,7 @@
             'data-collapsed': paneCollapsed ? 'true' : undefined,
             style: paneCollapsed ? undefined : { width: `${Math.round(paneWidth)}px`, transition: 'none' },
           },
-            brandHeader,
+            paneCollapsed ? null : brandHeader,
             h('div', { className: 'bm-pane-head' },
               paneCollapsed ? null : h('span', { className: 'bm-pane-title' }, h(PanelIcon, { size: 16 }), t('pane.title')),
               h('div', { className: 'bm-pane-actions' }, paneCollapseButton)),

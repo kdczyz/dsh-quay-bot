@@ -17,11 +17,10 @@
           const [toast, setToast] = useState('')
           const [downloadSource, setDownloadSource] = useState('mirror')
           const [passwordInput, setPasswordInput] = useState('')
-          const [authFrameHeight, setAuthFrameHeight] = useState(470)
+          const [hubCredentials, setHubCredentials] = useState({ email: '', password: '' })
           const [manualOpen, setManualOpen] = useState(false)
           const [manual, setManual] = useState({ email: '', hostId: '', secret: '', password: '' })
           const [gatewayInput, setGatewayInput] = useState('')
-          const [probeTick, setProbeTick] = useState(0)
           const toastTimer = useRef(null)
 
           const flash = (message) => {
@@ -110,48 +109,6 @@
           const qrImage = data && (data.qrDataUrl || data.connectQrDataUrl)
           const qrUrl = (data && (data.qrUrl || data.publicUrl)) || ''
 
-          // 监听通道 2 内嵌认证页（meapi.cc.cd:8444/auth）发回的登录/注册成功与高度自适应消息
-          useEffect(() => {
-            if (!needsHubLogin) return undefined
-            let expectedOrigin = ''
-            try { expectedOrigin = new URL(hubAuthUrl).origin } catch {}
-            const onMessage = async (event) => {
-              if (expectedOrigin && event.origin !== expectedOrigin) return
-              const msg = event && event.data
-              if (!msg || typeof msg !== 'object') return
-              if (msg.type === 'dsh-hub-auth-resize' && Number.isFinite(Number(msg.height))) {
-                const clamped = Math.max(360, Math.min(720, Math.ceil(Number(msg.height)) + 10))
-                setAuthFrameHeight(clamped)
-                return
-              }
-              if (msg.type === 'dsh-hub-auth-success' && msg.email && msg.hostId && msg.agentSecret) {
-                setError('')
-                setBusy(t('remote.hubLoginSyncing'))
-                try {
-                  const res = await hostCommand('remote.hubLogin', {
-                    email: msg.email,
-                    hostId: msg.hostId,
-                    slug: msg.slug || msg.hostId,
-                    secret: msg.agentSecret,
-                    ...(msg.password ? { password: msg.password } : {}),
-                    gatewayUrl: msg.gatewayUrl,
-                    publicUrl: msg.publicUrl,
-                  })
-                  const next = (res && res.status) || (await hostRequest('remote'))
-                  setData(next)
-                  syncRemoteError(next)
-                  flash(t('remote.hubLoginSuccess'))
-                } catch (failure) {
-                  setError(String(failure && failure.message ? failure.message : failure))
-                } finally {
-                  setBusy('')
-                }
-              }
-            }
-            window.addEventListener('message', onMessage)
-            return () => window.removeEventListener('message', onMessage)
-          }, [needsHubLogin, hubAuthUrl])
-
           const hubLogout = async () => {
             if (busy) return
             setError('')
@@ -194,6 +151,35 @@
               setManualOpen(false)
               flash(t('remote.hubLoginSuccess'))
             } catch (failure) {
+              const message = String(failure && failure.message ? failure.message : failure)
+              setError(message.includes('Unknown command "remote.hubAuthenticate"')
+                ? '插件后台仍是旧版本，请完整重启 DSH 插件宿主后再登录。'
+                : message)
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const submitHubLogin = async () => {
+            if (busy) return
+            const email = String(hubCredentials.email || '').trim()
+            const password = String(hubCredentials.password || '')
+            if (!email.includes('@')) { setError('请填写有效的账号邮箱'); return }
+            if (!password) { setError('请填写中继账号密码'); return }
+            setError('')
+            setBusy(t('remote.hubLoginSyncing'))
+            try {
+              const res = await hostCommand('remote.hubAuthenticate', {
+                email,
+                password,
+                gatewayUrl: data && data.gateway && data.gateway.gatewayUrl,
+              })
+              setHubCredentials((current) => ({ ...current, password: '' }))
+              const next = (res && res.status) || (await hostRequest('remote'))
+              setData(next)
+              syncRemoteError(next)
+              flash(t('remote.hubLoginSuccess'))
+            } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
             } finally {
               setBusy('')
@@ -210,7 +196,6 @@
               const next = (res && res.status) || (await hostRequest('remote'))
               setData(next)
               syncRemoteError(next)
-              setProbeTick((n) => n + 1)
               flash('中转地址已切换')
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
@@ -447,15 +432,6 @@
               }, t('remote.pwChangeBtn'))))
 
           const switchChecked = Boolean(hasPassword && !needsHubLogin && (followEnabled || (data && data.running)))
-          const docTheme = (typeof document !== 'undefined'
-            && (document.documentElement.getAttribute('data-theme') === 'light'
-              || document.body?.classList?.contains('light')))
-            ? 'light'
-            : 'dark'
-          const parentOriginParam = (typeof window !== 'undefined' && window.location && window.location.origin)
-            ? `&parentOrigin=${encodeURIComponent(window.location.origin)}`
-            : ''
-          const embedAuthSrc = `${hubAuthUrl}${hubAuthUrl.includes('?') ? '&' : '?'}embed=1&theme=${docTheme}${parentOriginParam}`
 
           const authProbe = (data && (data.hubAuthProbe || (data.gateway && data.gateway.authProbe))) || null
           const authBroken = Boolean(authProbe && authProbe.ok === false)
@@ -548,19 +524,44 @@
                   type: 'button',
                   className: 'bm-remote-btn',
                   disabled: Boolean(busy),
-                  onClick: () => { setProbeTick((n) => n + 1); void load({ silent: true }) },
+                  onClick: () => { void load({ silent: true }) },
                 }, '重新探测')))
               : null,
-            h('iframe', {
-              key: `hub-auth-${probeTick}`,
-              className: 'bm-remote-auth-frame',
-              src: embedAuthSrc,
-              title: t('remote.hubLoginRequired'),
-              style: { height: `${authFrameHeight}px` },
-            }),
+            h('div', {
+              style: { border: '1px solid rgba(127,127,127,.24)', borderRadius: '10px', padding: '12px', marginBottom: '10px' },
+            },
+              h('div', { style: { fontSize: '13px', fontWeight: 600, marginBottom: '4px' } }, '中继账号登录'),
+              h('div', { style: { fontSize: '11.5px', opacity: 0.68, marginBottom: '10px', lineHeight: 1.5 } }, '在插件内登录并绑定本机，账号密码只提交给中继服务器。'),
+              h('label', { style: { display: 'block', marginBottom: '8px' } },
+                h('span', { style: { display: 'block', fontSize: '11.5px', opacity: 0.72, marginBottom: '4px' } }, '账号邮箱'),
+                h('input', {
+                  type: 'email', className: 'bm-remote-input', autoComplete: 'username',
+                  value: hubCredentials.email,
+                  placeholder: 'you@example.com',
+                  onInput: (event) => setHubCredentials((current) => ({ ...current, email: event.target.value })),
+                  onChange: (event) => setHubCredentials((current) => ({ ...current, email: event.target.value })),
+                  disabled: Boolean(busy),
+                })),
+              h('label', { style: { display: 'block', marginBottom: '10px' } },
+                h('span', { style: { display: 'block', fontSize: '11.5px', opacity: 0.72, marginBottom: '4px' } }, '中继账号密码'),
+                h('input', {
+                  type: 'password', className: 'bm-remote-input', autoComplete: 'current-password',
+                  value: hubCredentials.password,
+                  placeholder: '输入中继账号密码',
+                  onInput: (event) => setHubCredentials((current) => ({ ...current, password: event.target.value })),
+                  onChange: (event) => setHubCredentials((current) => ({ ...current, password: event.target.value })),
+                  onKeyDown: (event) => { if (event.key === 'Enter') void submitHubLogin() },
+                  disabled: Boolean(busy),
+                })),
+              h('button', {
+                type: 'button', className: 'bm-remote-btn', 'data-primary': 'true',
+                disabled: Boolean(busy) || !hubCredentials.email.trim() || !hubCredentials.password,
+                onClick: submitHubLogin,
+              }, busy || '登录并连接本机'),
+              h('div', { className: 'bm-remote-auth-foot', style: { marginTop: '9px' } },
+                h('a', { href: hubAuthUrl, target: '_blank', rel: 'noreferrer' }, '注册账号或找回密码'))),
             manualPane,
-            h('div', { className: 'bm-remote-auth-foot' },
-              h('a', { href: hubAuthUrl, target: '_blank', rel: 'noreferrer' }, t('remote.hubOpenStandalone'))))
+            null)
 
           const hubAccountBar = hubAccount
             ? h('div', { className: 'bm-remote-hub-bar' },

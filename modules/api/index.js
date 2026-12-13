@@ -1783,6 +1783,11 @@ export class BotApi {
         gatewayUrl: stringOr(payload?.gatewayUrl) || undefined,
         publicUrl: stringOr(payload?.publicUrl) || undefined,
       })
+      case 'remote.hubAuthenticate': return this.remote.hubAuthenticate({
+        email: stringOr(payload?.email),
+        password: stringOr(payload?.password),
+        gatewayUrl: stringOr(payload?.gatewayUrl) || undefined,
+      })
       case 'remote.hubLogout': return this.remote.hubLogout()
       case 'remote.pairCode': return this.remote.issuePairingCode({
         label: stringOr(payload?.label),

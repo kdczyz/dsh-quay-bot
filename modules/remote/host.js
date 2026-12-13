@@ -356,20 +356,25 @@ export async function probeHubAuthUrl(url, { timeoutMs = 2500 } = {}) {
     }
     const contentType = String(res.headers.get('content-type') || '')
     let looksLikeAuthPage = false
+    const responseText = (await res.text().catch(() => '')).slice(0, 6000)
     if (contentType.includes('text/html')) {
-      const text = (await res.text().catch(() => '')).slice(0, 6000)
-      looksLikeAuthPage = /dsh-hub-auth-success|中继账号|relay account|type="password"/iu.test(text)
+      looksLikeAuthPage = /dsh-hub-auth-success|中继账号|relay account|type="password"/iu.test(responseText)
     }
+    let responseCode = null
+    try { responseCode = JSON.parse(responseText)?.error || null } catch {}
     value = {
       url: target,
       status: res.status,
       contentType,
       ok: Boolean(res.ok && looksLikeAuthPage),
+      ...(responseCode ? { responseCode } : {}),
     }
     if (!value.ok) {
-      value.hint = res.ok
-        ? '该地址返回的不是账号登录页，请确认中继服务已启用 /auth'
-        : `账号门户返回 HTTP ${res.status}`
+      value.hint = responseCode === 'missing_host'
+        ? '此地址是隧道转发入口，不是账号门户（/auth）；中继服务器未部署账号登录服务。请部署仓库 server/ 服务，或切换到已部署该服务的自建中转地址。'
+        : (res.ok
+          ? '该地址返回的不是账号登录页，请确认中继服务已启用 /auth'
+          : `账号门户返回 HTTP ${res.status}`)
     }
   } catch (error) {
     value = {
@@ -509,6 +514,7 @@ export class RemoteGateway {
     this.gatewayAgentPath = join(HERE, 'src', 'gateway-agent.mjs')
     this.gatewayIdentityPath = join(home, 'state', 'gateway-identity.json')
     this.hubAccountPath = join(home, 'state', 'hub-account.json')
+    this.hubDeviceKeyPath = join(home, 'state', 'hub-device-key')
     this.gatewayConfigPath = join(home, 'state', 'gateway-config.json')
     this.gatewayAgentPidPath = join(home, 'state', 'gateway-agent.pid.json')
     this.gatewayAgentStatusPath = join(home, 'state', 'gateway-agent-status.json')
@@ -780,6 +786,97 @@ export class RemoteGateway {
     const base = String(gatewayUrl ?? '').trim()
     if (!base) return false
     return resolveGatewayChannel(base) === 'self' || base !== GATEWAY_RELAY_URL
+  }
+
+  async #getHubDeviceKey() {
+    const existing = String(await readFile(this.hubDeviceKeyPath, 'utf8').catch(() => '')).trim()
+    if (/^[a-f0-9]{48}$/u.test(existing)) return existing
+    const key = randomBytes(24).toString('hex')
+    await mkdir(join(this.home, 'state'), { recursive: true })
+    await atomicWriteFile(this.hubDeviceKeyPath, `${key}\n`, { mode: 0o600 })
+    return key
+  }
+
+  /** 在插件原生表单中验证中继账号；服务端按请求 IP 派生短期 appGate，不向客户端暴露长期 App 密钥。 */
+  async hubAuthenticate({ email, password, gatewayUrl } = {}) {
+    const cleanEmail = String(email || '').trim().toLowerCase()
+    const cleanPassword = String(password || '')
+    if (!cleanEmail.includes('@')) throw new Error('请填写有效的中继账号邮箱')
+    if (!cleanPassword) throw new Error('请填写中继账号密码')
+
+    const targetUrl = gatewayUrl
+      ? normalizeGatewayUrl(gatewayUrl)
+      : (this.explicitGatewayUrl ? normalizeGatewayUrl(this.explicitGatewayUrl) : GATEWAY_RELAY_URL)
+    const gwCfg = await this.#readGatewayConfig()
+    const authUrl = resolveHubAuthUrl(targetUrl, gwCfg?.authUrl)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 8000)
+    let pageResponse
+    try {
+      pageResponse = await fetch(authUrl, {
+        headers: { accept: 'text/html,application/xhtml+xml' },
+        signal: controller.signal,
+      })
+    } catch (error) {
+      throw new Error(`无法连接中继账号门户：${String(error?.message ?? error)}`)
+    } finally {
+      clearTimeout(timer)
+    }
+    if (!pageResponse.ok) throw new Error(`中继账号门户返回 HTTP ${pageResponse.status}`)
+    const page = (await pageResponse.text()).slice(0, 256_000)
+    const configMatch = page.match(/\bvar CFG = (\{[^;]*\});/u)
+    let appGate = ''
+    try { appGate = String(JSON.parse(configMatch?.[1] || '{}')?.appGate || '') } catch {}
+    if (!appGate) {
+      throw new Error('中继服务器未开放原生账号登录通道，请管理员检查 DSH_APP_LOGIN_KEY 配置')
+    }
+
+    const apiUrl = new URL('/api/auth/app-login', authUrl).toString()
+    const deviceKey = await this.#getHubDeviceKey()
+    const loginController = new AbortController()
+    const loginTimer = setTimeout(() => loginController.abort(), 12_000)
+    let loginResponse
+    try {
+      loginResponse = await fetch(apiUrl, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          'x-quaybot-app-gate': appGate,
+        },
+        body: JSON.stringify({
+          email: cleanEmail,
+          password: cleanPassword,
+          registerDevice: true,
+          deviceKey,
+          deviceLabel: process.env.COMPUTERNAME || process.env.HOSTNAME || 'DSH 本机',
+        }),
+        signal: loginController.signal,
+      })
+    } catch (error) {
+      throw new Error(`中继账号登录请求失败：${String(error?.message ?? error)}`)
+    } finally {
+      clearTimeout(loginTimer)
+    }
+    const result = await loginResponse.json().catch(() => ({}))
+    if (!loginResponse.ok || result.ok === false) {
+      throw new Error(String(result.message || result.error || `中继账号登录失败（HTTP ${loginResponse.status}）`))
+    }
+    const user = result.user || result
+    const hostId = String(user.hostId || '').trim()
+    const secret = String(user.agentSecret || user.secret || '').trim()
+    if (!hostId || !secret) {
+      throw new Error('账号验证成功，但服务器没有返回本机节点凭据；请检查设备登记配置')
+    }
+    return this.hubLogin({
+      email: user.email || cleanEmail,
+      hostId,
+      slug: user.slug || hostId.split('/')[0],
+      secret,
+      gatewayUrl: targetUrl,
+      publicUrl: user.publicUrl,
+      autoStart: true,
+    })
   }
 
   /** 中继连接账号登录/注册成功回写：持久化凭据、可选同步连接密码并拉起中转连接。 */

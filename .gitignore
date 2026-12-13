@@ -9,3 +9,6 @@ __pycache__/
 /dist/
 .venv/
 .fix-backups/
+
+# 打包产物（server 源码 zip）
+*.zip

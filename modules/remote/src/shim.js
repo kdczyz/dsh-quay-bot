@@ -767,7 +767,17 @@
         if (sec > 0) err.cooldownSec = sec
         throw err
       }
-      throw new Error('访问密钥被拒绝（可能已轮换，请使用最新链接）')
+      const code = String(body?.error || '').trim()
+      if (code === 'not_paired' || code === 'unverified' || code === 'pair_required'
+        || code === 'credential_not_found' || code === 'tunnel_mismatch') {
+        // 401 在这里真正的含义是「这台客户端没有被主机授权/配对」，不是访问密钥被轮换。
+        const err = new Error('本机尚未在该主机完成设备配对（E2EE 401），请在主机「远程」面板重新配对后再连接')
+        err.credentialInvalid = true
+        throw err
+      }
+      const rejected = new Error(`主机拒绝了本机的访问凭据（401${code ? ` ${code}` : ''}），请重新配对或在主机端重新授权`)
+      rejected.credentialInvalid = true
+      throw rejected
     }
     if (!response.ok) throw new Error(`绑定失败: HTTP ${String(response.status)}`)
     const result = await response.json()

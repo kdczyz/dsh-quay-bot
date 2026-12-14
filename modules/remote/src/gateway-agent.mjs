@@ -153,6 +153,9 @@ export function createGatewayAgent({
   let reconnects = 0
   let connectedAt = null
   let lastError = null
+  // 认证类失败（401/403/4003）单列出来：它和网络抖动不是一类问题，界面必须给用户可执行的判断，
+  // 不能只丢一个含 "403" 的字符串让人去猜「密钥被轮换」。
+  let authError = null
   let currentE2eStrict = Boolean(e2eStrict)
 
   // 每条泳道独立的连接状态与双优先级发送队列，避免跨境单 TCP 丢包时大块传输拖垮实时 WS
@@ -290,6 +293,7 @@ export function createGatewayAgent({
       lanes: lanesSummary,
       connectedAt,
       lastError,
+      authError,
       reconnects,
       updatedAt: new Date().toISOString(),
     })
@@ -706,6 +710,7 @@ export function createGatewayAgent({
       lane.lastPongAt = Date.now()
       lane.lastDrainAt = Date.now()
       lastError = null
+      authError = null
       connectedAt = connectedAt || new Date().toISOString()
       writeStatus()
       logger.log?.(`[agent:${lane.name}] connected v2 ${wssUrl} -> ${localHost}:${localPort} (e2e=${currentE2eStrict ? 'strict' : 'optional'})`)
@@ -747,6 +752,19 @@ export function createGatewayAgent({
           writeStatus('stopped')
           return
         }
+        if (code === 4003) {
+          // 网关显式告知「该设备密钥已被轮换」：本机手里这把已经作废，只能重新登录/重新配对。
+          lane.state = 'reconnecting'
+          authError = {
+            status: 403,
+            reason: 'host_secret_rotated',
+            detail: `closed (${code}${reason ? `: ${reason}` : ''})`,
+            at: new Date().toISOString(),
+          }
+          lastError = `${lane.name}: closed (${code}${reason ? `: ${reason}` : ''})`
+          logger.warn?.(`[agent:${lane.name}] host secret rotated by gateway, credentials are stale`)
+          writeStatus()
+        }
         if (code === 4000) {
           lane.state = 'replaced'
           lastError = 'replaced by newer agent'
@@ -780,7 +798,17 @@ export function createGatewayAgent({
       lastError = `${lane.name}: ${String(err?.message || err)}`
       logger.error?.(`[agent:${lane.name}] connect failed: ${lastError}`)
       if (stopped) return
-      const isAuthRejected = /\b403\b/.test(lastError)
+      const authStatus = /\b403\b/u.test(lastError) ? 403 : (/\b401\b/u.test(lastError) ? 401 : 0)
+      const isAuthRejected = authStatus !== 0
+      if (isAuthRejected) {
+        authError = {
+          status: authStatus,
+          reason: authStatus === 401 ? 'agent_secret_required' : 'agent_auth_rejected',
+          detail: lastError,
+          at: new Date().toISOString(),
+        }
+        writeStatus()
+      }
       const delay = isAuthRejected ? 30_000 : lane.backoffMs
       lane.backoffMs = Math.min(lane.backoffMs * 2, MAX_BACKOFF_MS)
       scheduleLaneReconnect(lane, delay)

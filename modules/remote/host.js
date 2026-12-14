@@ -8,7 +8,7 @@ import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, hostname as osHostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -325,6 +325,34 @@ export function resolveHubAuthUrl(gatewayUrl, override = null) {
   const base = String(gatewayUrl ?? '').trim()
   if (!base) return null
   return `${base.replace(/\/+$/u, '')}/auth`
+}
+
+/** 网关（server sanitizeDeviceKey）接受的 deviceKey 形式，客户端必须用同一把尺子。 */
+const DEVICE_KEY_RE = /^[A-Za-z0-9_-]{8,64}$/u
+
+/**
+ * 决定这台机器登录时使用的设备标识。
+ *
+ * hub-device-key 为准；缺失或不合法时，迁移历史 `state/device-id.json` 里已有的 deviceKey；
+ * 两边都没有才生成新 key。`migrated` 用于日志与回归断言。
+ */
+export function pickDeviceKey({ existing = '', legacy = '' } = {}) {
+  const current = String(existing ?? '').trim()
+  if (DEVICE_KEY_RE.test(current)) return { key: current, migrated: false }
+  const previous = String(legacy ?? '').trim()
+  if (DEVICE_KEY_RE.test(previous)) return { key: previous, migrated: true }
+  return { key: randomBytes(24).toString('hex'), migrated: false }
+}
+
+/**
+ * 设备显示名：优先环境变量，其次真实主机名（去掉 .local），最后按平台兜底。
+ * Electron GUI 进程通常没有 COMPUTERNAME/HOSTNAME，旧实现因此把每台 macOS 都登记成「DSH 本机」。
+ */
+export function resolveDeviceLabel({ envName = '', hostname = '', platform = 'unknown' } = {}) {
+  const fromEnv = String(envName ?? '').trim()
+  const fromHost = String(hostname ?? '').trim().replace(/\.local$/iu, '').trim()
+  const name = fromEnv || fromHost
+  return name ? name.slice(0, 40) : `${platform} 主机`
 }
 
 const HUB_AUTH_PROBE_TTL_MS = 60_000
@@ -788,13 +816,39 @@ export class RemoteGateway {
     return resolveGatewayChannel(base) === 'self' || base !== GATEWAY_RELAY_URL
   }
 
+  /**
+   * 设备身份的唯一来源。
+   *
+   * 历史坑：早期版本把设备标识写在 state/device-id.json，登录路径却另用 state/hub-device-key，
+   * 同一台机器因此在网关被登记成第二台设备——原设备成了永远不轮换密钥的僵尸记录，
+   * 设备列表里还多出一台标签陌生的机器。
+   * 现在：hub-device-key 为准；缺失时先迁移 device-id.json 里已有的 deviceKey，再退回新生成。
+   * 校验规则与网关一致（8-64 位 [A-Za-z0-9_-]），兼容历史 dev_* 形式。
+   */
   async #getHubDeviceKey() {
     const existing = String(await readFile(this.hubDeviceKeyPath, 'utf8').catch(() => '')).trim()
-    if (/^[a-f0-9]{48}$/u.test(existing)) return existing
-    const key = randomBytes(24).toString('hex')
+    const legacy = await readJson(this.deviceIdPath).catch(() => null)
+    const picked = pickDeviceKey({ existing, legacy: legacy?.deviceKey })
+    // 还有值就直接复用，避免每次登录都重写文件
+    if (picked.key === existing && existing) return existing
     await mkdir(join(this.home, 'state'), { recursive: true })
-    await atomicWriteFile(this.hubDeviceKeyPath, `${key}\n`, { mode: 0o600 })
-    return key
+    await atomicWriteFile(this.hubDeviceKeyPath, `${picked.key}\n`, { mode: 0o600 })
+    if (picked.migrated) {
+      const hint = String(picked.key).slice(0, 8)
+      this.logger?.info?.(`[remote] 已迁移旧设备标识 ${hint}… 到 hub-device-key，避免同一台机器被重复登记`)
+    }
+    return picked.key
+  }
+
+  /** 设备显示名：Electron GUI 进程通常没有 COMPUTERNAME/HOSTNAME，兜底成「DSH 本机」会让用户认不出自己的机器。 */
+  #deviceLabel() {
+    let hostname = ''
+    try { hostname = String(osHostname() || '') } catch { hostname = '' }
+    return resolveDeviceLabel({
+      envName: process.env.COMPUTERNAME || process.env.HOSTNAME || '',
+      hostname,
+      platform: process.platform,
+    })
   }
 
   /** 在插件原生表单中验证中继账号；服务端按请求 IP 派生短期 appGate，不向客户端暴露长期 App 密钥。 */
@@ -849,7 +903,7 @@ export class RemoteGateway {
           password: cleanPassword,
           registerDevice: true,
           deviceKey,
-          deviceLabel: process.env.COMPUTERNAME || process.env.HOSTNAME || 'DSH 本机',
+          deviceLabel: this.#deviceLabel(),
         }),
         signal: loginController.signal,
       })
@@ -1897,6 +1951,8 @@ export class RemoteGateway {
         lastError: needsHubLogin
           ? null
           : (agentAlive ? (agentStatus?.lastError ?? null) : (running && hasGatewayIdentity ? '中转代理未运行' : null)),
+        // 认证类失败单独透出：界面据此给出「重新登录 / 重新配对 / 升级客户端」这种可执行判断
+        authError: needsHubLogin ? null : (agentAlive ? (agentStatus?.authError ?? null) : null),
       }
 
       const payload = {

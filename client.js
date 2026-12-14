@@ -14092,8 +14092,32 @@ const DS_THEME_CSS = `
               setError('')
               return
             }
-            const errMsg = (next.gateway && next.gateway.lastError) || (next.tunnel && next.tunnel.lastError)
-            setError(errMsg ? String(errMsg) : '')
+            const gw = (next && next.gateway) || {}
+            const errMsg = String(gw.lastError || (next.tunnel && next.tunnel.lastError) || '')
+            const authError = gw.authError || null
+            if (authError || /\b40[13]\b/u.test(errMsg)) {
+              const status = Number(authError && authError.status) || (/\b401\b/u.test(errMsg) ? 401 : 403)
+              const reason = String((authError && authError.reason) || '')
+              if (reason === 'host_secret_rotated' || /host_secret_rotated|secret rotated/iu.test(errMsg)) {
+                setError('本机通道密钥与中继记录已不一致（该设备在面板被轮换或被移除）。点上方「退出账号」后重新登录，插件会按这台机器重建设备凭据。')
+                return
+              }
+              if (/agent_secret_mismatch|account_required/iu.test(errMsg)) {
+                setError('中继不认这台设备的通道密钥（403 agent_secret_mismatch）：本机保存的密钥与中继记录不是同一把。请「退出账号」重新登录，让插件按当前设备重新登记。')
+                return
+              }
+              if (/account_disabled|host_disabled/iu.test(errMsg)) {
+                setError('中继拒绝了这台设备：账号或设备已被禁用/移除。请登录账号后在中继设备列表确认该记录。')
+                return
+              }
+              if (/e2e_strict_required|blind relay|纯盲/iu.test(errMsg)) {
+                setError('中继已开启纯盲转发，只放行 E2EE 通道；当前客户端走的是明文接口。请升级插件/App 后重试。')
+                return
+              }
+              setError(`中继拒绝本机通道（HTTP ${status}）：${errMsg || '未返回原因'}。请「退出账号」重新登录以重建凭据。`)
+              return
+            }
+            setError(errMsg ? errMsg : '')
           }
 
           const load = async ({ silent = false } = {}) => {

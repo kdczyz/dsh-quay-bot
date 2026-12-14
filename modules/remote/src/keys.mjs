@@ -104,6 +104,25 @@ export class KeyRing {
   }
 
   /** 重置隧道身份时强制轮换长期 ECDH 密钥对并更新 tunnelId，确保旧隧道彻底作废。 */
+  /**
+   * 账号设备（hostId 形如 <slug>/remoteN）的 tunnelId 必须等于 hostId。
+   *
+   * 网关签发的账号票据把 hostId 写进 payload，宿主机用 tunnelId 校验票据归属；
+   * 从旧版升级上来的 keyring 往往还留着 legacy tunnelId（h...），此时 App 绑定
+   * 必然 account_ticket_host_mismatch——表现成「账号已登录却永远连不上」。
+   * 只改 tunnelId、保留长期身份与 PSK；旧 E2EE 会话因此失效，客户端会重新握手。
+   */
+  adoptTunnelId(nextTunnelId = null) {
+    const next = String(nextTunnelId ?? '').trim()
+    if (!next || next.length < 8) return false
+    if (this.state.tunnelId === next) return false
+    const previous = this.state.tunnelId
+    this.state.tunnelId = next
+    this.save()
+    this.logger?.info?.('tunnel id migrated to account host id', { previous, next })
+    return true
+  }
+
   rotateIdentityAndTunnel(nextTunnelId = null) {
     const next = generateRelayIdentity()
     this.state.identities = [next]

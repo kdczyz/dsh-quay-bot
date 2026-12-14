@@ -1474,6 +1474,27 @@ export class RemoteGateway {
 
     await this.#stopGatewayAgent()
 
+    // 账号设备的 keyring.tunnelId 必须等于 hostId：网关账号票据按 hostId 签名，
+    // 宿主机用 tunnelId 校验归属。旧版升级上来的 keyring 还留着 legacy tunnelId，
+    // App 绑定时必然 account_ticket_host_mismatch —— 这里自动对齐一次。
+    if (identity?.hostId && identity.hostId.includes('/')) {
+      try {
+        const cfg = this.#loadRemoteConfig()
+        await mkdir(cfg.stateDir, { recursive: true })
+        const keyring = new KeyRing({
+          statePath: keyRingPath(cfg.stateDir),
+          rotateHours: cfg.tokens.rotateHours,
+          graceMinutes: cfg.tokens.graceMinutes,
+          relayRotateHours: cfg.e2e.relayKeyRotateHours,
+        })
+        if (keyring.adoptTunnelId(identity.hostId)) {
+          this.logger?.info?.(`[remote] tunnelId 已对齐账号设备 hostId=${identity.hostId}`)
+        }
+      } catch (error) {
+        this.logger?.warn?.(`[remote] tunnelId 对齐失败：${String(error?.message ?? error)}`)
+      }
+    }
+
     const runtime = this.hostManaged ? { runnable: false } : (await this.#resolveRuntime())
     if (this.hostManaged || runtime.runnable === false) {
       const cfg = this.#loadRemoteConfig()

@@ -104,3 +104,31 @@ test('relay 身份轮换保留上一代用于兼容', () => {
     home.cleanup()
   }
 })
+test('账号设备：tunnelId 可对齐 hostId，且只迁移一次、保留长期身份与 PSK', () => {
+  const home = tempHome()
+  try {
+    const ring = makeRing(home.dir)
+    const legacyTunnel = ring.tunnelId
+    const kid = ring.identity.kid
+    const pskKid = ring.activePsk().kid
+
+    // 账号设备形如 <slug>/remoteN：tunnelId 必须等于 hostId，否则账号票据绑定 host_mismatch
+    assert.equal(ring.adoptTunnelId('1206047395/remote3'), true)
+    assert.equal(ring.tunnelId, '1206047395/remote3')
+    // 身份与 PSK 不受影响（只有 tunnel 命名空间变化）
+    assert.equal(ring.identity.kid, kid)
+    assert.equal(ring.activePsk().kid, pskKid)
+    // 幂等：已经一致就不再重写
+    assert.equal(ring.adoptTunnelId('1206047395/remote3'), false)
+
+    // 落盘后可重新装载，说明不是内存态
+    const reloaded = makeRing(home.dir)
+    assert.equal(reloaded.tunnelId, '1206047395/remote3')
+    assert.notEqual(legacyTunnel, reloaded.tunnelId)
+    // 非法值不采纳
+    assert.equal(ring.adoptTunnelId(''), false)
+    assert.equal(ring.adoptTunnelId('short'), false)
+  } finally {
+    home.cleanup()
+  }
+})

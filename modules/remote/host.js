@@ -825,6 +825,31 @@ export class RemoteGateway {
   }
 
   /**
+   * 把账号设备身份同步到 state/gateway-identity.json。
+   *
+   * keyring 的 tunnelId 优先锚定 gateway-identity.json 的 hostId；文件里若还是
+   * legacy hostId（h.../旧网关地址），tunnelId 就会一直是旧值，导致网关签发的
+   * 账号票据（按 hostId 绑定）在宿主机侧 account_ticket_host_mismatch。
+   */
+  async #syncGatewayIdentityFile(identity) {
+    try {
+      const existing = await readJson(this.gatewayIdentityPath).catch(() => null)
+      const same = existing
+        && existing.hostId === identity.hostId
+        && existing.secret === identity.secret
+        && existing.gatewayUrl === identity.gatewayUrl
+      if (same) return false
+      const payload = { ...identity, updatedAt: new Date().toISOString() }
+      await atomicWriteFile(this.gatewayIdentityPath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 })
+      this.logger?.info?.(`[remote] gateway-identity 已同步为账号设备 ${identity.hostId}`)
+      return true
+    } catch (error) {
+      this.logger?.warn?.(`[remote] gateway-identity 同步失败：${String(error?.message ?? error)}`)
+      return false
+    }
+  }
+
+  /**
    * 设备身份的唯一来源。
    *
    * 历史坑：早期版本把设备标识写在 state/device-id.json，登录路径却另用 state/hub-device-key，
@@ -1051,13 +1076,18 @@ export class RemoteGateway {
     if (this.#requiresHubLoginFor(resolvedUrl)) {
       const acct = await this.#readHubAccount()
       if (!acct) return null
-      return {
+      const accountIdentity = {
         hostId: acct.hostId,
         secret: acct.secret,
         gatewayUrl: resolvedUrl,
         email: acct.email,
         loggedInAt: acct.loggedInAt,
       }
+      // 账号身份是唯一真相：同步落盘 gateway-identity.json。
+      // 早期版本只写 hub-account.json，遗留的 legacy hostId 会一直把
+      // keyring 的 tunnelId 钉在旧值上，账号票据校验因此 host_mismatch。
+      await this.#syncGatewayIdentityFile(accountIdentity)
+      return accountIdentity
     }
     if (!reset) {
       const existing = await readJson(this.gatewayIdentityPath)

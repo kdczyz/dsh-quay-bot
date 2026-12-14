@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { KeyRing, keyRingPath } from '../src/keys.mjs'
 import { tempHome } from './helpers.mjs'
@@ -128,6 +129,26 @@ test('账号设备：tunnelId 可对齐 hostId，且只迁移一次、保留长�
     // 非法值不采纳
     assert.equal(ring.adoptTunnelId(''), false)
     assert.equal(ring.adoptTunnelId('short'), false)
+  } finally {
+    home.cleanup()
+  }
+})
+
+test('tunnelId 锚定 gateway-identity.json 的账号 hostId（遗留 legacy 文件曾把隧道钉在旧值）', () => {
+  const home = tempHome()
+  try {
+    const stateDir = join(home.dir, 'state')
+    mkdirSync(stateDir, { recursive: true })
+    // 账号设备身份：keyring 里残留 legacy tunnelId 也必须让位给账号 hostId
+    writeFileSync(join(stateDir, 'gateway-identity.json'), JSON.stringify({
+      hostId: '1206047395/remote3',
+      secret: 'f'.repeat(64),
+      gatewayUrl: 'https://quaybot.cc.cd',
+    }))
+    const ring = makeRing(home.dir)
+    assert.equal(ring.tunnelId, '1206047395/remote3')
+    // 新建 keyring 时会用账号 hostId 作为初始 tunnelId，避免从第一天就分叉
+    assert.equal(ring.state.tunnelId, '1206047395/remote3')
   } finally {
     home.cleanup()
   }

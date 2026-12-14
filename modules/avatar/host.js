@@ -21,7 +21,30 @@ const CATALOG_PATH = join(AVATAR_ROOT, 'catalog.json')
 const BUNDLE_PATH = join(AVATAR_ROOT, 'dist', 'avatar-engine.js')
 
 const MAX_CUSTOM_JSON_BYTES = 32 * 1024
-const VALID_MATERIALS = new Set(['flat', 'fluffy'])
+const VALID_MATERIALS = new Set(['clay', 'plush', 'flat', 'fluffy'])
+const LEGACY_AVATAR_ALIASES = {
+  circle: 'shape-sphere',
+  'shape-circle': 'shape-sphere',
+  sphere: 'shape-sphere',
+  mochi: 'shape-sphere',
+  blob: 'shape-sphere',
+  'shape-blob': 'shape-sphere',
+  capsule: 'shape-sphere',
+  'shape-capsule': 'shape-sphere',
+  cloud: 'shape-sphere',
+  'shape-cloud': 'shape-sphere',
+  star: 'shape-star',
+  diamond: 'shape-star',
+  'shape-diamond': 'shape-star',
+  droid: 'orbiter',
+  'grok-pod': 'orbiter',
+  mecha: 'orbiter',
+  relay: 'orbiter',
+  square: 'guardian',
+  'shape-square': 'guardian',
+  hex: 'guardian',
+  'shape-hex': 'guardian',
+}
 const SVG_PATH_RE = /^[0-9eE.+\-,\sMmLlHhVvCcSsQqTtAaZz]+$/
 
 let _catalogCache = null
@@ -78,7 +101,7 @@ export function autoEyeHex(bodyHex) {
   return lum < 0.22 ? '#f8fafc' : '#1b1b1b'
 }
 
-/** Resolve a built-in avatarId (accepts bare shape names like `circle` -> `shape-circle`). */
+/** Resolve a built-in avatarId (accepts bare shape names & legacy aliases like `circle`/`mochi` -> `shape-sphere`). */
 export function resolveCatalogAvatarId(rawId) {
   const { idSet } = catalogMaps()
   if (typeof rawId !== 'string') return null
@@ -86,6 +109,8 @@ export function resolveCatalogAvatarId(rawId) {
   if (!key) return null
   if (idSet.has(key)) return key
   if (idSet.has(`shape-${key}`)) return `shape-${key}`
+  const aliased = LEGACY_AVATAR_ALIASES[key]
+  if (aliased && idSet.has(aliased)) return aliased
   return null
 }
 
@@ -169,17 +194,18 @@ const hash32 = (text) => {
   return h >>> 0
 }
 
-/** Default fallback avatar object matching `public-bot`'s `BotAvatarPrefs`. */
+/** Default fallback avatar object matching `BotAvatarPrefs` (default plush material). */
 export function defaultAvatar(overrides = {}) {
   const cat = avatarCatalog()
-  const color = normalizeHex(overrides.color) || cat.defaultColor || '#ff8a1f'
+  const color = normalizeHex(overrides.color) || cat.defaultColor || '#ff6a1a'
+  const material = cat.defaultMaterial || 'plush'
   return {
-    avatarId: resolveCatalogAvatarId(overrides.avatarId) || cat.defaultAvatarId || 'mochi',
+    avatarId: resolveCatalogAvatarId(overrides.avatarId) || cat.defaultAvatarId || 'shape-sphere',
     customJson: '',
     color,
     eyeColor: normalizeHex(overrides.eyeColor) || autoEyeHex(color),
-    material: 'flat',
-    clay: true,
+    material,
+    clay: material !== 'flat',
     yaw: 0,
     pitch: 0,
     orbit: false,
@@ -195,19 +221,20 @@ export function deterministicAvatar(seed, preferredColor = '') {
   const items = cat.items || []
   const palettes = cat.palettes || []
   const h = hash32(seed || 'bot')
-  const pickedItem = items.length > 0 ? items[h % items.length] : { id: 'mochi' }
+  const pickedItem = items.length > 0 ? items[h % items.length] : { id: 'shape-sphere' }
   const pickedPalette = palettes.length > 0 ? palettes[(h >>> 4) % palettes.length] : null
-  const color = normalizeHex(preferredColor) || pickedPalette?.base || cat.defaultColor || '#ff8a1f'
+  const color = normalizeHex(preferredColor) || pickedPalette?.base || cat.defaultColor || '#ff6a1a'
   const eyeColor = pickedPalette && normalizeHex(preferredColor) === normalizeHex(pickedPalette.base)
     ? (normalizeHex(pickedPalette.eye) || autoEyeHex(color))
     : autoEyeHex(color)
+  const material = cat.defaultMaterial || 'plush'
   return {
     avatarId: pickedItem.id,
     customJson: '',
     color,
     eyeColor,
-    material: 'flat',
-    clay: true,
+    material,
+    clay: material !== 'flat',
     yaw: 0,
     pitch: 0,
     orbit: false,
@@ -260,13 +287,14 @@ export function randomAvatar({ existingBots = [], preferredColor = '' } = {}) {
     eyeColor = normalizeHex(matchedPal?.eye) || autoEyeHex(color)
   }
 
+  const material = cat.defaultMaterial || 'plush'
   return {
     avatarId: pickedItem.id,
     customJson: '',
     color,
     eyeColor,
-    material: 'flat',
-    clay: true,
+    material,
+    clay: material !== 'flat',
     yaw: 0,
     pitch: 0,
     orbit: false,
@@ -330,9 +358,19 @@ export function normalizeAvatar(raw, { fallback, strict = false } = {}) {
   }
   const eyeColor = parsedEye || (raw.color !== undefined && raw.eyeColor === undefined ? autoEyeHex(color) : base.eyeColor)
 
-  const material = typeof raw.material === 'string' && VALID_MATERIALS.has(raw.material.trim().toLowerCase())
-    ? raw.material.trim().toLowerCase()
-    : base.material
+  const rawMat = typeof raw.material === 'string' ? raw.material.trim().toLowerCase() : ''
+  let material = base.material || 'plush'
+  if (rawMat !== '' && VALID_MATERIALS.has(rawMat)) {
+    if (rawMat === 'fluffy' || rawMat === 'plush') material = 'plush'
+    else if (rawMat === 'clay') material = 'clay'
+    else if (rawMat === 'flat') {
+      // Legacy records saved `{ material: 'flat', clay: true }` as the old default; upgrade to plush.
+      material = raw.clay === true ? (base.material || 'plush') : 'flat'
+    }
+  } else if (raw.clay === false) {
+    material = 'flat'
+  }
+  const clay = material !== 'flat'
 
   const badge = raw.badge === undefined
     ? Boolean(base.badge)
@@ -344,7 +382,7 @@ export function normalizeAvatar(raw, { fallback, strict = false } = {}) {
     color,
     eyeColor,
     material,
-    clay: raw.clay === undefined ? Boolean(base.clay) : Boolean(raw.clay),
+    clay,
     yaw: Number(clampNum(raw.yaw, -0.9, 0.9, base.yaw).toFixed(4)),
     pitch: Number(clampNum(raw.pitch, -0.6, 0.6, base.pitch).toFixed(4)),
     orbit: raw.orbit === undefined ? Boolean(base.orbit) : Boolean(raw.orbit),

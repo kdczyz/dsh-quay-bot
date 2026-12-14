@@ -13,3 +13,4 @@ export * from './palettes.ts';
 export * from './effects.ts';
 export * from './clay.ts';
 export * from './grok-bot.ts';
+export type { Material } from '../core/types.ts';

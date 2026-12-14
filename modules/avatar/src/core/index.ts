@@ -1,5 +1,5 @@
 /** 公共入口：定义契约、校验、体积推断、帧数据与两个渲染器。 */
-export type { AvatarDefinition, AvatarEyes, AvatarMood, AvatarState, RenderOptions, ValidationResult } from './types.ts';
+export type { AvatarDefinition, AvatarEyes, AvatarMood, AvatarState, RenderOptions, ValidationResult, Material } from './types.ts';
 export { validateAvatar, analyzeBody, eyeClearance, gazeRange, EYE_W, EYE_H, GAZE_X, GAZE_Y, HAPPY_ARC } from './validate.ts';
 export type { BodyAnalysis, BodySubpath, BodyHole, GazeRange } from './validate.ts';
 export { buildVolume, boostedEyeScale, faceRoom, MAX_PART_DEPTH, EYE_BOOST, EYE_BOOST_PAD, FACE_ROOM_TARGET } from './volume.ts';
@@ -18,7 +18,7 @@ export {
   DEFAULT_DEPTH,
   DEFAULT_EYE_COLOR,
 } from './frame.ts';
-export type { Frame, FramePath, FrameShape, EyeMark, Matrix, ViewBasis, Prepared } from './frame.ts';
+export type { Frame, FramePath, FrameShape, EyeMark, SurfaceEye, Matrix, ViewBasis, Prepared } from './frame.ts';
 export { renderSvg, placeholderSvg } from './svg.ts';
 export { mountCanvas, paintFrame, fitSquare } from './paint.ts';
 export type { Surface, Square } from './paint.ts';

@@ -4,7 +4,7 @@
  */
 import { computeFrame, type EyeMark, type Frame, type FramePath } from './frame.ts';
 import type { AvatarDefinition, RenderOptions } from './types.ts';
-import { svgClayFilter } from '../bot/clay.ts';
+import { svgClayFilter, svgPlushFilter } from '../bot/clay.ts';
 
 const f = (n: number): string => {
   const r = Math.round(n * 100) / 100;
@@ -38,7 +38,8 @@ export function renderSvg(definition: AvatarDefinition, options: RenderOptions =
   const gradients = new Map<string, string>();
   const hasSlices = frame.shapes.some((s) => s.kind === 'slice');
   const useClay = frame.clay && hasSlices;
-  const clayFilterId = useClay ? `clay-${frame.color.slice(1)}` : '';
+  const usePlush = frame.material === 'plush';
+  const clayFilterId = useClay ? `${usePlush ? 'plush' : 'clay'}-${frame.color.slice(1)}` : '';
 
   const chunks: string[] = [];
   let inSliceGroup = false;
@@ -77,7 +78,11 @@ export function renderSvg(definition: AvatarDefinition, options: RenderOptions =
   const size = Number.isFinite(options.size) && (options.size as number) > 0 ? Math.min(4096, Math.max(8, options.size as number)) : null;
   const dims = size ? ` width="${f(size)}" height="${f(size)}"` : '';
   const label = esc(frame.name);
-  const filterDef = useClay ? svgClayFilter(clayFilterId, frame.highlight, frame.shadow) : '';
+  const filterDef = useClay
+    ? usePlush
+      ? svgPlushFilter(clayFilterId, frame.highlight, frame.shadow)
+      : svgClayFilter(clayFilterId, frame.highlight, frame.shadow)
+    : '';
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"${dims} role="img" aria-label="${label}" overflow="visible">` +
     `<title>${label}</title>` +

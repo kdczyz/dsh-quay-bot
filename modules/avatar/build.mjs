@@ -29,14 +29,18 @@ const esbuildCandidates = [
 ].filter(Boolean)
 
 const esbuildBin = esbuildCandidates.find((p) => existsSync(p))
-if (!esbuildBin) {
-  throw new Error(`esbuild binary not found in: ${esbuildCandidates.join(', ')}`)
+const runEsbuild = (args) => {
+  if (esbuildBin) {
+    execFileSync(esbuildBin, args, { stdio: 'inherit' })
+  } else {
+    execFileSync('npx', ['--yes', 'esbuild', ...args], { stdio: 'inherit' })
+  }
 }
 
 mkdirSync(distDir, { recursive: true })
 
 // 1. Build browser IIFE bundle
-execFileSync(esbuildBin, [
+runEsbuild([
   entryPath,
   '--bundle',
   '--format=iife',
@@ -44,18 +48,18 @@ execFileSync(esbuildBin, [
   '--target=es2020',
   '--minify',
   `--outfile=${bundlePath}`,
-], { stdio: 'inherit' })
+])
 
 // 2. Build a temporary CJS bundle to evaluate and emit `catalog.json` cleanly without tsx
 const tmpCjs = join(distDir, '.catalog-gen.cjs')
-execFileSync(esbuildBin, [
+runEsbuild([
   entryPath,
   '--bundle',
   '--platform=node',
   '--format=cjs',
   '--target=node20',
   `--outfile=${tmpCjs}`,
-], { stdio: 'inherit' })
+])
 
 if (typeof globalThis.HTMLElement === 'undefined') {
   globalThis.HTMLElement = class {}
@@ -67,10 +71,11 @@ const catalog = {
   defaultAvatarId: mod.DEFAULT_AVATAR_ID,
   defaultColor: mod.DEFAULT_AVATAR_COLOR,
   defaultEyeColor: mod.DEFAULT_AVATAR_EYE_COLOR,
+  defaultMaterial: mod.DEFAULT_AVATAR_MATERIAL || 'plush',
   items: mod.ALL_AVATARS,
   palettes: mod.PALETTES,
-  eyeSwatches: ['#151515', '#1b1b1b', '#ffffff', '#0a7cff', '#e11d48'],
-  materials: ['flat', 'fluffy'],
+  eyeSwatches: ['#141622', '#1b1b1b', '#ffffff', '#0a7cff', '#e11d48'],
+  materials: ['clay', 'plush', 'flat'],
   states: ['idle', 'thinking', 'working', 'waiting', 'blocked', 'done', 'alert'],
   moods: mod.EXPRESSIONS,
 }

@@ -121,11 +121,13 @@
               const parts = Array.isArray(data.content) ? data.content : []
               const images = parts.filter(part => part && part.type === 'image').length
               const text = stripInjectedContext(blocksText(parts.filter(part => !part || part.type !== 'image')))
-              if (text !== '' || images > 0) turns.push({ kind: 'user', key: `u${event.seq}`, text, images })
+              const stamp = typeof event.time === 'number' ? event.time : (event.time ? Date.parse(event.time) || 0 : 0)
+              if (text !== '' || images > 0) turns.push({ kind: 'user', key: `u${event.seq}`, text, images, time: stamp })
             } else if (event.type === 'assistant/message') {
               resetLive()
               const blocks = normalizeAssistantBlocks((data.message || {}).content)
-              if (blocks.length > 0) turns.push({ kind: 'assistant', key: `a${event.seq}`, blocks, streaming: false })
+              const stamp = typeof event.time === 'number' ? event.time : (event.time ? Date.parse(event.time) || 0 : 0)
+              if (blocks.length > 0) turns.push({ kind: 'assistant', key: `a${event.seq}`, blocks, streaming: false, time: stamp })
             } else if (event.type === 'tool/call') {
               const callId = data.callId || ''
               if (callId !== '') {
@@ -1222,13 +1224,43 @@
             open ? h('div', { className: 'bm-think-body' }, h(MarkdownText, { text })) : null)
         }
 
+        function AssistantBubbleText(props) {
+          const t = useT()
+          const [copied, setCopied] = useState(false)
+          const cleanText = stripInjectedContext(props.text)
+          const copyText = async () => {
+            try {
+              await navigator.clipboard.writeText(cleanText)
+              setCopied(true)
+              window.setTimeout(() => setCopied(false), 1500)
+            } catch (_err) { /* clipboard unavailable */ }
+          }
+          return h('div', { className: 'bm-bubble-row' },
+            h('div', { className: 'bm-assistant-text bm-assistant-bubble' },
+              h(MarkdownText, { text: cleanText })),
+            !props.streaming
+              ? h('div', { className: 'bm-bubble-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'bm-bubble-act',
+                  title: t(copied ? 'chat.copied' : 'chat.copy'),
+                  'aria-label': t(copied ? 'chat.copied' : 'chat.copy'),
+                  onClick: copyText,
+                }, copied
+                  ? h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+                    h('path', { d: 'M3.2 8.4L6.4 11.4L12.8 4.8', stroke: 'currentColor', strokeWidth: '1.5', strokeLinecap: 'round', strokeLinejoin: 'round' }))
+                  : h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+                    h('rect', { x: 5.2, y: 5.2, width: 7.8, height: 7.8, rx: 1.6, stroke: 'currentColor', strokeWidth: '1.3' }),
+                    h('path', { d: 'M3.4 10.6V4.2A1.2 1.2 0 0 1 4.6 3H11', stroke: 'currentColor', strokeWidth: '1.3', strokeLinecap: 'round' }))))
+              : null)
+        }
+
         function AssistantTurn(props) {
           return h('div', { className: 'bm-turn', 'data-streaming': props.turn.streaming === true ? 'true' : undefined },
             props.turn.blocks.map((block, index) => block.kind === 'reasoning'
               ? h(ReasoningRow, { key: `r${index}`, text: block.text, running: props.turn.streaming === true && index === props.turn.blocks.length - 1 })
               : block.kind === 'tool'
                 ? h(ToolCallRow, { key: `t${index}`, call: block.call, name: block.name })
-                : h('div', { key: `x${index}`, className: 'bm-assistant-text' },
-                  h(MarkdownText, { text: stripInjectedContext(block.text) }))))
+                : h(AssistantBubbleText, { key: `x${index}`, text: block.text, streaming: props.turn.streaming === true })))
         }
 

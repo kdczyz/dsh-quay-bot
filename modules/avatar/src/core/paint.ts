@@ -9,7 +9,8 @@ import type { Frame, FrameShape, Matrix } from './frame.ts';
 import { avatarExtent } from './frame.ts';
 import type { AvatarDefinition } from './types.ts';
 import type { Box } from './fx.ts';
-import { applyClayToCanvas, createClayScratch, type ClayScratch } from '../bot/clay.ts';
+import { applyClayToCanvas, applyPlushToCanvas, createClayScratch, type ClayScratch } from '../bot/clay.ts';
+import { renderFluffy } from './dom/fluffy/renderer.ts';
 
 /** 位图布局时给动态余量留的边，viewBox 单位。 */
 export const FIT_SLACK = 8;
@@ -181,6 +182,13 @@ export function paintFrame(surface: Surface, frame: Frame, size: number): void {
     if (!sections.has(id)) sections.set(id, { rule: evenOdd ? 'evenodd' : 'nonzero', path: new Path2D(d) });
   }
   const { matrices, bounds, sliceBounds } = placement(frame);
+  // 毛尖超出原剪影最多约 4 个 viewBox 单位，布局时预留，避免转动时裁掉。
+  if (frame.material === 'plush') {
+    bounds.x0 -= 4;
+    bounds.y0 -= 4;
+    bounds.x1 += 4;
+    bounds.y1 += 4;
+  }
   const fit = fitSquare(surface.layout === layout ? surface.fit : null, bounds, surface.cap);
   if (surface.layout === layout && fit === surface.fit) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -198,7 +206,13 @@ export function paintFrame(surface: Surface, frame: Frame, size: number): void {
     canvas.style.width = canvas.style.height = `${bitmap / dpr}px`;
   }
 
-  const clay = frame.clay ? surface.clay : null;
+  // 真 3D 毛发：实体底层 + 多层毛壳 + 弯曲毛丝；眼睛由同一着色器嵌进眼窝。
+  const model = frame.surface;
+  const coat = frame.material === 'plush' && model.scale > 0.001
+    ? renderFluffy(model.volume, model.view, { color: frame.color, ink: frame.ink, eyes: model.eyes }, scale)
+    : null;
+  let coatPainted = false;
+  const clay = frame.clay && !coat ? surface.clay : null;
   let clayReady = false;
   let baseBodyDrawn = false;
   if (clay && sliceBounds.x0 <= sliceBounds.x1) {
@@ -226,7 +240,11 @@ export function paintFrame(surface: Surface, frame: Frame, size: number): void {
       const cy = ((sliceBounds.y0 + sliceBounds.y1) * 0.5) * scale - surface.top;
       const rx = ((sliceBounds.x1 - sliceBounds.x0) * 0.5) * scale;
       const ry = ((sliceBounds.y1 - sliceBounds.y0) * 0.5) * scale;
-      applyClayToCanvas(clay, canvas.width, canvas.height, cx, cy, rx, ry, frame.highlight, frame.shadow);
+      if (frame.material === 'plush') {
+        applyPlushToCanvas(clay, canvas.width, canvas.height, cx, cy, rx, ry, frame.highlight, frame.shadow);
+      } else {
+        applyClayToCanvas(clay, canvas.width, canvas.height, cx, cy, rx, ry, frame.highlight, frame.shadow);
+      }
     }
   }
 
@@ -235,11 +253,23 @@ export function paintFrame(surface: Surface, frame: Frame, size: number): void {
   while (i < frame.shapes.length) {
     const shape = frame.shapes[i];
     if (shape.kind === 'slice') {
+      if (coat) {
+        if (!coatPainted) {
+          coatPainted = true;
+          const [a, b, c, d, e, f] = frame.root;
+          ctx.setTransform(scale * a, scale * b, scale * c, scale * d, scale * e - surface.left, scale * f - surface.top);
+          const radius = coat.radius * model.scale;
+          ctx.drawImage(coat.canvas, coat.x, coat.y, coat.size, coat.size, coat.cx - radius, coat.cy - radius, 2 * radius, 2 * radius);
+        }
+        i++;
+        continue;
+      }
       if (clay && clayReady) {
         if (!baseBodyDrawn) {
           baseBodyDrawn = true;
           ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.drawImage(clay.body, 0, 0);
+          // 毛绒的 front 已包含外扩绒光与轮廓纤维；黏土仍直接画 body。
+          ctx.drawImage(frame.material === 'plush' ? clay.front : clay.body, 0, 0);
           while (i < frame.shapes.length && frame.shapes[i].kind === 'slice') i++;
           continue;
         }
@@ -285,6 +315,10 @@ export function paintFrame(surface: Surface, frame: Frame, size: number): void {
     const m = matrices[i];
     ctx.setTransform(scale * m[0], scale * m[1], scale * m[2], scale * m[3], scale * m[4] - surface.left, scale * m[5] - surface.top);
     if (shape.kind === 'eye') {
+      if (coat) {
+        i++;
+        continue;
+      }
       ctx.fillStyle = frame.ink;
       ctx.strokeStyle = frame.ink;
       paintEye(ctx, shape.mark);

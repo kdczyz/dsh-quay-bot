@@ -36,8 +36,9 @@
 
         function RailToggleIcon({ size = 16 }) {
           return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
-            h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 2, stroke: 'currentColor', strokeWidth: '1.25' }),
-            h('path', { d: 'M10.25 2.5V13.5', stroke: 'currentColor', strokeWidth: '1.25' }))
+            h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 2.2, stroke: 'currentColor', strokeWidth: '1.25' }),
+            h('circle', { cx: 8, cy: 6.7, r: 1.7, stroke: 'currentColor', strokeWidth: '1.2' }),
+            h('path', { d: 'M5.2 11.4c.55-1.35 1.55-2 2.8-2s2.25.65 2.8 2', stroke: 'currentColor', strokeWidth: '1.2', strokeLinecap: 'round' }))
         }
 
         function SidebarToggleIcon({ size = 16 }) {
@@ -336,11 +337,31 @@
               : null)
         }
 
+        function formatChatTimeLabel(ts, t) {
+          if (!ts || !Number.isFinite(ts) || ts <= 0) return ''
+          const d = new Date(ts)
+          if (!Number.isFinite(d.getTime())) return ''
+          const now = new Date()
+          const hh = String(d.getHours())
+          const mm = String(d.getMinutes()).padStart(2, '0')
+          const clock = `${hh}:${mm}`
+          const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+          const yestStart = todayStart - 86_400_000
+          if (ts >= todayStart) return clock
+          if (ts >= yestStart) return `${t('profile.yesterday')} ${clock}`
+          return `${d.getMonth() + 1}/${d.getDate()} ${clock}`
+        }
+
         function ChatPane(props) {
           const t = useT()
           const chatId = String(props.chatId || 'primary')
           const chatQuery = chatId === 'primary' ? '' : `&chatId=${encodeURIComponent(chatId)}`
-          const [tab, setTab] = useState('chat')
+          const [localTab, setLocalTab] = useState('chat')
+          const tab = props.viewTab !== undefined ? props.viewTab : localTab
+          const setTab = (next) => {
+            if (typeof props.onViewTabChange === 'function') props.onViewTabChange(next)
+            else setLocalTab(next)
+          }
           const [text, setText] = useState('')
           const [error, setError] = useState('')
           const [busy, setBusy] = useState(false)
@@ -723,31 +744,35 @@
             ? `${elapsed}s`
             : `${Math.floor(elapsed / 60)}分${String(elapsed % 60).padStart(2, '0')}秒`
           const head = h('header', { className: 'bm-chat-head' },
-            h(BotAvatarBadge, { bot: props.bot, size: 'sm' }),
+            h(BotAvatarBadge, { bot: props.bot, px: 22 }),
             h('div', { className: 'bm-chat-title' },
               h('span', { className: 'bm-name' }, props.bot.name),
-              props.bot.role ? h('span', { className: 'bm-role' }, props.bot.role) : null),
-            running
-              ? h('span', { className: 'bm-chat-status', 'data-running': true },
-                h('span', { className: 'bm-live-dot' }),
-                t('chat.working'))
+              running
+                ? h('span', { className: 'bm-chat-status', 'data-running': true },
+                  h('span', { className: 'bm-live-dot' }),
+                  t('chat.working'))
+                : null),
+            tab === 'detail'
+              ? h('button', {
+                type: 'button',
+                className: 'bm-head-pill-btn',
+                onClick: () => setTab('chat'),
+              }, `← ${t('profile.backToChat')}`)
               : null,
-            h('div', { className: 'bm-chat-tabs' },
-              h('button', { type: 'button', 'data-active': tab === 'chat', onClick: () => setTab('chat') }, t('chat.tab')),
-              h('button', { type: 'button', 'data-active': tab === 'detail', onClick: () => setTab('detail') }, t('chat.detail'))),
             props.onToggleRail
               ? h('button', {
                 type: 'button',
-                className: 'bm-icon-btn',
+                className: 'bm-icon-btn bm-head-card-btn',
                 'data-active': props.railOpen ? 'true' : undefined,
-                title: t('screen.panelToggle'),
-                'aria-label': t('screen.panelToggle'),
+                title: t(props.railOpen ? 'profile.collapseRail' : 'profile.expandRail'),
+                'aria-label': t(props.railOpen ? 'profile.collapseRail' : 'profile.expandRail'),
                 onClick: props.onToggleRail,
-              }, h(RailToggleIcon, { size: 16 }))
+              }, h(RailToggleIcon, { size: 15 }))
               : null)
           if (tab === 'detail') {
             return h('div', { className: 'bm-chat bm-chat-dm' }, head, h('div', { className: 'bm-detail-col' }, props.detail))
           }
+          let prevStamp = 0
           return h('div', { className: 'bm-chat bm-chat-dm' },
             head,
             h('div', {
@@ -760,19 +785,28 @@
               h('div', { className: 'bm-flow' },
                 turns.length === 0 && echoed.length === 0 && !running && feedReady
                   ? h('div', { className: 'bm-chat-hero' },
-                    h('h2', { className: 'bm-chat-hero-title' },
-                      h(BotAvatarBadge, { bot: props.bot, size: 'md' }),
-                      props.bot.name),
+                    h(BotAvatarBadge, { bot: props.bot, px: 56, animated: true }),
+                    h('h2', { className: 'bm-chat-hero-title' }, props.bot.name),
                     h('p', { className: 'bm-chat-hero-sub' }, props.bot.role || t('chat.empty', { name: props.bot.name })))
                   : null,
-                turns.map(turn => turn.kind === 'user'
-                  ? h('div', { key: turn.key, className: 'bm-msg bm-msg-user' }, stripInjectedContext(turn.text),
-                    turn.images > 0 ? h('span', { className: 'bm-msg-badge' }, t('chat.imageCount', { count: turn.images })) : null)
-                  : turn.kind === 'error'
-                    ? h('div', { key: turn.key, className: 'bm-turn-error' }, turn.text)
-                    : turn.kind === 'notice'
-                      ? h('div', { key: turn.key, className: 'bm-turn-notice' }, t('chat.stopped'))
-                      : h(AssistantTurn, { key: turn.key, turn, bot: props.bot })),
+                turns.map((turn) => {
+                  const stamp = turn.time || 0
+                  const showStamp = stamp > 0 && (prevStamp === 0 || stamp - prevStamp >= 300_000)
+                  if (stamp > 0) prevStamp = stamp
+                  const stampLabel = showStamp ? formatChatTimeLabel(stamp, t) : ''
+                  const itemNode = turn.kind === 'user'
+                    ? h('div', { className: 'bm-msg bm-msg-user' }, stripInjectedContext(turn.text),
+                      turn.images > 0 ? h('span', { className: 'bm-msg-badge' }, t('chat.imageCount', { count: turn.images })) : null)
+                    : turn.kind === 'error'
+                      ? h('div', { className: 'bm-turn-error' }, turn.text)
+                      : turn.kind === 'notice'
+                        ? h('div', { className: 'bm-turn-notice' }, t('chat.stopped'))
+                        : h(AssistantTurn, { turn, bot: props.bot })
+                  if (!stampLabel) return h(React.Fragment, { key: turn.key }, itemNode)
+                  return h(React.Fragment, { key: turn.key },
+                    h('div', { className: 'bm-time-sep' }, stampLabel),
+                    itemNode)
+                }),
                 echoed.filter(item => !turns.some(turn => turn.kind === 'user' && turn.text === item.text))
                   .map(item => h('div', { key: item.id, className: 'bm-msg bm-msg-user' }, item.text)),
                 running
@@ -845,56 +879,62 @@
                         ? h('button', { type: 'button', className: 'bm-btn small', onClick: clearImages }, t('chat.attachClear'))
                         : null))
                   : null,
-                /* Text area grows inside the card */
-                h('div', { className: 'bm-compose-scroll' },
-                  h('textarea', {
-                    ref: inputRef,
-                    value: text, rows: 1, placeholder: t('chat.placeholder', { name: props.bot.name }),
-                    onChange: event => setText(event.target.value),
-                    onPaste: (event) => {
-                      const files = []
-                      const items = event.clipboardData && event.clipboardData.items
-                      if (items) {
-                        for (const item of items) {
-                          if (item.kind !== 'file') continue
-                          const file = item.getAsFile()
-                          if (file) files.push(file)
+                /* Main pill input row: + attach left, textarea center, send/stop right */
+                h('div', { className: 'bm-compose-main' },
+                  h('button', {
+                    type: 'button',
+                    className: 'bm-attach-btn',
+                    disabled: vision === false || busy || images.length >= ATTACH_LIMIT,
+                    title: vision === false
+                      ? t('chat.attachVisionOnly')
+                      : images.length >= ATTACH_LIMIT ? t('chat.attachLimit') : t('chat.attachAdd'),
+                    onClick: () => { if (attachRef.current) attachRef.current.click() },
+                  }, h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
+                    h('path', { d: 'M10 4.5v11M4.5 10h11', stroke: 'currentColor', strokeWidth: '1.6', strokeLinecap: 'round' }))),
+                  h('input', {
+                    ref: attachRef, type: 'file', hidden: true, multiple: true,
+                    accept: 'image/png,image/jpeg,image/webp,image/gif',
+                    onChange: (event) => { addFiles(event.target.files); event.target.value = '' },
+                  }),
+                  h('div', { className: 'bm-compose-scroll' },
+                    h('textarea', {
+                      ref: inputRef,
+                      value: text, rows: 1, placeholder: t('chat.placeholder', { name: props.bot.name }),
+                      onChange: event => setText(event.target.value),
+                      onPaste: (event) => {
+                        const files = []
+                        const items = event.clipboardData && event.clipboardData.items
+                        if (items) {
+                          for (const item of items) {
+                            if (item.kind !== 'file') continue
+                            const file = item.getAsFile()
+                            if (file) files.push(file)
+                          }
                         }
-                      }
-                      if (files.length === 0) return
-                      event.preventDefault()
-                      addFiles(files)
-                    },
-                    onCompositionStart: () => { composingRef.current = true },
-                    onCompositionEnd: () => {
-                      composingRef.current = false
-                      composingDoneAt.current = Date.now()
-                    },
-                    onKeyDown: (event) => {
-                      const native = event.nativeEvent || event
-                      if (native.isComposing || composingRef.current || event.keyCode === 229) return
-                      if (Date.now() - composingDoneAt.current < 60) return
-                      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(event) }
-                    },
-                  })),
-                /* Bottom toolbar: attach + permission left; model + send right (DSH parity) */
+                        if (files.length === 0) return
+                        event.preventDefault()
+                        addFiles(files)
+                      },
+                      onCompositionStart: () => { composingRef.current = true },
+                      onCompositionEnd: () => {
+                        composingRef.current = false
+                        composingDoneAt.current = Date.now()
+                      },
+                      onKeyDown: (event) => {
+                        const native = event.nativeEvent || event
+                        if (native.isComposing || composingRef.current || event.keyCode === 229) return
+                        if (Date.now() - composingDoneAt.current < 60) return
+                        if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(event) }
+                      },
+                    })),
+                  running
+                    ? h('button', { type: 'button', className: 'bm-stop-btn', onClick: stop, title: t('chat.stop') }, '■')
+                    : h('button', { type: 'submit', className: 'bm-send-btn', disabled: busy || (text.trim() === '' && images.length === 0), title: t('chat.send') },
+                      h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
+                        h('path', { d: 'M10 15.5V4.5M5 9.5l5-5 5 5', stroke: 'currentColor', strokeWidth: '1.7', strokeLinecap: 'round', strokeLinejoin: 'round' })))),
+                /* Compact subtle footer toolbar: permission left, model & queue/steer right */
                 h('div', { className: 'bm-compose-row' },
                   h('div', { className: 'bm-compose-left' },
-                    h('button', {
-                      type: 'button',
-                      className: 'bm-attach-btn',
-                      disabled: vision === false || busy || images.length >= ATTACH_LIMIT,
-                      title: vision === false
-                        ? t('chat.attachVisionOnly')
-                        : images.length >= ATTACH_LIMIT ? t('chat.attachLimit') : t('chat.attachAdd'),
-                      onClick: () => { if (attachRef.current) attachRef.current.click() },
-                    }, h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
-                      h('path', { d: 'M10 4v12M4 10h12', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round' }))),
-                    h('input', {
-                      ref: attachRef, type: 'file', hidden: true, multiple: true,
-                      accept: 'image/png,image/jpeg,image/webp,image/gif',
-                      onChange: (event) => { addFiles(event.target.files); event.target.value = '' },
-                    }),
                     h(PermissionPicker, { bot: props.bot, onError: setError })),
                   h('div', { className: 'bm-compose-right' },
                     h(ModelPicker, {
@@ -904,34 +944,30 @@
                       onError: setError,
                     }),
                     running
-                      ? h(React.Fragment, null,
-                        (text.trim() !== '' || images.length > 0)
-                          ? h(React.Fragment, null,
-                            h('button', {
-                              type: 'button',
-                              className: 'bm-btn small',
-                              disabled: busy,
-                              title: t('chat.queueHint'),
-                              onClick: (e) => { void send(e, 'queue') },
-                            }, t('chat.queue')),
-                            h('button', {
-                              type: 'button',
-                              className: 'bm-btn small primary',
-                              disabled: busy,
-                              title: t('chat.steerHint'),
-                              onClick: (e) => { void send(e, 'steer') },
-                            }, t('chat.steer')))
-                          : h('button', {
+                      ? ((text.trim() !== '' || images.length > 0)
+                        ? h(React.Fragment, null,
+                          h('button', {
                             type: 'button',
                             className: 'bm-btn small',
                             disabled: busy,
-                            title: busyMode === 'steer' ? t('chat.steerHint') : t('chat.queueHint'),
-                            onClick: () => setBusyMode(m => (m === 'steer' ? 'queue' : 'steer')),
-                          }, busyMode === 'steer' ? t('chat.steer') : t('chat.queue')),
-                        h('button', { type: 'button', className: 'bm-stop-btn', onClick: stop, title: t('chat.stop') }, '■'))
-                      : h('button', { type: 'submit', className: 'bm-send-btn', disabled: busy || (text.trim() === '' && images.length === 0), title: t('chat.send') },
-                        h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
-                          h('path', { d: 'M10 16V4M4 10l6-6 6 6', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }))))))))
+                            title: t('chat.queueHint'),
+                            onClick: (e) => { void send(e, 'queue') },
+                          }, t('chat.queue')),
+                          h('button', {
+                            type: 'button',
+                            className: 'bm-btn small primary',
+                            disabled: busy,
+                            title: t('chat.steerHint'),
+                            onClick: (e) => { void send(e, 'steer') },
+                          }, t('chat.steer')))
+                        : h('button', {
+                          type: 'button',
+                          className: 'bm-btn small',
+                          disabled: busy,
+                          title: busyMode === 'steer' ? t('chat.steerHint') : t('chat.queueHint'),
+                          onClick: () => setBusyMode(m => (m === 'steer' ? 'queue' : 'steer')),
+                        }, busyMode === 'steer' ? t('chat.steer') : t('chat.queue')))
+                      : null)))))
         }
 
 

@@ -1,19 +1,15 @@
 /**
- * Browser & catalog entrypoint for the embedded Image-bot (Avatar Forge) module.
+ * Browser & catalog entrypoint for the embedded Avatar Forge module.
  *
- * Exposes the full 19-avatar catalog (10 gallery + 9 canonical shapes, matching
- * `public-bot`'s `BotAvatarCatalog`), 12 clay palettes, `<grok-bot>` custom element,
- * `GrokBot` controller, and static SVG rendering helpers on `window.__DSH_AVATAR_ENGINE__`.
+ * Exposes Avatar Forge's built-in catalog (2 canonical shapes + 5 gallery bots),
+ * 12 palettes, 3 materials (clay / plush / flat, default plush), `<grok-bot>`
+ * custom element, `GrokBot` controller, and static SVG rendering helpers on
+ * `window.__DSH_AVATAR_ENGINE__`.
  */
-import droidJson from '../gallery/droid.json';
 import ghostJson from '../gallery/ghost.json';
-import grokPodJson from '../gallery/grok-pod.json';
 import guardianJson from '../gallery/guardian.json';
-import mechaJson from '../gallery/mecha.json';
-import mochiJson from '../gallery/mochi.json';
 import nekoJson from '../gallery/neko.json';
 import orbiterJson from '../gallery/orbiter.json';
-import relayJson from '../gallery/relay.json';
 import sparkJson from '../gallery/spark.json';
 
 import {
@@ -33,14 +29,14 @@ import {
   renderSvg,
   validateAvatar,
 } from './core/index.ts';
-import type { AvatarDefinition, AvatarMood, AvatarState, BadgeKind, RenderOptions } from './core/types.ts';
+import type { AvatarDefinition, AvatarMood, AvatarState, BadgeKind, Material, RenderOptions } from './core/types.ts';
 
 export interface BotAvatarPrefs {
   avatarId?: string;
   customJson?: string;
   color?: string;
   eyeColor?: string;
-  material?: 'flat' | 'fluffy' | string;
+  material?: Material | 'fluffy' | string;
   clay?: boolean;
   yaw?: number;
   pitch?: number;
@@ -51,15 +47,10 @@ export interface BotAvatarPrefs {
 }
 
 const RAW_GALLERY: unknown[] = [
-  droidJson,
   ghostJson,
-  grokPodJson,
   guardianJson,
-  mechaJson,
-  mochiJson,
   nekoJson,
   orbiterJson,
-  relayJson,
   sparkJson,
 ];
 
@@ -68,26 +59,68 @@ export const GALLERY: readonly AvatarDefinition[] = RAW_GALLERY
   .filter((res): res is { ok: true; value: AvatarDefinition } => res.ok)
   .map((res) => res.value);
 
+// Match Avatar Forge order: canonical shapes first, then gallery bots.
 export const ALL_AVATARS: readonly AvatarDefinition[] = [
-  ...GALLERY,
   ...SHAPES.map((shape) => shape.definition),
-].sort((a, b) => a.id.localeCompare(b.id));
+  ...GALLERY,
+];
 
 const AVATAR_MAP = new Map<string, AvatarDefinition>();
 for (const def of ALL_AVATARS) {
   AVATAR_MAP.set(def.id, def);
 }
 
-export const DEFAULT_AVATAR_ID = 'mochi';
-export const DEFAULT_AVATAR_COLOR = '#ff8a1f';
-export const DEFAULT_AVATAR_EYE_COLOR = '#1b1b1b';
+const LEGACY_ID_ALIASES: Record<string, string> = {
+  circle: 'shape-sphere',
+  'shape-circle': 'shape-sphere',
+  sphere: 'shape-sphere',
+  mochi: 'shape-sphere',
+  blob: 'shape-sphere',
+  'shape-blob': 'shape-sphere',
+  capsule: 'shape-sphere',
+  'shape-capsule': 'shape-sphere',
+  cloud: 'shape-sphere',
+  'shape-cloud': 'shape-sphere',
+  star: 'shape-star',
+  diamond: 'shape-star',
+  'shape-diamond': 'shape-star',
+  droid: 'orbiter',
+  'grok-pod': 'orbiter',
+  mecha: 'orbiter',
+  relay: 'orbiter',
+  square: 'guardian',
+  'shape-square': 'guardian',
+  hex: 'guardian',
+  'shape-hex': 'guardian',
+};
+
+export const DEFAULT_AVATAR_ID = 'shape-sphere';
+export const DEFAULT_AVATAR_COLOR = DEFAULT_PALETTE.base;
+export const DEFAULT_AVATAR_EYE_COLOR = DEFAULT_PALETTE.eye;
+export const DEFAULT_AVATAR_MATERIAL: Material = 'plush';
+export const MATERIALS: readonly Material[] = ['clay', 'plush', 'flat'];
+
+export function resolveMaterial(avatar?: BotAvatarPrefs | null): Material {
+  if (!avatar) return DEFAULT_AVATAR_MATERIAL;
+  const raw = typeof avatar.material === 'string' ? avatar.material.trim().toLowerCase() : '';
+  if (raw === 'plush' || raw === 'fluffy') return 'plush';
+  if (raw === 'clay') return 'clay';
+  if (raw === 'flat') {
+    // Legacy bots saved `{ material: 'flat', clay: true }` before plush/clay were separated.
+    if (avatar.clay === true) return DEFAULT_AVATAR_MATERIAL;
+    return 'flat';
+  }
+  if (avatar.clay === false) return 'flat';
+  return DEFAULT_AVATAR_MATERIAL;
+}
 
 export function findDefinition(id: string | undefined): AvatarDefinition | undefined {
   if (!id) return undefined;
   const key = id.trim().toLowerCase();
-  return AVATAR_MAP.get(key)
-    ?? AVATAR_MAP.get(`shape-${key}`)
-    ?? findShape(key)?.definition;
+  const aliased = LEGACY_ID_ALIASES[key] ?? key;
+  return AVATAR_MAP.get(aliased)
+    ?? AVATAR_MAP.get(`shape-${aliased}`)
+    ?? findShape(aliased)?.definition;
 }
 
 export function resolveDefinition(avatar?: BotAvatarPrefs | null): AvatarDefinition {
@@ -138,6 +171,7 @@ export function renderAvatarSvg(
   const pitch = typeof avatar?.pitch === 'number' && Number.isFinite(avatar.pitch)
     ? Math.max(-0.6, Math.min(0.6, avatar.pitch))
     : 0;
+  const material = resolveMaterial(avatar);
   const opts: RenderOptions = {
     color: pal.base,
     highlightColor: pal.highlight,
@@ -145,7 +179,8 @@ export function renderAvatarSvg(
     eyeColor,
     size: overrides.size ?? 64,
     depth,
-    clay: avatar?.clay !== false,
+    clay: material !== 'flat',
+    material,
     view: { yaw, pitch },
     orbit: avatar?.orbit === true,
     badge: normalizeBadge(avatar?.badge),
@@ -186,6 +221,7 @@ export function mountBotAvatar(
   const pitch = typeof avatar?.pitch === 'number' && Number.isFinite(avatar.pitch)
     ? Math.max(-0.6, Math.min(0.6, avatar.pitch))
     : 0;
+  const material = resolveMaterial(avatar);
 
   const bot = new GrokBot({
     container,
@@ -194,7 +230,8 @@ export function mountBotAvatar(
     eyeColor,
     size: extra.size ?? 96,
     depth,
-    clay: avatar?.clay !== false,
+    clay: material !== 'flat',
+    material,
     state: extra.state ?? 'idle',
     mood: extra.mood ?? 'auto',
     orbit: avatar?.orbit === true,
@@ -235,9 +272,12 @@ export const ENGINE = {
   PALETTES,
   DEFAULT_PALETTE,
   EXPRESSIONS,
+  MATERIALS,
   DEFAULT_AVATAR_ID,
   DEFAULT_AVATAR_COLOR,
   DEFAULT_AVATAR_EYE_COLOR,
+  DEFAULT_AVATAR_MATERIAL,
+  resolveMaterial,
   findDefinition,
   findShape,
   findPalette,

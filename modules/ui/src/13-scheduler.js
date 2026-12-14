@@ -201,21 +201,97 @@
               }, busy ? t('routine.creating') : t('routine.createBtn'))))
         }
 
+        function ProfileRowIcon({ kind }) {
+          const common = { width: 17, height: 17, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': true }
+          if (kind === 'host') {
+            return h('span', { className: 'bm-prof-ricon', 'data-tone': 'blue' },
+              h('svg', common,
+                h('rect', { x: 2.5, y: 3.5, width: 15, height: 10.5, rx: 2, stroke: 'currentColor', strokeWidth: '1.5' }),
+                h('path', { d: 'M6 10.5l2.2-2.6 2 1.8 3.6-3.7', stroke: 'currentColor', strokeWidth: '1.5', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+                h('path', { d: 'M7 16.5h6', stroke: 'currentColor', strokeWidth: '1.5', strokeLinecap: 'round' })))
+          }
+          if (kind === 'files') {
+            return h('span', { className: 'bm-prof-ricon', 'data-tone': 'sky' },
+              h('svg', common,
+                h('path', { d: 'M2.8 6.2A1.8 1.8 0 0 1 4.6 4.4h3.5l1.6 1.8h5.7a1.8 1.8 0 0 1 1.8 1.8v6.2a1.8 1.8 0 0 1-1.8 1.8H4.6a1.8 1.8 0 0 1-1.8-1.8V6.2Z', stroke: 'currentColor', strokeWidth: '1.5', strokeLinejoin: 'round' })))
+          }
+          if (kind === 'remote') {
+            return h('span', { className: 'bm-prof-ricon', 'data-tone': 'teal' },
+              h('svg', common,
+                h('circle', { cx: 10, cy: 10, r: 7, stroke: 'currentColor', strokeWidth: '1.5' }),
+                h('path', { d: 'M3.4 10h13.2M10 3c2.2 2.2 2.2 11.8 0 14M10 3c-2.2 2.2-2.2 11.8 0 14', stroke: 'currentColor', strokeWidth: '1.35' })))
+          }
+          if (kind === 'vault') {
+            return h('span', { className: 'bm-prof-ricon', 'data-tone': 'amber' },
+              h('svg', common,
+                h('rect', { x: 2.8, y: 4.8, width: 14.4, height: 10.4, rx: 2.2, stroke: 'currentColor', strokeWidth: '1.5' }),
+                h('path', { d: 'M2.8 8.4h14.4', stroke: 'currentColor', strokeWidth: '1.5' }),
+                h('circle', { cx: 6.4, cy: 11.8, r: 1.1, fill: 'currentColor' })))
+          }
+          if (kind === 'apps') {
+            return h('span', { className: 'bm-prof-ricon', 'data-tone': 'neutral' },
+              h('svg', common,
+                h('path', { d: 'M10 2.6L16.4 6.3v7.4L10 17.4l-6.4-3.7V6.3L10 2.6Z', stroke: 'currentColor', strokeWidth: '1.45', strokeLinejoin: 'round' }),
+                h('path', { d: 'M10 10v7.4M10 10l6.4-3.7M10 10L3.6 6.3', stroke: 'currentColor', strokeWidth: '1.35' })))
+          }
+          if (kind === 'routines') {
+            return h('span', { className: 'bm-prof-ricon', 'data-tone': 'neutral' },
+              h('svg', common,
+                h('circle', { cx: 10, cy: 10.4, r: 6.2, stroke: 'currentColor', strokeWidth: '1.45' }),
+                h('path', { d: 'M10 7.2v3.4l2.3 1.4M8 2.8h4', stroke: 'currentColor', strokeWidth: '1.45', strokeLinecap: 'round', strokeLinejoin: 'round' })))
+          }
+          if (kind === 'memory') {
+            return h('span', { className: 'bm-prof-ricon', 'data-tone': 'neutral' },
+              h('svg', common,
+                h('ellipse', { cx: 10, cy: 5.5, rx: 5.8, ry: 2.4, stroke: 'currentColor', strokeWidth: '1.45' }),
+                h('path', { d: 'M4.2 5.5v9c0 1.3 2.6 2.4 5.8 2.4s5.8-1.1 5.8-2.4v-9', stroke: 'currentColor', strokeWidth: '1.45' }),
+                h('path', { d: 'M4.2 10c0 1.3 2.6 2.4 5.8 2.4s5.8-1.1 5.8-2.4', stroke: 'currentColor', strokeWidth: '1.35' })))
+          }
+          return h('span', { className: 'bm-prof-ricon', 'data-tone': 'neutral' },
+            h('svg', common,
+              h('path', { d: 'M4 5.5h12a1.5 1.5 0 0 1 1.5 1.5v6.5A1.5 1.5 0 0 1 16 15H8.5L5 17.4V15H4a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 4 5.5Z', stroke: 'currentColor', strokeWidth: '1.45', strokeLinejoin: 'round' })))
+        }
+
         function RightScreenPanel(props) {
           const t = useT()
-          const { bot, screen, screenGateway, systemInfo, gatewayAvailable, routines, onCommand, onOpenTakeover, onRefreshHost, onOpenSystemSettings } = props
-          const [railTab, setRailTab] = useState('tasks')
+          const {
+            bot, screen, screenGateway, systemInfo, gatewayAvailable, routines,
+            onCommand, onOpenTakeover, onRefreshHost, onOpenSystemSettings,
+            onOpenSettings, onOpenRemote, onOpenDetail, onCloseRail, onNewChat, onEditBot,
+            sessionCount = 1, skillsCount = 0, memoryLabel = '',
+          } = props
           const [shotTick, setShotTick] = useState(0)
           const [busy, setBusy] = useState(false)
           const [err, setErr] = useState('')
           const [files, setFiles] = useState([])
+          const [filesLoaded, setFilesLoaded] = useState(false)
+          const [filesOpen, setFilesOpen] = useState(false)
+          const [hostOpen, setHostOpen] = useState(false)
+          const [routinesOpen, setRoutinesOpen] = useState(false)
           const [creatingRoutine, setCreatingRoutine] = useState(false)
           const [confirmingDelete, setConfirmingDelete] = useState('')
-          const [probingMirrors, setProbingMirrors] = useState(false)
           const [settingUpVm, setSettingUpVm] = useState(false)
-          const [probedMirrors, setProbedMirrors] = useState(null)
           const [setupNotice, setSetupNotice] = useState('')
+          const [headMenuOpen, setHeadMenuOpen] = useState(false)
+          const [compMenuOpen, setCompMenuOpen] = useState(false)
           const fileInputRef = useRef(null)
+          const headMenuRef = useRef(null)
+          const compMenuRef = useRef(null)
+
+          useEffect(() => {
+            if (!headMenuOpen && !compMenuOpen) return undefined
+            const onDown = (ev) => {
+              if (headMenuOpen && headMenuRef.current && !headMenuRef.current.contains(ev.target)) setHeadMenuOpen(false)
+              if (compMenuOpen && compMenuRef.current && !compMenuRef.current.contains(ev.target)) setCompMenuOpen(false)
+            }
+            const onKey = (ev) => { if (ev.key === 'Escape') { setHeadMenuOpen(false); setCompMenuOpen(false) } }
+            document.addEventListener('mousedown', onDown)
+            document.addEventListener('keydown', onKey)
+            return () => {
+              document.removeEventListener('mousedown', onDown)
+              document.removeEventListener('keydown', onKey)
+            }
+          }, [headMenuOpen, compMenuOpen])
 
           const screenState = (screen && screen.state) || 'STOPPED'
           const healthy = Boolean(screen && screen.healthy)
@@ -231,11 +307,6 @@
           const provisioningActive = Boolean(
             provPhase && ['probing', 'probing_mirrors', 'downloading', 'verifying', 'extracting', 'importing', 'installing_wsl', 'signing', 'booting'].includes(provPhase),
           )
-          const mirrors = (Array.isArray(probedMirrors) && probedMirrors.length > 0)
-            ? probedMirrors
-            : ((vmProvisioning && Array.isArray(vmProvisioning.mirrors) && vmProvisioning.mirrors.length > 0)
-              ? vmProvisioning.mirrors
-              : ((screenGateway && Array.isArray(screenGateway.mirrors)) ? screenGateway.mirrors : []))
 
           useEffect(() => {
             if ((!gatewayStarting && !provisioningActive) || !onRefreshHost) return undefined
@@ -265,24 +336,9 @@
             return `剩余 ${m}m ${s}s`
           }
 
-          const probeMirrorsNow = async () => {
-            if (probingMirrors) return
-            setProbingMirrors(true)
-            setErr('')
-            try {
-              const res = await onCommand('screen.mirrors.probe', { timeoutMs: 3500 })
-              const list = (res && Array.isArray(res.mirrors)) ? res.mirrors : []
-              if (list.length > 0) setProbedMirrors(list)
-              if (onRefreshHost) onRefreshHost()
-            } catch (e) {
-              setErr(e && e.message ? e.message : String(e))
-            } finally {
-              setProbingMirrors(false)
-            }
-          }
-
           const runOneClickSetup = async () => {
             if (settingUpVm) return
+            setCompMenuOpen(false)
             setSettingUpVm(true)
             setErr('')
             setSetupNotice('')
@@ -305,15 +361,19 @@
             try {
               const res = await fetch(botmodeApi(`screen/files?botId=${encodeURIComponent(bot.id)}`), { credentials: 'include', cache: 'no-store' })
               const data = await res.json()
-              if (data && data.ok) setFiles(data.files || [])
+              if (data && data.ok) {
+                setFiles(data.files || [])
+                setFilesLoaded(true)
+              }
             } catch (_e) { /* ignore */ }
           }
 
           useEffect(() => {
-            if (railTab === 'files') void refreshFiles()
-          }, [railTab, bot && bot.id])
+            if (filesOpen) void refreshFiles()
+          }, [filesOpen, bot && bot.id])
 
           const runScreenCmd = async (type, extra = {}) => {
+            setCompMenuOpen(false)
             setBusy(true)
             setErr('')
             try {
@@ -333,7 +393,7 @@
           }
 
           const triggerTakeover = async () => {
-            if (busy) return
+            if (busy || !props.hostScreenSupported || (!gatewayAvailable && !autoStartable)) return
             setBusy(true)
             setErr('')
             try {
@@ -349,21 +409,19 @@
           const hasSavedSession = Boolean(screen && screen.has_saved_session)
           const hasCachedPreview = Boolean(screen && screen.has_cached_preview)
 
-          const stateLabel = !props.hostScreenSupported
-            ? t('screen.hostOutdated')
+          const screenBadge = !props.hostScreenSupported
+            ? { text: t('profile.statusOffline'), tone: 'muted' }
             : gatewayStarting
-              ? t('screen.starting')
+              ? { text: t('profile.statusStarting'), tone: 'info' }
               : !gatewayAvailable
-                ? t('screen.offline')
+                ? { text: t('profile.statusOffline'), tone: 'muted' }
                 : !isRunning
-                  ? (hasSavedSession ? t('screen.stoppedSaved') : t('screen.stopped'))
-                  : screenState === 'FROZEN'
-                    ? t('screen.stopped')
-                    : screenState === 'NEED_HUMAN'
-                      ? t('screen.needHuman')
-                      : screenState === 'HUMAN_TAKEOVER'
-                        ? t('screen.takeoverState')
-                        : t('screen.active')
+                  ? (hasSavedSession ? { text: t('profile.statusSaved'), tone: 'info' } : { text: t('profile.statusOff'), tone: 'muted' })
+                  : screenState === 'NEED_HUMAN'
+                    ? { text: t('profile.statusNeedHuman'), tone: 'warn' }
+                    : screenState === 'HUMAN_TAKEOVER'
+                      ? { text: t('profile.statusTakeover'), tone: 'warn' }
+                      : { text: t('profile.statusRunning'), tone: 'ok' }
 
           const showPreviewImg = isRunning || (gatewayAvailable && hasCachedPreview)
           const previewUrl = showPreviewImg
@@ -383,6 +441,7 @@
               enabled: true,
             })
             setCreatingRoutine(false)
+            setRoutinesOpen(true)
           }
 
           const previewRoutine = async (schedule) => onCommand('routine.preview', { schedule, tz: routineZone })
@@ -404,17 +463,152 @@
             }
           }
 
+          // Host metrics summary
+          const host = (screenGateway && screenGateway.host) || systemInfo || null
+          const cpu = host && host.cpu
+          const mem = host && host.memory
+          const disk = host && host.disk
+          const up = host && host.uptime
+          const memTotal = mem && mem.total_mb != null ? mem.total_mb : (host && host.limit_mb != null ? host.limit_mb : null)
+          const memAvail = mem && mem.available_mb != null ? mem.available_mb : (host && host.available_mb != null ? host.available_mb : null)
+          const memUsed = mem && mem.used_mb != null
+            ? mem.used_mb
+            : (memTotal != null && memAvail != null ? Math.max(0, memTotal - memAvail) : null)
+          const memPct = mem && mem.usage_percent != null
+            ? mem.usage_percent
+            : (memTotal != null && memTotal > 0 && memUsed != null ? Math.round((memUsed / memTotal) * 1000) / 10 : null)
+          const cpuPct = cpu && cpu.usage_percent != null ? cpu.usage_percent : null
+          const diskPct = disk && disk.usage_percent != null ? disk.usage_percent : null
+          const hasMetrics = cpuPct != null || memPct != null || diskPct != null
+          const isFallback = Boolean(host && (host.degraded || host.source === 'host-fallback'))
+          const statusChip = gatewayAvailable
+            ? (host && host.cgroup === false ? t('system.cgroupOff') : t('system.online'))
+            : (isFallback ? t('system.fallbackMode') : t('system.waitingGateway'))
+          const hostSummaryText = hasMetrics
+            ? [cpuPct != null ? `CPU ${Math.round(cpuPct)}%` : '', memPct != null ? `${t('system.memory').slice(0, 2)} ${Math.round(memPct)}%` : ''].filter(Boolean).join(' · ')
+            : statusChip
+          const miniBar = (pct) => {
+            const num = Number(pct)
+            const clamped = Number.isFinite(num) ? Math.max(0, Math.min(100, num)) : 0
+            return h('div', { className: 'bm-sys-bar' },
+              h('div', {
+                className: 'bm-sys-bar-fill',
+                'data-warn': clamped >= 75 && clamped < 90,
+                'data-crit': clamped >= 90,
+                style: { width: `${clamped}%` },
+              }))
+          }
+
+          const showRoutinesDrawer = creatingRoutine || routinesOpen || routines.length > 0
+
           return h('aside', {
-            className: 'bm-right-rail',
+            className: 'bm-right-rail bm-prof-rail',
             style: props.width ? { width: `${Math.round(props.width)}px`, flex: 'none' } : undefined,
           },
-            h('div', { className: 'bm-rail-tabs' },
-              h('button', { type: 'button', className: 'bm-rail-tab', 'data-active': railTab === 'tasks', onClick: () => setRailTab('tasks') }, t('detail.routines')),
-              h('button', { type: 'button', className: 'bm-rail-tab', 'data-active': railTab === 'files', onClick: () => setRailTab('files') }, t('screen.files'))),
-            h('div', { className: 'bm-rail-body' },
-              // Top Screen Card (matching screenshot)
-              h('div', null,
-                h('div', { className: 'bm-screen-card', 'data-state': isRunning ? screenState : 'STOPPED' },
+            /* Top header: 个人资料 + [edit] [···] [>|] */
+            h('div', { className: 'bm-prof-head' },
+              h('span', { className: 'bm-prof-head-title' }, t('profile.title')),
+              h('div', { className: 'bm-prof-head-acts' },
+                onOpenSettings
+                  ? h('button', {
+                    type: 'button',
+                    className: 'bm-prof-hbtn',
+                    title: t('profile.settings'),
+                    'aria-label': t('profile.settings'),
+                    onClick: () => onOpenSettings('soul'),
+                  }, h('svg', { width: 15, height: 15, viewBox: '0 0 18 18', fill: 'none', 'aria-hidden': true },
+                    h('path', { d: 'M9 3.5v7.5M6 6.2L9 3.2l3 3', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+                    h('path', { d: 'M4 11.2v2.4a1.4 1.4 0 0 0 1.4 1.4h7.2a1.4 1.4 0 0 0 1.4-1.4v-2.4', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round' })))
+                  : null,
+                h('div', { className: 'bm-prof-menu-wrap', ref: headMenuRef },
+                  h('button', {
+                    type: 'button',
+                    className: 'bm-prof-hbtn',
+                    title: t('profile.moreActions'),
+                    'aria-label': t('profile.moreActions'),
+                    'aria-expanded': headMenuOpen ? 'true' : 'false',
+                    onClick: () => setHeadMenuOpen(v => !v),
+                  }, h('svg', { width: 15, height: 15, viewBox: '0 0 18 18', fill: 'none', 'aria-hidden': true },
+                    h('circle', { cx: 4, cy: 9, r: 1.25, fill: 'currentColor' }),
+                    h('circle', { cx: 9, cy: 9, r: 1.25, fill: 'currentColor' }),
+                    h('circle', { cx: 14, cy: 9, r: 1.25, fill: 'currentColor' }))),
+                  headMenuOpen
+                    ? h('div', { className: 'bm-prof-menu', role: 'menu' },
+                      onEditBot
+                        ? h('button', { type: 'button', className: 'bm-prof-menu-item', onClick: () => { setHeadMenuOpen(false); onEditBot(bot) } }, t('profile.editBot'))
+                        : null,
+                      onNewChat
+                        ? h('button', { type: 'button', className: 'bm-prof-menu-item', onClick: () => { setHeadMenuOpen(false); onNewChat() } }, t('profile.newChat'))
+                        : null,
+                      onOpenDetail
+                        ? h('button', { type: 'button', className: 'bm-prof-menu-item', onClick: () => { setHeadMenuOpen(false); onOpenDetail() } }, t('profile.sessions'))
+                        : null,
+                      onOpenSystemSettings
+                        ? h('button', { type: 'button', className: 'bm-prof-menu-item', onClick: () => { setHeadMenuOpen(false); onOpenSystemSettings() } }, t('settings.system'))
+                        : null)
+                    : null),
+                onCloseRail
+                  ? h('button', {
+                    type: 'button',
+                    className: 'bm-prof-hbtn',
+                    title: t('profile.collapseRail'),
+                    'aria-label': t('profile.collapseRail'),
+                    onClick: onCloseRail,
+                  }, h('svg', { width: 15, height: 15, viewBox: '0 0 18 18', fill: 'none', 'aria-hidden': true },
+                    h('rect', { x: 2.5, y: 3, width: 13, height: 12, rx: 2.2, stroke: 'currentColor', strokeWidth: '1.35' }),
+                    h('path', { d: 'M11 3v12M6.8 7l2 2-2 2', stroke: 'currentColor', strokeWidth: '1.35', strokeLinecap: 'round', strokeLinejoin: 'round' })))
+                  : null)),
+
+            /* Scrollable profile body */
+            h('div', { className: 'bm-prof-body' },
+              /* Centered Bot avatar + name */
+              h('div', { className: 'bm-prof-hero' },
+                h(BotAvatarBadge, { bot, px: 64, animated: true }),
+                h('div', { className: 'bm-prof-hero-name' }, bot.name),
+                bot.role ? h('div', { className: 'bm-prof-hero-role' }, bot.role) : null),
+
+              /* Computer / Virtual Screen section */
+              h('div', { className: 'bm-prof-comp' },
+                h('div', { className: 'bm-prof-comp-head' },
+                  h('span', { className: 'bm-prof-comp-title' }, t('profile.computer', { name: bot.name })),
+                  h('span', { className: 'bm-prof-badge', 'data-tone': screenBadge.tone }, screenBadge.text),
+                  props.hostScreenSupported && (gatewayAvailable || autoStartable || canOneClickSetup)
+                    ? h('div', { className: 'bm-prof-menu-wrap bm-prof-comp-more', ref: compMenuRef },
+                      h('button', {
+                        type: 'button',
+                        className: 'bm-prof-hbtn',
+                        title: t('profile.screenActions'),
+                        'aria-label': t('profile.screenActions'),
+                        onClick: () => setCompMenuOpen(v => !v),
+                      }, h('svg', { width: 15, height: 15, viewBox: '0 0 18 18', fill: 'none', 'aria-hidden': true },
+                        h('circle', { cx: 4, cy: 9, r: 1.25, fill: 'currentColor' }),
+                        h('circle', { cx: 9, cy: 9, r: 1.25, fill: 'currentColor' }),
+                        h('circle', { cx: 14, cy: 9, r: 1.25, fill: 'currentColor' }))),
+                      compMenuOpen
+                        ? h('div', { className: 'bm-prof-menu', role: 'menu' },
+                          (gatewayAvailable || autoStartable)
+                            ? (!isRunning
+                              ? h('button', { type: 'button', className: 'bm-prof-menu-item', disabled: busy, onClick: () => void startOnly() }, t('screen.start'))
+                              : h('button', { type: 'button', className: 'bm-prof-menu-item', disabled: busy, onClick: () => void runScreenCmd('screen.stop') }, t('screen.stop')))
+                            : null,
+                          isRunning
+                            ? h('button', { type: 'button', className: 'bm-prof-menu-item danger', disabled: busy, onClick: () => void runScreenCmd('screen.brake') }, t('screen.brake'))
+                            : null,
+                          canOneClickSetup
+                            ? h('button', { type: 'button', className: 'bm-prof-menu-item', disabled: settingUpVm, onClick: () => void runOneClickSetup() }, settingUpVm ? '正在启用 WSL2…' : '一键启用 WSL2')
+                            : null)
+                        : null)
+                    : null),
+
+                /* Clean screen preview thumbnail */
+                h('div', {
+                  className: 'bm-screen-card bm-prof-screen-card',
+                  'data-state': isRunning ? screenState : 'STOPPED',
+                  role: 'button',
+                  tabIndex: 0,
+                  onClick: () => void triggerTakeover(),
+                  onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void triggerTakeover() } },
+                },
                   showPreviewImg
                     ? h('img', {
                       className: 'bm-screen-img',
@@ -425,84 +619,40 @@
                       onLoad: (e) => { e.currentTarget.style.opacity = '' },
                       onError: (e) => { e.currentTarget.style.opacity = '0.15' },
                     })
-                    : h('div', { className: 'bm-screen-placeholder' }, h(MonitorGlyph, { size: 28 })),
+                    : h('div', { className: 'bm-prof-screen-empty' },
+                      h(MonitorGlyph, { size: 28 }),
+                      h('span', null, screenBadge.text)),
                   isRunning && screen && screen.display
                     ? h('span', { className: 'bm-screen-overlay-badge' }, `${screen.display} · ${fmtScreenBytes(screen.memory_bytes)}`)
-                    : (!isRunning && hasSavedSession
-                      ? h('span', { className: 'bm-screen-overlay-badge' }, '0 MB · 状态已保存')
-                      : null),
-                  h('div', { className: 'bm-screen-footer' },
-                    h('span', { className: 'bm-screen-dot', 'data-state': isRunning ? screenState : 'STOPPED' }),
-                    h('div', { className: 'bm-screen-ftext' },
-                      h('span', { className: 'bm-screen-ftitle' }, t('screen.title')),
-                      h('span', { className: 'bm-screen-fsub' }, stateLabel)),
-                    h('button', {
-                      type: 'button',
-                      className: 'bm-screen-cta',
-                      'data-tone': (screenState === 'NEED_HUMAN' || screenState === 'HUMAN_TAKEOVER') ? 'warn' : undefined,
-                      disabled: busy || !props.hostScreenSupported || (!gatewayAvailable && !autoStartable),
-                      onClick: () => void triggerTakeover(),
-                    }, t('screen.takeover')))),
-                props.hostScreenSupported && (gatewayAvailable || autoStartable || isManagedVm || canOneClickSetup)
-                  ? h('div', { className: 'bm-screen-toolbar' },
-                    (gatewayAvailable || autoStartable)
-                      ? (!isRunning
-                        ? h('button', {
-                          type: 'button', className: 'bm-btn xs', disabled: busy,
-                          onClick: () => void startOnly(),
-                        }, t('screen.start'))
-                        : h('button', {
-                          type: 'button', className: 'bm-btn xs', disabled: busy,
-                          onClick: () => void runScreenCmd('screen.stop'),
-                        }, t('screen.stop')))
-                      : null,
-                    isRunning
-                      ? h('button', {
-                        type: 'button', className: 'bm-btn xs danger', disabled: busy,
-                        onClick: () => void runScreenCmd('screen.brake'),
-                      }, t('screen.brake'))
-                      : null,
-                    canOneClickSetup
-                      ? h('button', {
-                        type: 'button',
-                        className: 'bm-btn xs',
-                        disabled: settingUpVm,
-                        onClick: () => void runOneClickSetup(),
-                      }, settingUpVm ? '正在启用 WSL2…' : '一键启用 WSL2')
-                      : null,
-                    h('button', {
-                      type: 'button',
-                      className: 'bm-btn xs',
-                      disabled: probingMirrors,
-                      onClick: () => void probeMirrorsNow(),
-                      title: '测试国内与海外镜像源延迟并自动优选最快节点',
-                    }, probingMirrors ? '测速中…' : '镜像测速'))
-                  : null,
+                    : null,
+                  h('span', { className: 'bm-prof-screen-hover' }, t('screen.takeover'))),
+
+                /* Full-width action bar directly under preview (reference match) */
+                h('button', {
+                  type: 'button',
+                  className: 'bm-prof-comp-cta',
+                  'data-tone': (screenState === 'NEED_HUMAN' || screenState === 'HUMAN_TAKEOVER') ? 'warn' : undefined,
+                  disabled: busy || !props.hostScreenSupported || (!gatewayAvailable && !autoStartable),
+                  onClick: () => void triggerTakeover(),
+                },
+                  h(MonitorGlyph, { size: 16 }),
+                  h('span', { className: 'bm-prof-comp-cta-label' }, t(isRunning ? 'profile.takeoverBtn' : 'profile.takeoverStartBtn')),
+                  h('span', { className: 'bm-prof-chev', 'aria-hidden': true }, '›')),
+
                 setupNotice
-                  ? h('div', {
-                    className: 'bm-muted',
-                    style: {
-                      marginTop: '6px',
-                      padding: '6px 8px',
-                      borderRadius: '6px',
-                      background: 'rgba(16, 185, 129, 0.12)',
-                      color: 'var(--text, #111)',
-                      fontSize: '11px',
-                      lineHeight: '1.4',
-                    },
-                  }, setupNotice)
+                  ? h('div', { className: 'bm-prof-notice' }, setupNotice)
                   : null,
+
                 (() => {
                   const showProv = provisioningActive || provPhase === 'reboot_required' || (provPhase === 'error' && Boolean(vmProvisioning && vmProvisioning.error))
-                  const showMirrors = mirrors.length > 0
-                  if (!showProv && !showMirrors) return null
+                  if (!showProv) return null
                   const isProvError = provPhase === 'error'
                   const pctNum = !isProvError && vmProvisioning && typeof vmProvisioning.percent === 'number' && Number.isFinite(vmProvisioning.percent)
                     ? Math.max(0, Math.min(100, vmProvisioning.percent))
                     : null
                   const phaseTitleMap = {
-                    probing: '正在测速选择最快镜像源…',
-                    probing_mirrors: '正在测速选择最快镜像源…',
+                    probing: '正在初始化虚拟屏环境…',
+                    probing_mirrors: '正在初始化虚拟屏环境…',
                     downloading: '正在下载虚拟屏镜像',
                     verifying: '正在校验镜像 SHA-256…',
                     extracting: '正在解压虚拟屏组件…',
@@ -515,7 +665,7 @@
                   }
                   const titleText = isProvError
                     ? ((vmProvisioning && (vmProvisioning.error || vmProvisioning.message)) || phaseTitleMap.error)
-                    : ((vmProvisioning && vmProvisioning.message) || phaseTitleMap[provPhase] || '镜像源延迟测速')
+                    : ((vmProvisioning && vmProvisioning.message) || phaseTitleMap[provPhase] || '正在初始化虚拟屏…')
                   const speedText = !isProvError && vmProvisioning ? fmtSpeed(vmProvisioning.speedBps) : ''
                   const etaText = !isProvError && vmProvisioning ? fmtEta(vmProvisioning.etaSec) : ''
                   const hasBytes = Boolean(!isProvError && vmProvisioning && Number(vmProvisioning.downloadedBytes) > 0)
@@ -525,248 +675,281 @@
                       : fmtBytesMb(vmProvisioning.downloadedBytes))
                     : ''
                   const subParts = [bytesText, speedText, etaText].filter(Boolean)
-                  return h('div', {
-                    className: 'bm-host-mini',
-                    style: { marginTop: '8px', padding: '8px 10px' },
-                  },
-                    showProv
-                      ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '5px', marginBottom: showMirrors ? '8px' : '0' } },
-                        h('div', { style: { display: 'flex', alignItems: isProvError ? 'flex-start' : 'center', justifyContent: 'space-between', gap: '8px', fontSize: '11.5px' } },
-                          h('span', {
-                            style: isProvError
-                              ? { fontWeight: 600, color: '#ef4444', lineHeight: '1.4', whiteSpace: 'normal', wordBreak: 'break-word' }
-                              : { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-                            title: titleText,
-                          }, titleText),
-                          pctNum !== null
-                            ? h('strong', { style: { fontFamily: 'monospace', fontSize: '12px', flexShrink: 0 } }, `${pctNum.toFixed(1)}%`)
-                            : null),
+                  return h('div', { className: 'bm-host-mini', style: { marginTop: '8px' } },
+                    h('div', { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
+                      h('div', { style: { display: 'flex', alignItems: isProvError ? 'flex-start' : 'center', justifyContent: 'space-between', gap: '8px', fontSize: '12px' } },
+                        h('span', {
+                          style: isProvError
+                            ? { fontWeight: 600, color: 'var(--bm-danger, #dc2626)', lineHeight: '1.4', whiteSpace: 'normal', wordBreak: 'break-word' }
+                            : { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                          title: titleText,
+                        }, titleText),
                         pctNum !== null
-                          ? h('div', { className: 'bm-sys-bar', style: { height: '6px' } },
-                            h('div', {
-                              className: 'bm-sys-bar-fill',
-                              style: { width: `${pctNum}%`, transition: 'width 0.25s ease' },
-                            }))
-                          : null,
-                        subParts.length > 0
-                          ? h('div', { className: 'bm-muted', style: { fontSize: '10.5px', fontFamily: 'monospace' } }, subParts.join(' · '))
-                          : null,
-                        vmProvisioning && vmProvisioning.mirrorName
-                          ? h('div', { className: 'bm-muted', style: { fontSize: '10.5px' } },
-                            `当前节点：${vmProvisioning.mirrorName}${vmProvisioning.mirrorLatencyMs != null ? ` (${vmProvisioning.mirrorLatencyMs}ms)` : ''}`)
-                          : null)
-                      : null,
-                    showMirrors
-                      ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-                        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px', fontWeight: 600 } },
-                          h('span', null, '镜像源延迟测速'),
-                          h('span', { className: 'bm-muted', style: { fontWeight: 400, fontSize: '10px' } },
-                            backend === 'win-wsl2-microvm' ? 'Windows WSL2' : (backend === 'macos-vz-microvm' ? 'macOS MicroVM' : '自动优选最快源'))),
-                        ...mirrors.map((m, idx) => {
-                          const ok = Boolean(m && m.reachable && m.latencyMs != null)
-                          const lat = ok ? Number(m.latencyMs) : null
-                          const color = !ok ? '#ef4444' : (lat < 300 ? '#16a34a' : (lat < 900 ? '#d97706' : '#dc2626'))
-                          const active = Boolean(vmProvisioning && vmProvisioning.mirrorName && vmProvisioning.mirrorName === m.name)
-                          return h('div', {
-                            key: m.id || String(idx),
-                            style: {
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: '6px',
-                              fontSize: '10.5px',
-                              padding: '2px 4px',
-                              borderRadius: '4px',
-                              background: active ? 'rgba(59, 130, 246, 0.12)' : 'transparent',
-                            },
-                          },
-                            h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                              `${idx === 0 && ok ? '★ ' : ''}${m.name || m.id}`),
-                            h('span', { style: { fontFamily: 'monospace', fontWeight: 600, color, flexShrink: 0 } },
-                              ok ? `${lat}ms` : '超时'))
-                        }))
-                      : null)
+                          ? h('strong', { style: { fontFamily: 'monospace', fontSize: '12px', flexShrink: 0 } }, `${pctNum.toFixed(1)}%`)
+                          : null),
+                      pctNum !== null
+                        ? h('div', { className: 'bm-sys-bar', style: { height: '5px' } },
+                          h('div', { className: 'bm-sys-bar-fill', style: { width: `${pctNum}%`, transition: 'width 0.25s ease' } }))
+                        : null,
+                      subParts.length > 0
+                        ? h('div', { className: 'bm-muted', style: { fontSize: '11px', fontFamily: 'monospace' } }, subParts.join(' · '))
+                        : null))
                 })(),
-                err ? h('div', { className: 'bm-error', style: { marginTop: '6px' } }, err) : null,
-                !err && !props.hostScreenSupported && onRefreshHost
-                  ? h('div', { style: { marginTop: '6px', display: 'flex', justifyContent: 'flex-end' } },
-                    h('button', { type: 'button', className: 'bm-btn xs', onClick: onRefreshHost }, t('screen.refreshHost')))
-                  : null,
-                !err && props.hostScreenSupported && !gatewayAvailable && gatewayErr && !gatewayStarting
-                  ? h('div', { className: 'bm-muted', style: { marginTop: '6px', fontSize: '11px', lineHeight: '1.35', wordBreak: 'break-word' } }, gatewayErr)
-                  : null,
-                (() => {
-                  const host = (screenGateway && screenGateway.host) || systemInfo || null
-                  if (!props.hostScreenSupported) return null
-                  const cpu = host && host.cpu
-                  const mem = host && host.memory
-                  const disk = host && host.disk
-                  const up = host && host.uptime
-                  const memTotal = mem && mem.total_mb != null ? mem.total_mb : (host && host.limit_mb != null ? host.limit_mb : null)
-                  const memAvail = mem && mem.available_mb != null ? mem.available_mb : (host && host.available_mb != null ? host.available_mb : null)
-                  const memUsed = mem && mem.used_mb != null
-                    ? mem.used_mb
-                    : (memTotal != null && memAvail != null ? Math.max(0, memTotal - memAvail) : null)
-                  const memPct = mem && mem.usage_percent != null
-                    ? mem.usage_percent
-                    : (memTotal != null && memTotal > 0 && memUsed != null ? Math.round((memUsed / memTotal) * 1000) / 10 : null)
-                  const cpuPct = cpu && cpu.usage_percent != null ? cpu.usage_percent : null
-                  const diskPct = disk && disk.usage_percent != null ? disk.usage_percent : null
-                  const hasMetrics = cpuPct != null || memPct != null || diskPct != null
-                  const isFallback = Boolean(host && (host.degraded || host.source === 'host-fallback'))
-                  const miniBar = (pct) => {
-                    const num = Number(pct)
-                    const clamped = Number.isFinite(num) ? Math.max(0, Math.min(100, num)) : 0
-                    return h('div', { className: 'bm-sys-bar' },
-                      h('div', {
-                        className: 'bm-sys-bar-fill',
-                        'data-warn': clamped >= 75 && clamped < 90,
-                        'data-crit': clamped >= 90,
-                        style: { width: `${clamped}%` },
-                      }))
-                  }
-                  const statusChip = gatewayAvailable
-                    ? (host && host.cgroup === false ? t('system.cgroupOff') : t('system.online'))
-                    : (isFallback ? t('system.fallbackMode') : t('system.waitingGateway'))
-                  return h('div', { className: 'bm-host-mini' },
-                    h('div', { className: 'bm-host-mini-head' },
-                      h('span', { className: 'bm-host-mini-title', title: (host && host.hostname) || '' },
-                        `${t('system.hostPanelTitle')}${host && host.hostname ? ` · ${host.hostname}` : ''}`),
-                      onOpenSystemSettings
-                        ? h('button', {
-                          type: 'button',
-                          className: 'bm-btn xs',
-                          onClick: onOpenSystemSettings,
-                        }, t('system.openDetails'))
-                        : null),
-                    h('div', { className: 'bm-host-mini-meta' },
-                      h('span', { className: 'bm-act-chip' }, statusChip),
-                      up && up.formatted ? h('span', null, `${t('system.uptime')} ${up.formatted}`) : null),
-                    hasMetrics
-                      ? h('div', { className: 'bm-host-mini-rows' },
-                        h('div', { className: 'bm-host-mini-row' },
-                          h('div', { className: 'bm-host-mini-row-top' },
-                            h('span', null, `${t('system.cpu')}${cpu && cpu.cores ? ` (${cpu.cores}C)` : ''}`),
-                            h('strong', null, cpuPct != null ? `${cpuPct}%` : '—')),
-                          miniBar(cpuPct)),
-                        h('div', { className: 'bm-host-mini-row' },
-                          h('div', { className: 'bm-host-mini-row-top' },
-                            h('span', null, t('system.memory')),
-                            h('strong', null, memPct != null
-                              ? `${memPct}%${memTotal != null ? ` · ${memUsed}/${memTotal}MB` : ''}`
-                              : (memAvail != null ? `${t('system.available')} ${memAvail}MB` : '—'))),
-                          miniBar(memPct)),
-                        h('div', { className: 'bm-host-mini-row' },
-                          h('div', { className: 'bm-host-mini-row-top' },
-                            h('span', null, `${t('system.disk')}${disk && disk.path ? ` (${disk.path})` : ''}`),
-                            h('strong', null, diskPct != null
-                              ? `${diskPct}%${disk && disk.total_gb != null ? ` · ${disk.used_gb}/${disk.total_gb}G` : ''}`
-                              : '—')),
-                          miniBar(diskPct)))
-                      : h('div', { className: 'bm-muted', style: { fontSize: '10.5px' } }, statusChip))
-                })()),
 
-              // Bottom section: Scheduled Tasks or Screen Files
-              railTab === 'tasks'
-                ? h('div', { style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: '10px' } },
-                  h('div', { className: 'bm-rail-bothead' },
-                    h(BotAvatarBadge, { bot, size: 'sm' }),
-                    h('div', { className: 'bm-rail-botmeta' },
-                      h('div', { className: 'bm-rail-botname' },
-                        h('span', null, bot.name),
-                        bot.role ? h('span', { className: 'bm-rail-botrole' }, `@${bot.role}`) : null),
-                      h('span', { className: 'bm-rail-sub' }, t('detail.routines'))),
-                    h('button', {
-                      type: 'button', className: 'bm-rail-plus', title: t('screen.routinesNew'),
-                      onClick: () => setCreatingRoutine(v => !v),
-                    }, creatingRoutine ? '×' : '+')),
-                  creatingRoutine
-                    ? h(RoutineComposer, {
-                      bot,
-                      autoFocus: true,
-                      onSubmit: saveNewRoutine,
-                      onPreview: previewRoutine,
-                      onCancel: () => setCreatingRoutine(false),
-                    })
-                    : null,
-                  routines.length === 0 && !creatingRoutine
-                    ? h('div', { className: 'bm-rail-empty' },
-                      h('span', { style: { color: 'var(--dsw-alias-label-tertiary)', opacity: 0.7 } }, h(ClockGlyph, { size: 28 })),
-                      h('div', { className: 'bm-rail-empty-title' }, t('screen.routinesEmptyTitle')),
-                      h('div', { className: 'bm-rail-empty-desc' }, t('screen.routinesEmptyDesc')),
+                err ? h('div', { className: 'bm-error', style: { marginTop: '8px' } }, err) : null,
+                !err && props.hostScreenSupported && !gatewayAvailable && gatewayErr && !gatewayStarting
+                  ? h('div', { className: 'bm-muted', style: { marginTop: '6px', fontSize: '11.5px', lineHeight: '1.4', wordBreak: 'break-word' } }, gatewayErr)
+                  : null),
+
+              /* Section 1: Assets & Host (资产) */
+              h('div', { className: 'bm-prof-section' },
+                h('div', { className: 'bm-prof-section-label' }, t('profile.assets')),
+                h('div', { className: 'bm-prof-list' },
+                  /* Row: Host Performance */
+                  props.hostScreenSupported
+                    ? h('div', { className: 'bm-prof-item-wrap' },
                       h('button', {
-                        type: 'button', className: 'bm-btn primary', style: { marginTop: '6px' },
-                        onClick: () => setCreatingRoutine(true),
-                      }, t('screen.routinesNew')))
-                    : h('div', { className: 'bm-routine-list' },
-                      routines.map((rt) => {
-                        const badge = routineBadge(rt, t)
-                        const once = rt.schedule && rt.schedule.kind === 'at'
-                        const meta = [
-                          rt.enabled && rt.nextAt && !once ? `${t('routine.next')} ${routineStamp(rt.nextAt)}` : '',
-                          rt.policy && rt.policy.repeat
-                            ? t('routine.runsOf', { n: rt.runCount || 0, max: rt.policy.repeat })
-                            : (rt.runCount ? t('routine.runsUsed', { n: rt.runCount }) : ''),
-                          !rt.enabled && rt.pausedReason && rt.pausedReason !== 'completed' ? rt.pausedReason : '',
-                        ].filter(Boolean).join(' · ')
-                        return h('div', { key: rt.id, className: 'bm-rcard', 'data-off': !rt.enabled },
-                          h('div', { className: 'bm-rcard-head' },
-                            h('span', { className: 'bm-rcard-name', title: rt.name },
-                              `${rt.origin && rt.origin.kind === 'bot' ? '🤖 ' : ''}${rt.name}`),
-                            h('span', { className: 'bm-rcard-badge', 'data-state': badge.state }, badge.label)),
-                          h('div', {
-                            className: 'bm-rcard-when',
-                            title: meta === '' ? routineSummary(rt, t) : `${routineSummary(rt, t)} · ${meta}`,
-                          },
-                            routineSummary(rt, t),
-                            meta !== '' ? h('span', { className: 'bm-rcard-extra' }, ` · ${meta}`) : null),
-                          h('div', { className: 'bm-rcard-prompt' }, rt.prompt),
-                          h('div', { className: 'bm-rcard-acts' },
-                            h('button', {
-                              type: 'button', className: 'bm-btn small',
-                              onClick: () => void onCommand('routine.run', { routineId: rt.id }),
-                            }, t('routine.run')),
-                            h('button', {
-                              type: 'button', className: 'bm-btn small',
-                              onClick: () => void onCommand('routine.toggle', { routineId: rt.id, enabled: !rt.enabled }),
-                            }, rt.enabled ? t('routine.pause') : t('routine.resume')),
-                            confirmingDelete === rt.id
-                              ? h('button', {
-                                type: 'button', className: 'bm-btn small primary',
-                                onClick: () => { void onCommand('routine.delete', { routineId: rt.id }); setConfirmingDelete('') },
-                              }, t('routine.deleteConfirm'))
-                              : h('button', {
-                                type: 'button', className: 'bm-btn small danger',
-                                onClick: () => setConfirmingDelete(rt.id),
-                              }, t('routine.delete')),
-                            confirmingDelete === rt.id
-                              ? h('button', {
-                                type: 'button', className: 'bm-btn small',
-                                onClick: () => setConfirmingDelete(''),
-                              }, t('form.cancel'))
-                              : null))
-                      })))
-                : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
-                  h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' } },
-                    h('span', { className: 'bm-muted' }, t('screen.files')),
-                    h('div', { style: { display: 'flex', gap: '4px' } },
-                      h('button', { type: 'button', className: 'bm-btn small', onClick: () => void refreshFiles() }, t('settings.logsRefresh')),
-                      h('button', { type: 'button', className: 'bm-btn small primary', onClick: () => fileInputRef.current && fileInputRef.current.click() }, t('screen.upload')),
-                      h('input', {
-                        ref: fileInputRef, type: 'file', hidden: true,
-                        onChange: (e) => { const f = e.target.files && e.target.files[0]; if (f) void uploadScreenFile(f); e.target.value = '' },
-                      }))),
-                  files.length === 0
-                    ? h('p', { className: 'bm-muted' }, t('screen.filesEmpty'))
-                    : files.map(f => h('div', { key: f.name, className: 'bm-routine', style: { alignItems: 'center' } },
-                      h('div', { className: 'bm-routine-text' },
-                        h('span', { className: 'bm-routine-name' }, f.name),
-                        h('span', { className: 'bm-routine-meta' }, `${Math.max(1, Math.round((f.size || 0) / 1024))} KB`)),
-                      h('a', {
-                        className: 'bm-btn small',
-                        href: botmodeApi(`screen/file?botId=${encodeURIComponent(bot.id)}&name=${encodeURIComponent(f.name)}`),
-                        download: f.name,
-                        style: { textDecoration: 'none' },
-                      }, t('rich.download')))))))
+                        type: 'button',
+                        className: 'bm-prof-row',
+                        'aria-expanded': hostOpen ? 'true' : 'false',
+                        onClick: () => setHostOpen(v => !v),
+                      },
+                        h(ProfileRowIcon, { kind: 'host' }),
+                        h('span', { className: 'bm-prof-row-label' }, t('profile.hostMetrics')),
+                        h('span', { className: 'bm-prof-row-val' }, hostSummaryText),
+                        h('span', { className: 'bm-prof-chev', 'data-open': hostOpen ? 'true' : undefined }, '›')),
+                      hostOpen
+                        ? h('div', { className: 'bm-prof-drawer' },
+                          h('div', { className: 'bm-host-mini', style: { marginTop: 0 } },
+                            h('div', { className: 'bm-host-mini-head' },
+                              h('span', { className: 'bm-host-mini-title', title: (host && host.hostname) || '' },
+                                `${(host && host.hostname) || t('system.hostPanelTitle')}`),
+                              onOpenSystemSettings
+                                ? h('button', { type: 'button', className: 'bm-btn xs', onClick: onOpenSystemSettings }, t('system.openDetails'))
+                                : null),
+                            h('div', { className: 'bm-host-mini-meta' },
+                              h('span', { className: 'bm-act-chip' }, statusChip),
+                              up && up.formatted ? h('span', null, `${t('system.uptime')} ${up.formatted}`) : null),
+                            hasMetrics
+                              ? h('div', { className: 'bm-host-mini-rows' },
+                                h('div', { className: 'bm-host-mini-row' },
+                                  h('div', { className: 'bm-host-mini-row-top' },
+                                    h('span', null, `${t('system.cpu')}${cpu && cpu.cores ? ` (${cpu.cores}C)` : ''}`),
+                                    h('strong', null, cpuPct != null ? `${cpuPct}%` : '—')),
+                                  miniBar(cpuPct)),
+                                h('div', { className: 'bm-host-mini-row' },
+                                  h('div', { className: 'bm-host-mini-row-top' },
+                                    h('span', null, t('system.memory')),
+                                    h('strong', null, memPct != null
+                                      ? `${memPct}%${memTotal != null ? ` · ${memUsed}/${memTotal}MB` : ''}`
+                                      : (memAvail != null ? `${t('system.available')} ${memAvail}MB` : '—'))),
+                                  miniBar(memPct)),
+                                h('div', { className: 'bm-host-mini-row' },
+                                  h('div', { className: 'bm-host-mini-row-top' },
+                                    h('span', null, `${t('system.disk')}${disk && disk.path ? ` (${disk.path})` : ''}`),
+                                    h('strong', null, diskPct != null
+                                      ? `${diskPct}%${disk && disk.total_gb != null ? ` · ${disk.used_gb}/${disk.total_gb}G` : ''}`
+                                      : '—')),
+                                  miniBar(diskPct)))
+                              : h('div', { className: 'bm-muted', style: { fontSize: '11.5px' } }, statusChip)))
+                        : null)
+                    : null,
+
+                  /* Row: Screen Files Transfer */
+                  h('div', { className: 'bm-prof-item-wrap' },
+                    h('button', {
+                      type: 'button',
+                      className: 'bm-prof-row',
+                      'aria-expanded': filesOpen ? 'true' : 'false',
+                      onClick: () => setFilesOpen(v => !v),
+                    },
+                      h(ProfileRowIcon, { kind: 'files' }),
+                      h('span', { className: 'bm-prof-row-label' }, t('profile.screenFiles')),
+                      h('span', { className: 'bm-prof-row-val' }, filesLoaded ? t('profile.filesCount', { n: files.length }) : t('profile.viewFiles')),
+                      h('span', { className: 'bm-prof-chev', 'data-open': filesOpen ? 'true' : undefined }, '›')),
+                    filesOpen
+                      ? h('div', { className: 'bm-prof-drawer' },
+                        h('div', { className: 'bm-prof-files-head' },
+                          h('span', { className: 'bm-muted' }, t('screen.files')),
+                          h('div', { style: { display: 'flex', gap: '6px' } },
+                            h('button', { type: 'button', className: 'bm-btn xs', onClick: () => void refreshFiles() }, t('remote.refresh')),
+                            h('button', { type: 'button', className: 'bm-btn xs primary', onClick: () => fileInputRef.current && fileInputRef.current.click() }, t('screen.upload')),
+                            h('input', {
+                              ref: fileInputRef, type: 'file', hidden: true,
+                              onChange: (e) => { const f = e.target.files && e.target.files[0]; if (f) void uploadScreenFile(f); e.target.value = '' },
+                            }))),
+                        files.length === 0
+                          ? h('p', { className: 'bm-muted', style: { margin: '4px 0 0' } }, t('screen.filesEmpty'))
+                          : h('div', { className: 'bm-prof-files-list' },
+                            files.map(f => h('div', { key: f.name, className: 'bm-routine', style: { alignItems: 'center' } },
+                              h('div', { className: 'bm-routine-text' },
+                                h('span', { className: 'bm-routine-name' }, f.name),
+                                h('span', { className: 'bm-routine-meta' }, `${Math.max(1, Math.round((f.size || 0) / 1024))} KB`)),
+                              h('a', {
+                                className: 'bm-btn xs',
+                                href: botmodeApi(`screen/file?botId=${encodeURIComponent(bot.id)}&name=${encodeURIComponent(f.name)}`),
+                                download: f.name,
+                                style: { textDecoration: 'none' },
+                              }, t('rich.download'))))))
+                      : null),
+
+                  /* Row: Remote Access */
+                  onOpenRemote
+                    ? h('div', { className: 'bm-prof-item-wrap' },
+                      h('button', {
+                        type: 'button',
+                        className: 'bm-prof-row',
+                        onClick: onOpenRemote,
+                      },
+                        h(ProfileRowIcon, { kind: 'remote' }),
+                        h('span', { className: 'bm-prof-row-label' }, t('profile.remote')),
+                        h('span', { className: 'bm-prof-row-val' }, t('profile.manage')),
+                        h('span', { className: 'bm-prof-chev' }, '›')))
+                    : null,
+
+                  /* Row: Password Vault with + 添加 pill button */
+                  onOpenSettings
+                    ? h('div', { className: 'bm-prof-item-wrap' },
+                      h('div', { className: 'bm-prof-row bm-prof-row-static' },
+                        h(ProfileRowIcon, { kind: 'vault' }),
+                        h('span', { className: 'bm-prof-row-label' }, t('profile.vault')),
+                        h('button', {
+                          type: 'button',
+                          className: 'bm-prof-add-btn',
+                          onClick: () => onOpenSettings('vault'),
+                        }, `+ ${t('profile.add')}`)))
+                    : null)),
+
+              /* Section 2: Configuration (配置) */
+              h('div', { className: 'bm-prof-section' },
+                h('div', { className: 'bm-prof-section-label' }, t('profile.config')),
+                h('div', { className: 'bm-prof-list' },
+                  /* Row: Skills & MCP (replaces 应用) */
+                  onOpenSettings
+                    ? h('div', { className: 'bm-prof-item-wrap' },
+                      h('button', {
+                        type: 'button',
+                        className: 'bm-prof-row',
+                        onClick: () => onOpenSettings('skills'),
+                      },
+                        h(ProfileRowIcon, { kind: 'apps' }),
+                        h('span', { className: 'bm-prof-row-label' }, t('profile.skillsMcp')),
+                        skillsCount > 0
+                          ? h('span', { className: 'bm-prof-row-val' }, t('profile.itemsCount', { n: skillsCount }))
+                          : null,
+                        h('span', { className: 'bm-prof-chev' }, '›')))
+                    : null,
+
+                  /* Row: Routines / Automation (replaces 自动化 + 添加) */
+                  h('div', { className: 'bm-prof-item-wrap' },
+                    h('div', { className: 'bm-prof-row bm-prof-row-static' },
+                      h('button', {
+                        type: 'button',
+                        className: 'bm-prof-row-main',
+                        onClick: () => setRoutinesOpen(v => !v),
+                      },
+                        h(ProfileRowIcon, { kind: 'routines' }),
+                        h('span', { className: 'bm-prof-row-label' }, t('detail.routines')),
+                        routines.length > 0
+                          ? h('span', { className: 'bm-prof-count-pill' }, String(routines.length))
+                          : null),
+                      h('button', {
+                        type: 'button',
+                        className: 'bm-prof-add-btn',
+                        onClick: () => {
+                          setCreatingRoutine(v => !v)
+                          setRoutinesOpen(true)
+                        },
+                      }, creatingRoutine ? t('form.cancel') : `+ ${t('profile.add')}`)),
+                    showRoutinesDrawer
+                      ? h('div', { className: 'bm-prof-drawer' },
+                        creatingRoutine
+                          ? h(RoutineComposer, {
+                            bot,
+                            autoFocus: true,
+                            onSubmit: saveNewRoutine,
+                            onPreview: previewRoutine,
+                            onCancel: () => setCreatingRoutine(false),
+                          })
+                          : null,
+                        routines.length > 0
+                          ? h('div', { className: 'bm-routine-list' },
+                            routines.map((rt) => {
+                              const badge = routineBadge(rt, t)
+                              const once = rt.schedule && rt.schedule.kind === 'at'
+                              const meta = [
+                                rt.enabled && rt.nextAt && !once ? `${t('routine.next')} ${routineStamp(rt.nextAt)}` : '',
+                                rt.policy && rt.policy.repeat
+                                  ? t('routine.runsOf', { n: rt.runCount || 0, max: rt.policy.repeat })
+                                  : (rt.runCount ? t('routine.runsUsed', { n: rt.runCount }) : ''),
+                                !rt.enabled && rt.pausedReason && rt.pausedReason !== 'completed' ? rt.pausedReason : '',
+                              ].filter(Boolean).join(' · ')
+                              return h('div', { key: rt.id, className: 'bm-rcard', 'data-off': !rt.enabled },
+                                h('div', { className: 'bm-rcard-head' },
+                                  h('span', { className: 'bm-rcard-name', title: rt.name },
+                                    `${rt.origin && rt.origin.kind === 'bot' ? '🤖 ' : ''}${rt.name}`),
+                                  h('span', { className: 'bm-rcard-badge', 'data-state': badge.state }, badge.label)),
+                                h('div', {
+                                  className: 'bm-rcard-when',
+                                  title: meta === '' ? routineSummary(rt, t) : `${routineSummary(rt, t)} · ${meta}`,
+                                },
+                                  routineSummary(rt, t),
+                                  meta !== '' ? h('span', { className: 'bm-rcard-extra' }, ` · ${meta}`) : null),
+                                h('div', { className: 'bm-rcard-prompt' }, rt.prompt),
+                                h('div', { className: 'bm-rcard-acts' },
+                                  h('button', {
+                                    type: 'button', className: 'bm-btn xs',
+                                    onClick: () => void onCommand('routine.run', { routineId: rt.id }),
+                                  }, t('routine.run')),
+                                  h('button', {
+                                    type: 'button', className: 'bm-btn xs',
+                                    onClick: () => void onCommand('routine.toggle', { routineId: rt.id, enabled: !rt.enabled }),
+                                  }, rt.enabled ? t('routine.pause') : t('routine.resume')),
+                                  confirmingDelete === rt.id
+                                    ? h('button', {
+                                      type: 'button', className: 'bm-btn xs primary',
+                                      onClick: () => { void onCommand('routine.delete', { routineId: rt.id }); setConfirmingDelete('') },
+                                    }, t('routine.deleteConfirm'))
+                                    : h('button', {
+                                      type: 'button', className: 'bm-btn xs danger',
+                                      onClick: () => setConfirmingDelete(rt.id),
+                                    }, t('routine.delete')),
+                                  confirmingDelete === rt.id
+                                    ? h('button', {
+                                      type: 'button', className: 'bm-btn xs',
+                                      onClick: () => setConfirmingDelete(''),
+                                    }, t('form.cancel'))
+                                    : null))
+                            }))
+                          : null)
+                      : null),
+
+                  /* Row: Memory Hub */
+                  onOpenSettings
+                    ? h('div', { className: 'bm-prof-item-wrap' },
+                      h('button', {
+                        type: 'button',
+                        className: 'bm-prof-row',
+                        onClick: () => onOpenSettings('memory'),
+                      },
+                        h(ProfileRowIcon, { kind: 'memory' }),
+                        h('span', { className: 'bm-prof-row-label' }, t('profile.memory')),
+                        memoryLabel ? h('span', { className: 'bm-prof-row-val' }, memoryLabel) : null,
+                        h('span', { className: 'bm-prof-chev' }, '›')))
+                    : null,
+
+                  /* Row: Sessions & Bot Details */
+                  onOpenDetail
+                    ? h('div', { className: 'bm-prof-item-wrap' },
+                      h('button', {
+                        type: 'button',
+                        className: 'bm-prof-row',
+                        onClick: onOpenDetail,
+                      },
+                        h(ProfileRowIcon, { kind: 'sessions' }),
+                        h('span', { className: 'bm-prof-row-label' }, t('profile.sessions')),
+                        h('span', { className: 'bm-prof-row-val' }, t('profile.sessionsCount', { n: sessionCount })),
+                        h('span', { className: 'bm-prof-chev' }, '›')))
+                    : null))))
         }
 

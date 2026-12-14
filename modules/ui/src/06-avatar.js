@@ -42,6 +42,7 @@
             avatar && avatar.customJson,
             avatar && avatar.color,
             avatar && avatar.eyeColor,
+            avatar && avatar.material,
             avatar && avatar.clay,
             avatar && avatar.depth,
             avatar && avatar.yaw,
@@ -134,11 +135,13 @@
             const inst = botRef.current
             if (!inst || !engine) return
             try {
+              const mat = resolveClientMaterial(value)
               inst.setShape(engine.resolveDefinition(value))
-              inst.setPalette(value.color || '#ff8a1f')
+              inst.setPalette(value.color || '#ff6a1a')
               inst.setEyeColor(value.eyeColor || undefined)
               inst.setDepth(Number(value.depth ?? 6))
-              inst.setClay(value.clay !== false)
+              if (typeof inst.setMaterial === 'function') inst.setMaterial(mat)
+              else inst.setClay(mat !== 'flat')
               inst.setOrbit(Boolean(value.orbit))
               inst.setBadge(engine.normalizeBadge(value.badge))
               inst.setFollowPointer(value.followPointer !== false)
@@ -150,6 +153,7 @@
             value.customJson,
             value.color,
             value.eyeColor,
+            value.material,
             value.depth,
             value.clay,
             value.orbit,
@@ -220,7 +224,8 @@
           }
 
           const allAvatars = (engine && engine.ALL_AVATARS) || []
-          const palettes = (engine && engine.PALETTES) || COLORS.map(c => ({ id: c, name: c, base: c, eye: '#151515' }))
+          const palettes = (engine && engine.PALETTES) || COLORS.map(c => ({ id: c, name: c, base: c, eye: '#141622' }))
+          const activeMaterial = resolveClientMaterial(value)
 
           return h('div', { className: 'bm-avatar-box' },
             h('div', { className: 'bm-avatar-head' },
@@ -276,13 +281,17 @@
                       h('div', { className: 'bm-avatar-toggles' },
                         h('div', { className: 'bm-seg' },
                           h('button', {
-                            type: 'button', 'data-active': (value.material || 'flat') === 'flat',
-                            onClick: () => patch({ material: 'flat' }),
-                          }, t('avatar.materialFlat')),
+                            type: 'button', 'data-active': activeMaterial === 'clay',
+                            onClick: () => patch({ material: 'clay', clay: true }),
+                          }, t('avatar.materialClay')),
                           h('button', {
-                            type: 'button', 'data-active': value.material === 'fluffy',
-                            onClick: () => patch({ material: 'fluffy' }),
-                          }, t('avatar.materialFluffy'))),
+                            type: 'button', 'data-active': activeMaterial === 'plush',
+                            onClick: () => patch({ material: 'plush', clay: true }),
+                          }, t('avatar.materialPlush')),
+                          h('button', {
+                            type: 'button', 'data-active': activeMaterial === 'flat',
+                            onClick: () => patch({ material: 'flat', clay: false }),
+                          }, t('avatar.materialFlat'))),
                         h('label', { className: 'bm-avatar-depth' },
                           h('span', null, `${t('avatar.depth')} ${Math.round(Number(value.depth ?? 6))}`),
                           h('input', {
@@ -296,6 +305,8 @@
                         ...value,
                         avatarId: item.id,
                         customJson: '',
+                        material: activeMaterial,
+                        clay: activeMaterial !== 'flat',
                         yaw: 0,
                         pitch: 0,
                         orbit: false,
@@ -350,11 +361,6 @@
                         onChange: (e) => patch({ eyeColor: e.target.value }),
                       }))),
                   h('div', { className: 'bm-avatar-toggles' },
-                    h('label', { className: 'bm-avatar-toggle' },
-                      h('input', {
-                        type: 'checkbox', checked: value.clay !== false,
-                        onChange: (e) => patch({ clay: e.target.checked }),
-                      }), t('avatar.clay')),
                     h('label', { className: 'bm-avatar-toggle' },
                       h('input', {
                         type: 'checkbox', checked: value.followPointer !== false,

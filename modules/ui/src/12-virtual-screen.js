@@ -59,7 +59,7 @@
               instRef.current = null
               el.replaceChildren()
             }
-          }, [engine, avatar && avatar.avatarId, avatar && avatar.color, avatar && avatar.eyeColor, avatar && avatar.customJson])
+          }, [engine, avatar && avatar.avatarId, avatar && avatar.color, avatar && avatar.eyeColor, avatar && avatar.material, avatar && avatar.customJson])
 
           const poke = () => {
             try { if (instRef.current && instRef.current.poke) instRef.current.poke() } catch (_e) { /* ignore */ }

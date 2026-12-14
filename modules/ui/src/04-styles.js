@@ -148,9 +148,7 @@
         background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); cursor: pointer; }
       .bm-rail:hover { background: var(--dsw-alias-button-floating-hover); }
       .bm-page { box-sizing: border-box; height: 100%; overflow: auto; padding: 40px 32px 64px;
-        background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit;
-        /* Bot 模式整体按 1.1× 渲染（字体与控件等比放大，保持排版一致） */
-        zoom: var(--bm-ui-zoom, 1.1); }
+        background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; }
       .bm-inner { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
       .bm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
       .bm-eyebrow { font-size: 12px; line-height: 16px; letter-spacing: 0.04em; text-transform: uppercase;
@@ -281,7 +279,7 @@
       .bm-page-split { display: flex; height: 100%; padding: 0; overflow: hidden; }
       /* 中/右两栏顶到窗口最上方（不再整体下移），窗口顶部留白只在左栏内部消化，
          并让左栏从最顶部就铺满侧栏底色，消除顶部与左侧分区块的色差。 */
-      .bm-page-split > .bm-pane { padding-top: calc((var(--dsh-frame-top-clearance, 0px) + 10px) / 1.1); }
+      .bm-page-split > .bm-pane { padding-top: calc(var(--dsh-frame-top-clearance, 0px) + 10px); }
       .bm-pane { width: 296px; flex: none; box-sizing: border-box; display: flex; flex-direction: column;
         border-right: 0.5px solid var(--dsw-alias-border-l2); padding: 12px 8px; gap: 6px; overflow: hidden; }
       .bm-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 6px; }
@@ -965,11 +963,8 @@
       .bm-foot-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
       .bm-foot-toggle[data-active='true'] { color: var(--dsw-alias-brand-primary); }
 
-      /* ---- 3-column workspace + Right Rail (Screen Card + Scheduled Tasks) ---- */
+      /* ---- 3-column workspace + Right Rail (Profile & Virtual Screen) ---- */
       .bm-workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
-      /* 中间对话页保持原本大小：抵消 .bm-page 的 1.1 缩放（1 / 1.1），
-         左侧 Bot 列表与右侧屏幕/任务栏仍按 1.1 放大。 */
-      .bm-workspace > .bm-chat { zoom: calc(1 / 1.1); }
       .bm-right-rail { width: 296px; flex: none; border-left: 0.5px solid var(--dsw-alias-border-l2);
         background: var(--dsw-alias-bg-layer-0, var(--dsw-alias-card-fill)); display: flex; flex-direction: column; overflow-y: auto; }
       @media (max-width: 1020px) { .bm-right-rail { width: 256px; } }
@@ -1464,7 +1459,7 @@
       .bm-ds-brand, .bm-pane-head { -webkit-app-region: drag; }
       .bm-pane { position: relative; }
       .bm-pane::before { content: ''; position: absolute; top: 0; left: 0; right: 0;
-        height: calc(var(--dsh-frame-top-clearance, 0px) / 1.1); -webkit-app-region: drag; }
+        height: var(--dsh-frame-top-clearance, 0px); -webkit-app-region: drag; }
       .bm-tab, .bm-tab-close, .bm-tab-add, .bm-tab-picker, .bm-tab-pick,
       .bm-pane-head button, .bm-pane-head input, .bm-pane-collapse,
       .bm-rail-tab, .bm-rail-tabs button { -webkit-app-region: no-drag; }

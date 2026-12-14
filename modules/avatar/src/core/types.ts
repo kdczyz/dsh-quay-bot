@@ -50,6 +50,9 @@ export type AvatarMood =
 
 export type BadgeKind = 'none' | 'red' | 'blue';
 
+/** 身体表面材质。clay=伪 3D 黏土，plush=毛绒，flat=纯色扁平。 */
+export type Material = 'clay' | 'plush' | 'flat';
+
 export interface RingPoint {
   x: number;
   y: number;
@@ -68,8 +71,11 @@ export interface RenderOptions {
   size?: number;
   /** 体积量 0..14，默认 6；0 = 完全扁平。 */
   depth?: number;
-  /** 是否叠加伪 3D 黏土质感（左上角高光 + 右下角内阴影）。默认 true。 */
+  /** 是否叠加伪 3D 黏土质感（左上角高光 + 右下角内阴影）。默认 true。
+   *  @deprecated 用 `material` 代替；保留以向下兼容。 */
   clay?: boolean;
+  /** 身体表面材质，默认 clay。设置后优先于 `clay`。 */
+  material?: Material;
   /** 在静止视角之上叠加的视角旋转（弧度）。 */
   view?: { yaw: number; pitch: number };
   /** 动画时钟（秒）。同样的输入永远得到同样的输出。 */

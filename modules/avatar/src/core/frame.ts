@@ -9,7 +9,7 @@ import { oklch, parseHex, toHex, toOklch, type Rgb } from './color.ts';
 import { bloomPieces, bodyScale, markParts, ribbonPieces, rimOf, type Box, type Rim } from './fx.ts';
 import { eyePath, plainLook, type EyeSpot } from './eyes.ts';
 import { blendPoses, hashString, computePose, type Pose } from './pose.ts';
-import type { PoseLike } from './types.ts';
+import type { Material, PoseLike } from './types.ts';
 import type { Bounds, Point } from './path.ts';
 import { EYE_H, EYE_W, GAZE_X, GAZE_Y, HAPPY_ARC, analyzeBody, eyeCenters, gazeRange, validateAvatar, type BodyAnalysis, type GazeRange } from './validate.ts';
 import { buildVolume, type EyePlane, type Volume, type VolumeSlice } from './volume.ts';
@@ -30,6 +30,13 @@ export type EyeMark =
   | { shape: 'pill'; x: number; y: number; width: number; height: number; radius: number }
   | { shape: 'arc'; d: string; strokeWidth: number }
   | { shape: 'path'; d: string };
+
+/** 毛发着色器使用的眼睛：静止轮廓与凝视位移分离，眼窝才能随头部转动。 */
+export interface SurfaceEye {
+  mark: EyeMark;
+  dx: number;
+  dy: number;
+}
 
 export interface FramePath {
   id: string;
@@ -59,6 +66,8 @@ export interface Frame {
   highlight: string;
   shadow: string;
   clay: boolean;
+  /** 解析后的身体材质（始终是 clay / plush / flat 之一）。 */
+  material: Material;
   bodyBox: Bounds;
   ink: string;
   paths: FramePath[];
@@ -68,6 +77,8 @@ export interface Frame {
   shapes: FrameShape[];
   /** 这一帧的姿态（已含缓动），可以直接作为下一帧的 `poseBlend.from`。 */
   pose: PoseLike;
+  /** 非枚举的 3D 表面数据，只供 WebGL 毛绒材质使用，不影响帧序列化与静态导出。 */
+  surface: { volume: Volume; view: ViewBasis; scale: number; eyes: SurfaceEye[] };
 }
 
 // ---------------------------------------------------------------------------
@@ -430,7 +441,9 @@ export function computeFrame(definition: AvatarDefinition, options: RenderOption
   const b = vol.bounds;
   const pivot = pivotOf(b);
   const { color, highlight, shadow, accent, ink } = colors(options);
-  const clay = options.clay !== false;
+  // material 优先；否则从旧 clay 布尔推断（false -> flat，true/缺省 -> clay）。
+  const material: Material = options.material ?? (options.clay === false ? 'flat' : 'clay');
+  const clay = material !== 'flat';
   const time = Number.isFinite(options.time) ? (options.time as number) : 0;
   const pose = applyElasticity(computePose({
     seed: p.seed,
@@ -455,6 +468,7 @@ export function computeFrame(definition: AvatarDefinition, options: RenderOption
 
   const paths = new Map<string, FramePath>();
   const items: { depth: number; shape: FrameShape }[] = [];
+  const surfaceEyes: SurfaceEye[] = [];
   const pathFor = (d: string, evenOdd: boolean, box: Box, id?: string): FramePath => {
     let path = paths.get(d);
     if (!path) {
@@ -490,6 +504,8 @@ export function computeFrame(definition: AvatarDefinition, options: RenderOption
       const xDepth = -v.sY * v.cP;
 
       centers.forEach(([cx, cy], idx) => {
+        const restMark: EyeMark = { shape: 'path', d: ringPath(options.eyeRings![idx], cx, cy, s, blinkScale, 0, 0) };
+        surfaceEyes.push({ mark: restMark, dx, dy });
         const plane = vol.eyePlanes[idx];
         if (!eyeVisible(v, plane)) return;
         const z = plane.z + dx * plane.dzdx + dy * plane.dzdy;
@@ -505,7 +521,9 @@ export function computeFrame(definition: AvatarDefinition, options: RenderOption
         });
       });
     } else {
-      eyeStates(p, blended).forEach((e, idx) => {
+      const states = eyeStates(p, blended);
+      for (const e of states) surfaceEyes.push({ mark: eyeMark({ ...e, dx: 0, dy: 0 }), dx: e.dx, dy: e.dy });
+      states.forEach((e, idx) => {
         const plane = vol.eyePlanes[idx];
         if (!eyeVisible(v, plane)) return;
         const halfW = e.w * (e.plain === 'pill' ? 0.5 : HAPPY_ARC.halfWidth + 0.5 * HAPPY_ARC.stroke);
@@ -639,7 +657,12 @@ export function computeFrame(definition: AvatarDefinition, options: RenderOption
     ...marks,
   ].map((s, i) => (s.kind === 'ribbon' ? { ...s, key: `ribbon-${i}` } : s));
 
-  return { name: p.def.name, color, highlight, shadow, clay, bodyBox: b, ink, paths: [...paths.values()], root, shapes: ordered, pose: blended };
+  const frame = { name: p.def.name, color, highlight, shadow, clay, material, bodyBox: b, ink, paths: [...paths.values()], root, shapes: ordered, pose: blended } as Frame;
+  Object.defineProperty(frame, 'surface', {
+    value: { volume: vol, view: v, scale: shrink, eyes: surfaceEyes },
+    enumerable: false,
+  });
+  return frame;
 }
 
 /** 一帧可用的方形范围（viewBox 单位），canvas 用它做位图上限。 */

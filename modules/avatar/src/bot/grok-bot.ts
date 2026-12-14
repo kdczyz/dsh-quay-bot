@@ -3,7 +3,7 @@
  *
  * 特性：
  * - 48 点闭合眼环 + 三缓冲弹簧物理 + 双节奏状态机调度；
- * - 伪 3D 体积切片躯干 + 黏土高光与内阴影 + 轨道粒子 + 通知角标；
+ * - 伪 3D 体积切片躯干 + 黏土/毛绒质感 + 轨道粒子 + 通知角标；
  * - IntersectionObserver 离开视口自动暂停；
  * - 休眠降帧（sleepWhenIdle）：Idle 且弹簧/眨眼收敛后停掉 rAF，靠精确唤醒定时器恢复。
  */
@@ -11,7 +11,7 @@ import { computeFrame, DEFAULT_EYE_COLOR } from '../core/frame.ts';
 import { mountCanvas, paintFrame, remountCanvas, type Surface } from '../core/paint.ts';
 import { renderSvg } from '../core/svg.ts';
 import { validateAvatar } from '../core/validate.ts';
-import type { AvatarDefinition, AvatarMood, AvatarState, BadgeKind, PoseLike } from '../core/types.ts';
+import type { AvatarDefinition, AvatarMood, AvatarState, BadgeKind, Material, PoseLike } from '../core/types.ts';
 import { derivePalette, type BotPalette } from './palettes.ts';
 import { BotScheduler } from './scheduler.ts';
 import { findShape, SHAPES, type ShapeId } from './shapes.ts';
@@ -31,6 +31,8 @@ export interface GrokBotOptions {
   size?: number;
   depth?: number;
   clay?: boolean;
+  /** 身体材质，优先于 clay。 */
+  material?: Material;
   state?: AvatarState;
   mood?: AvatarMood | 'auto' | null;
   orbit?: boolean;
@@ -56,6 +58,7 @@ export class GrokBot {
   private size: number;
   private depth: number;
   private clay: boolean;
+  private material: Material;
   private orbit: boolean;
   private badge: BadgeKind;
   private followPointer: boolean;
@@ -98,6 +101,7 @@ export class GrokBot {
     this.size = Math.max(24, options.size ?? 160);
     this.depth = options.depth ?? 6;
     this.clay = options.clay ?? true;
+    this.material = options.material ?? (options.clay === false ? 'flat' : 'clay');
     this.orbit = options.orbit ?? false;
     this.badge = options.badge ?? 'none';
     this.followPointer = options.followPointer ?? true;
@@ -338,6 +342,7 @@ export class GrokBot {
       eyeColor: this.eyeColorOverride ?? this.palette.eye ?? DEFAULT_EYE_COLOR,
       depth: this.depth,
       clay: this.clay,
+      material: this.material,
       size: px ?? this.size,
       time: this.time,
       stateAge: this.scheduler.stateAge,
@@ -414,6 +419,13 @@ export class GrokBot {
 
   setClay(clay: boolean): void {
     this.clay = clay;
+    if (this.material === (clay ? 'flat' : 'clay')) this.material = clay ? 'clay' : 'flat';
+    this.scheduleRender();
+  }
+
+  setMaterial(material: Material): void {
+    this.material = material;
+    this.clay = material !== 'flat';
     this.scheduleRender();
   }
 
@@ -509,6 +521,7 @@ const ATTRS = [
   'size',
   'depth',
   'clay',
+  'material',
   'orbit',
   'badge',
   'follow',
@@ -540,6 +553,7 @@ export class GrokBotElement extends HTMLElement {
         size: Number(this.getAttribute('size')) || 120,
         depth: this.hasAttribute('depth') ? Number(this.getAttribute('depth')) : 6,
         clay: this.getAttribute('clay') !== 'false',
+        material: (this.getAttribute('material') as Material | null) ?? undefined,
         orbit: this.hasAttribute('orbit') && this.getAttribute('orbit') !== 'false',
         badge: (this.getAttribute('badge') as BadgeKind) || 'none',
         followPointer: this.getAttribute('follow') !== 'false',
@@ -581,6 +595,9 @@ export class GrokBotElement extends HTMLElement {
         break;
       case 'clay':
         this.bot.setClay(newVal !== 'false');
+        break;
+      case 'material':
+        if (newVal === 'clay' || newVal === 'plush' || newVal === 'flat') this.bot.setMaterial(newVal);
         break;
       case 'orbit':
         this.bot.setOrbit(newVal !== null && newVal !== 'false');

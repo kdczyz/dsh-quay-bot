@@ -64,15 +64,25 @@
           })
           return avatarEnginePromise
         }
+        const resolveClientMaterial = (avatar) => {
+          if (!avatar) return 'plush'
+          const raw = typeof avatar.material === 'string' ? avatar.material.trim().toLowerCase() : ''
+          if (raw === 'plush' || raw === 'fluffy') return 'plush'
+          if (raw === 'clay') return 'clay'
+          if (raw === 'flat') return avatar.clay === true ? 'plush' : 'flat'
+          if (avatar.clay === false) return 'flat'
+          return 'plush'
+        }
         const avatarSvgCache = new Map()
         const renderAvatarSvgCached = (engine, avatar, px) => {
           if (!engine || !avatar) return ''
+          const mat = resolveClientMaterial(avatar)
           const key = JSON.stringify([
-            avatar.avatarId || 'mochi',
+            avatar.avatarId || 'shape-sphere',
             avatar.customJson || '',
-            avatar.color || '#ff8a1f',
+            avatar.color || '#ff6a1a',
             avatar.eyeColor || '',
-            avatar.clay !== false,
+            mat,
             Number(avatar.depth ?? 6),
             Number(avatar.yaw ?? 0),
             Number(avatar.pitch ?? 0),
@@ -103,13 +113,13 @@
           }, [snap.status])
           return snap
         }
-        const AVATAR_EYE_SWATCHES = ['#151515', '#1b1b1b', '#ffffff', '#0a7cff', '#e11d48']
+        const AVATAR_EYE_SWATCHES = ['#141622', '#1b1b1b', '#ffffff', '#0a7cff', '#e11d48']
         const defaultClientAvatar = (fallbackColor) => ({
-          avatarId: 'mochi',
+          avatarId: 'shape-sphere',
           customJson: '',
-          color: fallbackColor || '#ff8a1f',
-          eyeColor: '#1b1b1b',
-          material: 'flat',
+          color: fallbackColor || '#ff6a1a',
+          eyeColor: '#141622',
+          material: 'plush',
           clay: true,
           yaw: 0,
           pitch: 0,
@@ -122,14 +132,14 @@
           const items = (engine && engine.ALL_AVATARS) || []
           const pals = ((engine && engine.PALETTES) || []).filter(p => p && p.id !== 'obsidian' && p.id !== 'pearl')
           const pool = items.length > 1 ? items.filter(it => it.id !== prevId) : items
-          const item = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : { id: 'mochi' }
-          const pal = pals.length > 0 ? pals[Math.floor(Math.random() * pals.length)] : { base: '#ff6a1a', eye: '#151515' }
+          const item = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : { id: 'shape-sphere' }
+          const pal = pals.length > 0 ? pals[Math.floor(Math.random() * pals.length)] : { base: '#ff6a1a', eye: '#141622' }
           return {
             avatarId: item.id,
             customJson: '',
             color: pal.base,
-            eyeColor: pal.eye || '#151515',
-            material: 'flat',
+            eyeColor: pal.eye || '#141622',
+            material: 'plush',
             clay: true,
             yaw: 0,
             pitch: 0,

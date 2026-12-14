@@ -53,7 +53,7 @@ function assertAvatarShape(avatar) {
   assert.equal(typeof avatar.customJson, 'string')
   assert.match(avatar.color, /^#[0-9a-f]{6}$/)
   assert.match(avatar.eyeColor, /^#[0-9a-f]{6}$/)
-  assert.ok(avatar.material === 'flat' || avatar.material === 'fluffy')
+  assert.ok(avatar.material === 'clay' || avatar.material === 'plush' || avatar.material === 'flat')
   assert.equal(typeof avatar.clay, 'boolean')
   assert.equal(typeof avatar.yaw, 'number')
   assert.equal(typeof avatar.pitch, 'number')
@@ -158,10 +158,12 @@ const waitUntil = async (fn, timeoutMs = 1500) => {
 {
   const catalog = avatarCatalog()
   assert.equal(catalog.version, 1)
-  assert.equal(catalog.items.length, 19, 'must match public-bot 19-avatar catalog')
-  assert.equal(catalog.palettes.length, 12, 'must expose 12 clay palettes')
+  assert.equal(catalog.items.length, 7, 'must match Avatar Forge 7-avatar catalog')
+  assert.equal(catalog.defaultMaterial, 'plush', 'default material should be plush')
+  assert.deepEqual(catalog.materials, ['clay', 'plush', 'flat'])
+  assert.equal(catalog.palettes.length, 12, 'must expose 12 palettes')
   const ids = catalog.items.map(i => i.id)
-  for (const expected of ['mochi', 'neko', 'grok-pod', 'ghost', 'shape-circle', 'shape-star', 'shape-blob']) {
+  for (const expected of ['shape-sphere', 'shape-star', 'ghost', 'guardian', 'neko', 'orbiter', 'spark']) {
     assert.ok(ids.includes(expected), `catalog should include ${expected}`)
   }
 
@@ -186,7 +188,7 @@ const waitUntil = async (fn, timeoutMs = 1500) => {
     eyes: { x: 50, y: 50, spacing: 18, scale: 5 },
   })).ok, false)
 
-  // Bare shape alias normalization (`circle` -> `shape-circle`) & clamping
+  // Bare shape & legacy alias normalization (`circle` -> `shape-sphere`, `fluffy` -> `plush`) & clamping
   const norm = normalizeAvatar({
     avatarId: 'circle',
     color: '#F60',
@@ -200,16 +202,29 @@ const waitUntil = async (fn, timeoutMs = 1500) => {
     followPointer: false,
   }, { strict: true })
   assertAvatarShape(norm)
-  assert.equal(norm.avatarId, 'shape-circle')
+  assert.equal(norm.avatarId, 'shape-sphere')
   assert.equal(norm.color, '#ff6600')
-  assert.equal(norm.material, 'fluffy')
-  assert.equal(norm.clay, false)
+  assert.equal(norm.material, 'plush')
+  assert.equal(norm.clay, true)
   assert.equal(norm.yaw, 0.9)
   assert.equal(norm.pitch, -0.6)
   assert.equal(norm.orbit, true)
   assert.equal(norm.badge, true)
   assert.equal(norm.depth, 14)
   assert.equal(norm.followPointer, false)
+
+  // Flat & Clay material normalization
+  const normFlat = normalizeAvatar({ avatarId: 'neko', material: 'flat', clay: false }, { strict: true })
+  assert.equal(normFlat.material, 'flat')
+  assert.equal(normFlat.clay, false)
+  const normClay = normalizeAvatar({ avatarId: 'neko', material: 'clay' }, { strict: true })
+  assert.equal(normClay.material, 'clay')
+  assert.equal(normClay.clay, true)
+  // Legacy `{ material: 'flat', clay: true }` auto-upgrades to default plush
+  const normLegacy = normalizeAvatar({ avatarId: 'mochi', material: 'flat', clay: true })
+  assert.equal(normLegacy.avatarId, 'shape-sphere')
+  assert.equal(normLegacy.material, 'plush')
+  assert.equal(normLegacy.clay, true)
 
   // Randomizer avoids existing avatarIds
   const picked = []
@@ -258,7 +273,7 @@ try {
   assert.equal(catRes.status, 200)
   const catJson = JSON.parse(catRes.body.toString('utf8'))
   assert.equal(catJson.ok, true)
-  assert.equal(catJson.catalog.items.length, 19)
+  assert.equal(catJson.catalog.items.length, 7)
 
   const bundleRes = await runApiReq(api, { method: 'GET', url: '/botmode/api/avatar/bundle.js' })
   assert.equal(bundleRes.status, 200)
@@ -311,8 +326,8 @@ try {
   assert.equal(r3.bot.avatar.color, '#8b5cf6')
   assert.equal(r3.bot.color, '#8b5cf6')
   assert.equal(r3.bot.avatar.eyeColor, '#ffffff')
-  assert.equal(r3.bot.avatar.material, 'fluffy')
-  assert.equal(r3.bot.avatar.clay, false)
+  assert.equal(r3.bot.avatar.material, 'plush')
+  assert.equal(r3.bot.avatar.clay, true)
   assert.equal(r3.bot.avatar.yaw, 0.35)
   assert.equal(r3.bot.avatar.pitch, -0.2)
   assert.equal(r3.bot.avatar.orbit, true)

@@ -77,27 +77,81 @@
           }, [])
           const [query, setQuery] = useState('')
           const [railOpen, setRailOpen] = useState(true)
+          const [remoteOpen, setRemoteOpen] = useState(false)
+          const [chatViewTab, setChatViewTab] = useState('chat')
+          const detectHostTheme = () => {
+            try {
+              const html = document.documentElement
+              const body = document.body
+              const isDarkEl = (el) => {
+                if (!el) return false
+                const ds = el.getAttribute('data-ds-dark-theme')
+                if (ds !== null && ds !== 'false' && ds !== 'light' && ds !== '0') return true
+                const dt = (el.getAttribute('data-theme') || el.getAttribute('data-color-scheme') || '').toLowerCase()
+                if (dt === 'dark') return true
+                return Boolean(el.classList && el.classList.contains('dark'))
+              }
+              const isLightEl = (el) => {
+                if (!el) return false
+                const dt = (el.getAttribute('data-theme') || el.getAttribute('data-color-scheme') || '').toLowerCase()
+                if (dt === 'light') return true
+                return Boolean(el.classList && el.classList.contains('light'))
+              }
+              if (isDarkEl(body) || isDarkEl(html)) return 'dark'
+              if (isLightEl(body) || isLightEl(html)) return 'light'
+              const readLum = (el) => {
+                if (!el) return null
+                const m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/.exec(window.getComputedStyle(el).backgroundColor || '')
+                if (!m || (m[4] !== undefined && Number(m[4]) === 0)) return null
+                return Number(m[1]) * 0.299 + Number(m[2]) * 0.587 + Number(m[3]) * 0.114
+              }
+              const bodyLum = readLum(body)
+              if (bodyLum !== null) return bodyLum < 128 ? 'dark' : 'light'
+              const htmlLum = readLum(html)
+              if (htmlLum !== null) return htmlLum < 128 ? 'dark' : 'light'
+              if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark'
+            } catch (_err) { /* ignore */ }
+            return 'light'
+          }
+          const [bmTheme, setBmTheme] = useState(detectHostTheme)
+          useEffect(() => {
+            const sync = () => setBmTheme(detectHostTheme())
+            sync()
+            const obs = typeof window.MutationObserver === 'function'
+              ? new window.MutationObserver(sync)
+              : null
+            if (obs) {
+              const opts = { attributes: true, attributeFilter: ['class', 'style', 'data-ds-dark-theme', 'data-theme', 'data-color-scheme'] }
+              if (document.documentElement) obs.observe(document.documentElement, opts)
+              if (document.body) obs.observe(document.body, opts)
+            }
+            const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null
+            if (mq && typeof mq.addEventListener === 'function') mq.addEventListener('change', sync)
+            return () => {
+              if (obs) obs.disconnect()
+              if (mq && typeof mq.removeEventListener === 'function') mq.removeEventListener('change', sync)
+            }
+          }, [])
           const [paneCollapsed, setPaneCollapsed] = useState(() => {
-            try { return window.localStorage.getItem('botmode.paneCollapsed') === '1' } catch (_err) { return false }
+            try { return window.localStorage.getItem('botmode.paneCollapsed') !== '0' } catch (_err) { return true }
           })
-          // 三栏可拖拽宽度（参考 DSH 分栏）：左侧 Bot 列表 / 右侧屏幕与任务栏。
+          // 三栏可拖拽宽度：左侧 Bot 列表 / 右侧个人资料与电脑栏。
           const [paneWidth, setPaneWidth] = useState(() => {
-            try { const v = Number(window.localStorage.getItem('botmode.paneWidth')); return Number.isFinite(v) && v >= 200 ? v : 280 } catch (_err) { return 280 }
+            try { const v = Number(window.localStorage.getItem('botmode.paneWidth')); return Number.isFinite(v) && v >= 200 ? v : 256 } catch (_err) { return 256 }
           })
           const [railWidth, setRailWidth] = useState(() => {
-            try { const v = Number(window.localStorage.getItem('botmode.railWidth')); return Number.isFinite(v) && v >= 220 ? v : 300 } catch (_err) { return 300 }
+            try { const v = Number(window.localStorage.getItem('botmode.railWidth')); return Number.isFinite(v) && v >= 260 ? v : 328 } catch (_err) { return 328 }
           })
           const beginColumnResize = (which) => (event) => {
             if (event.button !== undefined && event.button !== 0) return
             event.preventDefault()
             const startX = event.clientX
             const startW = which === 'pane' ? paneWidth : railWidth
-            const minW = which === 'pane' ? 200 : 220
-            const maxW = which === 'pane' ? Math.min(560, Math.round(window.innerWidth * 0.5)) : Math.min(620, Math.round(window.innerWidth * 0.55))
+            const minW = which === 'pane' ? 210 : 260
+            const maxW = which === 'pane' ? Math.min(440, Math.round(window.innerWidth * 0.42)) : Math.min(480, Math.round(window.innerWidth * 0.46))
             try { event.currentTarget.setPointerCapture(event.pointerId) } catch (_e) { /* ignore */ }
             const onMove = (ev) => {
-              // 页面整体 zoom 1.1：换算回未缩放的 CSS px，拖拽才跟手。
-              const dx = (ev.clientX - startX) / 1.1
+              const dx = ev.clientX - startX
               const next = Math.max(minW, Math.min(maxW, which === 'pane' ? startW + dx : startW - dx))
               if (which === 'pane') setPaneWidth(next)
               else setRailWidth(next)
@@ -400,8 +454,9 @@
             : page.kind === 'bot'
               ? `bot:${page.refId}:${page.chatId || 'primary'}`
               : `${page.kind}:${page.refId}`
-          const openPage = (page) => {
+          const openPage = (page, opts = {}) => {
             setForm(null)
+            setChatViewTab('chat')
             if (page.kind === 'bot') void loadChats(page.refId)
             const key = tabKeyOf(page)
             const existing = tabs.find(tb => tabKeyOf(tb) === key)
@@ -412,6 +467,16 @@
               return existing.id
             }
             const id = `tab_${Date.now()}_${++tabSeqRef.current}`
+            // Messenger-style direct switching from left rail: replace the active primary conversation
+            // tab instead of piling up redundant browser tabs, while keeping screen/settings/child tabs intact.
+            if (opts.replacePrimary && (page.kind === 'bot' || page.kind === 'group') && (!page.chatId || page.chatId === 'primary')) {
+              const cur = tabs.find(tb => tb.id === activeTabId)
+              if (cur && (cur.kind === 'bot' || cur.kind === 'group') && (!cur.chatId || cur.chatId === 'primary')) {
+                setTabs(prev => prev.map(tb => tb.id === cur.id ? { ...page, id } : tb))
+                setActiveTabId(id)
+                return id
+              }
+            }
             setTabs(prev => prev.some(tb => tabKeyOf(tb) === key) ? prev : [...prev, { ...page, id }])
             setActiveTabId(id)
             return id
@@ -454,8 +519,8 @@
             }
             return t('pane.settings')
           }
-          const openBotEntry = (bot, chatId = 'primary') => openPage({ kind: 'bot', refId: bot.id, chatId })
-          const openGroupEntry = (group) => openPage({ kind: 'group', refId: group.id })
+          const openBotEntry = (bot, chatId = 'primary', opts = {}) => openPage({ kind: 'bot', refId: bot.id, chatId }, opts)
+          const openGroupEntry = (group, opts = {}) => openPage({ kind: 'group', refId: group.id }, opts)
           const openSettingsView = (moduleKey = 'soul', targetBotId = '') => openPage({ kind: 'settings', module: moduleKey, botId: targetBotId || (activeBot && activeBot.id) || '' })
           const createGroup = async (draft) => {
             const room = await hostCommand('room.save', { draft: {
@@ -559,65 +624,90 @@
               : visibleBots.map(bot => h('button', {
                 key: `rail-bot-${bot.id}`,
                 type: 'button',
-                className: 'bm-pane-rail-btn',
+                className: 'bm-pane-rail-btn bm-rail-avatar-tile',
                 title: bot.role ? `${bot.name} · ${bot.role}` : bot.name,
                 'aria-label': bot.name,
                 'data-active': Boolean(activeBot && activeBot.id === bot.id) || undefined,
-                onClick: () => openBotEntry(bot),
+                onClick: () => openBotEntry(bot, 'primary', { replacePrimary: true }),
               },
-                h(BotAvatarBadge, { bot, size: 'sm' }),
+                h(BotAvatarBadge, { bot, px: 34 }),
                 bot.running ? h('span', { className: 'bm-pane-rail-dot' }) : null)),
             visibleGroups.length > 0 ? h('span', { className: 'bm-pane-rail-sep' }) : null,
             visibleGroups.map(group => h('button', {
               key: `rail-group-${group.id}`,
               type: 'button',
-              className: 'bm-pane-rail-btn',
+              className: 'bm-pane-rail-btn bm-rail-avatar-tile',
               title: group.name,
               'aria-label': group.name,
               'data-active': Boolean(activeGroup && activeGroup.id === group.id) || undefined,
-              onClick: () => openGroupEntry(group),
+              onClick: () => openGroupEntry(group, { replacePrimary: true }),
             },
-              h('span', { className: 'bm-avatar bm-avatar-sm', style: { background: group.color || COLORS[3] } }, initialOf(group.name)),
+              h('span', { className: 'bm-avatar bm-rail-group-av', style: { background: group.color || COLORS[3] } }, initialOf(group.name)),
               group.needsYou ? h('span', { className: 'bm-pane-rail-dot' }) : null)))
           const paneRailFoot = h('div', { className: 'bm-pane-rail-foot' },
             h('button', {
               type: 'button',
-              className: 'bm-pane-rail-btn',
-              title: t('page.new'),
-              'aria-label': t('page.new'),
-              onClick: () => setForm({ mode: 'create' }),
-            }, h('svg', {
-              width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true,
-            }, h('path', {
-              d: 'M12 5v14M5 12h14', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round',
-            }))),
+              className: 'bm-pane-rail-btn bm-rail-tool-btn',
+              title: t('profile.newGroup'),
+              'aria-label': t('profile.newGroup'),
+              onClick: () => setForm({ mode: 'group' }),
+            }, h('svg', { width: 17, height: 17, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': true },
+              h('circle', { cx: 7.5, cy: 7.5, r: 2.6, stroke: 'currentColor', strokeWidth: '1.45' }),
+              h('path', { d: 'M3.2 15.2c.6-2.2 2.2-3.3 4.3-3.3s3.7 1.1 4.3 3.3', stroke: 'currentColor', strokeWidth: '1.45', strokeLinecap: 'round' }),
+              h('circle', { cx: 13.8, cy: 8.2, r: 2, stroke: 'currentColor', strokeWidth: '1.35' }),
+              h('path', { d: 'M13.8 12.2c1.5.2 2.6 1.1 3.1 2.8', stroke: 'currentColor', strokeWidth: '1.35', strokeLinecap: 'round' }))),
             h('button', {
               type: 'button',
-              className: 'bm-pane-rail-btn',
+              className: 'bm-pane-rail-btn bm-rail-tool-btn',
+              title: t('profile.toggleList'),
+              'aria-label': t('profile.toggleList'),
+              onClick: () => setPaneCollapsed(value => !value),
+            }, h(SidebarToggleIcon, { size: 17 })),
+            h('button', {
+              type: 'button',
+              className: 'bm-pane-rail-btn bm-rail-tool-btn',
+              title: t('remote.button'),
+              'aria-label': t('remote.button'),
+              onClick: () => setRemoteOpen(true),
+            }, h(RemoteIcon, { size: 17 })),
+            h('button', {
+              type: 'button',
+              className: 'bm-pane-rail-btn bm-rail-tool-btn',
+              'data-active': isSettingsView ? 'true' : undefined,
               title: t('pane.settings'),
               'aria-label': t('pane.settings'),
               onClick: () => openSettingsView('soul'),
             }, h(SettingsIcon, { kind: 'gear' })),
             h('button', {
               type: 'button',
-              className: 'bm-pane-rail-btn',
+              className: 'bm-pane-rail-btn bm-rail-tool-btn bm-rail-harness-btn',
               title: t('foot.back'),
               'aria-label': t('foot.back'),
               onClick: toHarness,
             }, h(PanelIcon, { size: 17 })))
           const brandHeader = h('div', { className: 'bm-ds-brand' },
             h('span', { className: 'bm-ds-brand-name' },
-              h('span', { className: 'bm-ds-brand-word' }, 'deepseek'),
-              h('span', { className: 'bm-ds-brand-tag' }, 'HARNESS')))
+              h('span', { className: 'bm-ds-brand-word' }, 'quay'),
+              h('span', { className: 'bm-ds-brand-tag' }, 'BOT')))
           const pane = h('aside', {
             className: 'bm-pane',
             'data-collapsed': paneCollapsed ? 'true' : undefined,
             style: paneCollapsed ? undefined : { width: `${Math.round(paneWidth)}px`, transition: 'none' },
           },
             paneCollapsed ? null : brandHeader,
-            h('div', { className: 'bm-pane-head' },
-              paneCollapsed ? null : h('span', { className: 'bm-pane-title' }, h(PanelIcon, { size: 16 }), t('pane.title')),
-              h('div', { className: 'bm-pane-actions' }, paneCollapseButton)),
+            paneCollapsed
+              ? h('div', { className: 'bm-pane-head bm-pane-head-rail' },
+                h('button', {
+                  type: 'button',
+                  className: 'bm-pane-rail-btn bm-rail-plus-btn',
+                  title: t('page.new'),
+                  'aria-label': t('page.new'),
+                  onClick: () => setForm({ mode: 'create' }),
+                }, h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true },
+                  h('path', { d: 'M12 5v14M5 12h14', stroke: 'currentColor', strokeWidth: 1.9, strokeLinecap: 'round' }))))
+              : h('div', { className: 'bm-pane-head' },
+                h('span', { className: 'bm-pane-title' }, h(PanelIcon, { size: 16 }), t('pane.title')),
+                h('div', { className: 'bm-pane-actions' }, paneCollapseButton)),
             paneCollapsed
               ? paneRail
               : h(React.Fragment, null,
@@ -711,31 +801,47 @@
             })
             : null
           const screenTab = activeTab && activeTab.kind === 'screen' ? activeTab : null
-          const tabBar = h('div', { className: 'bm-tabbar' },
-            h('div', { className: 'bm-tabbar-strip' },
-              tabs.map(tab => h('div', {
-                key: tab.id,
-                className: 'bm-tab',
-                'data-active': tab.id === activeTabId ? 'true' : undefined,
-                'data-kind': tab.kind,
-                role: 'tab',
-                title: tabTitleOf(tab),
-                onClick: () => { setActiveTabId(tab.id); setForm(null); setTabPickerOpen(false) },
-              },
-              tab.kind === 'screen' ? h('span', { className: 'bm-tab-ic', 'data-kind': 'screen' }) : null,
-              h('span', { className: 'bm-tab-label' }, tabTitleOf(tab)),
-              h('button', {
-                type: 'button', className: 'bm-tab-close', 'aria-label': 'close',
-                onClick: (e) => { e.stopPropagation(); closeTab(tab.id) },
-              }, '×'))),
-            h('div', { className: 'bm-tabbar-tail' },
-              h('button', { type: 'button', className: 'bm-tab-add', title: t('tabs.new'), onClick: () => setTabPickerOpen(v => !v) }, '+'),
-              tabPickerOpen
-                ? h('div', { className: 'bm-tab-picker' },
-                  bots.map(b => h('button', { key: `pick-b-${b.id}`, type: 'button', className: 'bm-tab-pick', onClick: () => { openPage({ kind: 'bot', refId: b.id }); setTabPickerOpen(false) } }, b.name)),
-                  groups.map(g => h('button', { key: `pick-g-${g.id}`, type: 'button', className: 'bm-tab-pick', onClick: () => { openPage({ kind: 'group', refId: g.id }); setTabPickerOpen(false) } }, g.name)),
-                  h('button', { type: 'button', className: 'bm-tab-pick', onClick: () => { openSettingsView('soul'); setTabPickerOpen(false) } }, t('pane.settings')))
-                : null)))
+          const activeSkillsCount = activeBot
+            ? ((Array.isArray(activeBot.discoveredSkills) && activeBot.discoveredSkills.length > 0
+              ? activeBot.discoveredSkills.filter(s => s.enabled !== false).length
+              : (activeBot.skills ? activeBot.skills.length : 0))
+              + ((mcpInfo && Array.isArray(mcpInfo.botServers)) ? mcpInfo.botServers.length : 0))
+            : 0
+          const activeMemoryLabel = (() => {
+            if (!memoryHub) return ''
+            const st = memoryHub.status || memoryHub.mode || ''
+            if (st === 'gateway' || st === 'ok' || memoryHub.healthy === true) return t('memory.modeGateway')
+            if (st === 'fallback' || st === 'local') return t('memory.modeFallbackShort')
+            return ''
+          })()
+          const showTabBar = tabs.length > 1 || Boolean(screenTab) || isSettingsView || Boolean(form)
+          const tabBar = showTabBar
+            ? h('div', { className: 'bm-tabbar' },
+              h('div', { className: 'bm-tabbar-strip' },
+                tabs.map(tab => h('div', {
+                  key: tab.id,
+                  className: 'bm-tab',
+                  'data-active': tab.id === activeTabId ? 'true' : undefined,
+                  'data-kind': tab.kind,
+                  role: 'tab',
+                  title: tabTitleOf(tab),
+                  onClick: () => { setActiveTabId(tab.id); setForm(null); setTabPickerOpen(false) },
+                },
+                tab.kind === 'screen' ? h('span', { className: 'bm-tab-ic', 'data-kind': 'screen' }) : null,
+                h('span', { className: 'bm-tab-label' }, tabTitleOf(tab)),
+                h('button', {
+                  type: 'button', className: 'bm-tab-close', 'aria-label': 'close',
+                  onClick: (e) => { e.stopPropagation(); closeTab(tab.id) },
+                }, '×')))),
+              h('div', { className: 'bm-tabbar-tail' },
+                h('button', { type: 'button', className: 'bm-tab-add', title: t('tabs.new'), onClick: () => setTabPickerOpen(v => !v) }, '+'),
+                tabPickerOpen
+                  ? h('div', { className: 'bm-tab-picker' },
+                    bots.map(b => h('button', { key: `pick-b-${b.id}`, type: 'button', className: 'bm-tab-pick', onClick: () => { openPage({ kind: 'bot', refId: b.id }); setTabPickerOpen(false) } }, b.name)),
+                    groups.map(g => h('button', { key: `pick-g-${g.id}`, type: 'button', className: 'bm-tab-pick', onClick: () => { openPage({ kind: 'group', refId: g.id }); setTabPickerOpen(false) } }, g.name)),
+                    h('button', { type: 'button', className: 'bm-tab-pick', onClick: () => { openSettingsView('soul'); setTabPickerOpen(false) } }, t('pane.settings')))
+                  : null))
+            : null
           const detail = screenTab
             ? h(ScreenTakeoverModal, {
               key: `screentab-${screenTab.id}`,
@@ -847,6 +953,8 @@
                     models,
                     onReloadModels: (force) => { void loadModels(force) },
                     detail: detailBody,
+                    viewTab: chatViewTab,
+                    onViewTabChange: setChatViewTab,
                     railOpen,
                     onToggleRail: () => setRailOpen(v => !v),
                     onActivity: botActivity(activeBot),
@@ -872,9 +980,18 @@
                         hostScreenSupported: Boolean(hostSnapshot.state && 'screenGateway' in hostSnapshot.state),
                         gatewayAvailable: screenGateway.available === true,
                         routines: routines.filter(routine => routine.botId === activeBot.id),
+                        sessionCount: activeRows.length,
+                        skillsCount: activeSkillsCount,
+                        memoryLabel: activeMemoryLabel,
                         onCommand: hostCommand,
                         onRefreshHost: () => { void refreshHost() },
-                        onOpenSystemSettings: () => openSettingsView('system'),
+                        onOpenSystemSettings: () => openSettingsView('system', activeBot.id),
+                        onOpenSettings: (mod) => openSettingsView(mod || 'soul', activeBot.id),
+                        onOpenRemote: () => setRemoteOpen(true),
+                        onOpenDetail: () => setChatViewTab(v => (v === 'detail' ? 'chat' : 'detail')),
+                        onCloseRail: () => setRailOpen(false),
+                        onNewChat: () => { void newChat(activeBot) },
+                        onEditBot: (b) => setForm({ mode: 'edit', bot: b }),
                         onOpenTakeover: (b) => openScreenTakeover(b, screenHelps.find(s => s.botId === b.id) || null),
                       }))
                     : null)
@@ -888,7 +1005,7 @@
                     }))
 
           const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || activeGroup || Boolean(activeBot) || !activeTab)
-          return h('div', { className: 'bm-page bm-page-split' },
+          return h('div', { className: 'bm-page bm-page-split', 'data-bm-theme': bmTheme },
             h('style', null, CSS + DS_THEME_CSS),
             pane,
             paneCollapsed ? null : h('div', {
@@ -902,6 +1019,7 @@
               className: 'bm-detail-col',
               style: fullBleedRight ? { padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' } : undefined,
             }, tabBar, hostNotice, detail),
+            remoteOpen ? h(RemoteDialog, { onClose: () => setRemoteOpen(false) }) : null,
             h(ScreenTakeoverModal, {
               modal: takeoverModal,
               screen: takeoverModal ? (screensMap[takeoverModal.botId] || null) : null,

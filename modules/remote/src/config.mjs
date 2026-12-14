@@ -44,6 +44,8 @@ export const DEFAULTS = Object.freeze({
     enabled: true,
     /** 严格零知识模式：开启后仅允许 E2EE 密文通道，拒绝明文 /__dsh/connect、?token= 与非加密业务请求 */
     strict: false,
+    /** 账号免密绑定票据签名密钥：与中转网关的 accountTicketSecret 相同才能验签（App 无需持有任何共享密钥） */
+    accountTicketSecret: '',
     relayKeyRotateHours: 24,
     sessionTtlHours: 12,
     handshakeTtlSeconds: 120,
@@ -133,6 +135,7 @@ function envOverrides(env) {
   put(['proxy', 'publicUrl'], env.DSH_REMOTE_PUBLIC_URL)
   put(['e2e', 'enabled'], env.DSH_REMOTE_E2E, (v) => v !== '0' && v !== 'false')
   put(['e2e', 'strict'], env.DSH_REMOTE_E2E_STRICT, (v) => v === '1' || v === 'true')
+  put(['e2e', 'accountTicketSecret'], env.DSH_REMOTE_ACCOUNT_TICKET_SECRET)
   put(['proxy', 'legacyToken'], env.DSH_REMOTE_LEGACY_TOKEN, (v) => v === '1' || v === 'true')
   put(['proxy', 'appBridge'], env.DSH_REMOTE_APP_BRIDGE, (v) => v !== '0' && v !== 'false')
   put(['proxy', 'connectPassword'], env.DSH_REMOTE_CONNECT_PASSWORD)

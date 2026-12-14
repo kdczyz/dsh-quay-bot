@@ -10,7 +10,7 @@
  * 上游会话 cookie 全部只在浏览器↔relay 的加密通道内，或以 fragment（#k=）形式从不离开浏览器。
  */
 import http from 'node:http'
-import { createHash } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -97,6 +97,37 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
   const plainSessions = new Map()
   const sessions_ttl = config.e2e.sessionTtlHours * 3_600_000
   const credStore = credentials ?? new CredentialStore({ stateDir: config.stateDir, logger })
+
+  // ── 账号免密绑定：验证中转网关签发的短期票据（App 不持有任何共享密钥） ──
+  // 票据 = base64url(payload).base64url(HMAC-SHA256(accountTicketKey, "dsh-account-ticket-v1"|payloadB64))
+  // payload = "email|hostId|expMs|nonce"；bindKey = SHA256(ticket ASCII)，两端一致。
+  const accountTicketSecret = String(config.e2e?.accountTicketSecret || '').trim()
+  const accountTicketKey = accountTicketSecret
+    ? createHmac('sha256', accountTicketSecret).update('dsh-account-ticket-v1').digest()
+    : null
+  function verifyAccountTicket(ticket) {
+    if (!accountTicketKey || typeof ticket !== 'string') return null
+    const parts = ticket.split('.')
+    if (parts.length !== 2) return null
+    const [payloadB64, sig] = parts
+    const expected = createHmac('sha256', accountTicketKey).update(payloadB64).digest('base64url')
+    const a = Buffer.from(sig)
+    const b = Buffer.from(expected)
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null
+    let email = ''
+    let hostId = ''
+    let exp = 0
+    let nonce = ''
+    try {
+      const bits = Buffer.from(payloadB64, 'base64url').toString('utf8').split('|')
+      email = bits[0] || ''
+      hostId = String(bits[1] || '').toLowerCase()
+      exp = Number(bits[2])
+      nonce = bits[3] || ''
+    } catch { return null }
+    if (!email.includes('@') || !hostId || !nonce || !Number.isFinite(exp) || exp < Date.now()) return null
+    return { email, hostId }
+  }
   // 密码防爆破冷却器：连续错误 >= 3 次后每次冷却 30s（覆盖零知识 /__dsh/bind 与兼容 /__dsh/connect）
   const passwordCooldownMs = Number(config.proxy?.passwordCooldownMs ?? 30_000)
   const passwordMaxFailures = Number(config.proxy?.passwordMaxFailures ?? 3)
@@ -357,6 +388,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     const challenge = sessions.issueChallenge(identity, { tunnelId })
     const pwEnabled = Boolean(password.enabled())
     const authModes = pwEnabled ? ['credential', 'psk', 'password'] : ['credential', 'psk']
+    if (accountTicketSecret) authModes.push('account')
     sendJson(
       res,
       200,
@@ -391,7 +423,9 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       return deny(res, 403, 'e2e_v2_required')
     }
     const { kid, cpk, nonce, proof } = body
-    const authMode = body.auth === 'password' ? 'password' : 'psk'
+    const authMode = body.auth === 'password' ? 'password'
+      : body.auth === 'account' ? 'account'
+        : 'psk'
     if (typeof kid !== 'string' || typeof cpk !== 'string' || typeof nonce !== 'string' || typeof proof !== 'string') {
       return sendJson(res, 400, { error: 'bad_request' })
     }
@@ -447,6 +481,34 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         proof: proofBuffer,
       })
       matchedPskKid = 'password'
+    } else if (authMode === 'account') {
+      if (protoVersion < PROTO_VERSION_V2) {
+        stats.rejected += 1
+        return deny(res, 400, 'account_auth_requires_v2')
+      }
+      const ticket = typeof body.ticket === 'string' ? body.ticket : ''
+      const claim = verifyAccountTicket(ticket)
+      if (!claim) {
+        stats.rejected += 1
+        return deny(res, 401, 'invalid_account_ticket')
+      }
+      // 票据必须绑定本机 hostId，防止拿 A 设备的票据连 B 设备
+      if (claim.hostId !== String(expectedTunnelId || '').toLowerCase()) {
+        stats.rejected += 1
+        return deny(res, 403, 'account_ticket_host_mismatch')
+      }
+      // bindKey = SHA256(ticket ASCII)，与 App 端一致
+      const bindKey = createHash('sha256').update(ticket, 'utf8').digest()
+      verified = verifyBindProof(bindKey, {
+        kid,
+        spk: identity.spki,
+        cpk,
+        nonce: challenge.nonce,
+        tunnelId: effectiveTunnelId,
+        auth: 'account',
+        proof: proofBuffer,
+      })
+      matchedPskKid = `account:${claim.email}`
     } else {
       for (const candidate of keys.candidates()) {
         if (verifyBindProof(candidate.psk, {
@@ -486,9 +548,9 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       return deny(res, 401, 'bad_proof')
     }
 
-    // 零知识密码认证：成功即清零失败计数，并确保上游会话为最新 launch token
-    if (authMode === 'password') {
-      clearPasswordFailures(req)
+    // 零知识密码 / 账号票据认证：成功即清零失败计数，并确保上游会话为最新 launch token
+    if (authMode === 'password' || authMode === 'account') {
+      if (authMode === 'password') clearPasswordFailures(req)
       try {
         await upstream.ensure({ force: true })
       } catch (error) {

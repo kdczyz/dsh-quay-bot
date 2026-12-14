@@ -36,6 +36,7 @@ export const PASSWORD_KDF_ITERATIONS = 100_000
 const BIND_CONTEXT = 'dsh-remote/v1/bind'
 const BIND_CONTEXT_V2 = 'dsh-remote/v2/bind'
 const BIND_CONTEXT_V2_PW = 'dsh-remote/v2/bind-pw'
+const BIND_CONTEXT_V2_ACCOUNT = 'dsh-remote/v2/bind-account'
 const AUTH_CONTEXT_V3 = 'dsh-remote/v3/auth'
 const KEY_INFO_PREFIX = 'dsh-remote/v1/keys'
 const KEY_INFO_PREFIX_V2 = 'dsh-remote/v2/keys'
@@ -174,7 +175,9 @@ export function bindProof(psk, { kid, spk, cpk, nonce, tunnelId = null, auth = '
   const hasTunnel = typeof tunnelId === 'string' && tunnelId.length > 0
   const h = createHmac('sha256', normalizePsk(psk))
   if (hasTunnel) {
-    const context = auth === 'password' ? BIND_CONTEXT_V2_PW : BIND_CONTEXT_V2
+    const context = auth === 'password'
+      ? BIND_CONTEXT_V2_PW
+      : auth === 'account' ? BIND_CONTEXT_V2_ACCOUNT : BIND_CONTEXT_V2
     return h
       .update(context)
       .update('\0')

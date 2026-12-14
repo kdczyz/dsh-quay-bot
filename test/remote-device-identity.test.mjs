@@ -38,9 +38,16 @@ test('hub-device-key 优先，缺失时迁移旧 device-id.json，非法值重�
 })
 
 test('设备标签取真实主机名：macOS GUI 没有 HOSTNAME 时不再落成「DSH 本机」', () => {
-  assert.equal(resolveDeviceLabel({ envName: '', hostname: 'Mac.local' }), 'Mac')
-  assert.equal(resolveDeviceLabel({ envName: 'WIN-DESK', hostname: 'ignored.local' }), 'WIN-DESK')
-  assert.equal(resolveDeviceLabel({ envName: '', hostname: '', platform: 'darwin' }), 'darwin 主机')
-  assert.notEqual(resolveDeviceLabel({ envName: '', hostname: '', platform: 'darwin' }), 'DSH 本机')
-  assert.equal(resolveDeviceLabel({ envName: '', hostname: 'x'.repeat(80) }).length, 40)
+  // macOS 的 hostname 常见形态是 Mac.lan / Mac.local，两种后缀都要剥掉
+  assert.equal(resolveDeviceLabel({ hostname: 'Mac.local' }), 'Mac')
+  assert.equal(resolveDeviceLabel({ hostname: 'Mac.lan' }), 'Mac')
+  assert.equal(resolveDeviceLabel({ hostname: 'studio.home' }), 'studio')
+  // ComputerName（macOS 系统里的「电脑名称」）优先于 hostname
+  assert.equal(resolveDeviceLabel({ computerName: '1412的MacBook Air', hostname: 'Mac.lan' }), '1412的MacBook Air')
+  // 环境变量仍然最优先（Windows / 服务场景）
+  assert.equal(resolveDeviceLabel({ envName: 'WIN-DESK', computerName: 'ignored', hostname: 'ignored.local' }), 'WIN-DESK')
+  // 什么都没有时按平台兜底，但绝不等于旧的「DSH 本机」
+  assert.equal(resolveDeviceLabel({ platform: 'darwin' }), 'darwin 主机')
+  assert.notEqual(resolveDeviceLabel({ platform: 'darwin' }), 'DSH 本机')
+  assert.equal(resolveDeviceLabel({ hostname: 'x'.repeat(80) }).length, 40)
 })

@@ -345,13 +345,21 @@ export function pickDeviceKey({ existing = '', legacy = '' } = {}) {
 }
 
 /**
- * 设备显示名：优先环境变量，其次真实主机名（去掉 .local），最后按平台兜底。
+ * 设备显示名：优先环境变量，其次系统「计算机名」（macOS 的 ComputerName 比 hostname 更像人话），
+ * 再退到主机名；统一去掉 .local / .lan / .home 这类本地域后缀，最后按平台兜底。
  * Electron GUI 进程通常没有 COMPUTERNAME/HOSTNAME，旧实现因此把每台 macOS 都登记成「DSH 本机」。
  */
-export function resolveDeviceLabel({ envName = '', hostname = '', platform = 'unknown' } = {}) {
-  const fromEnv = String(envName ?? '').trim()
-  const fromHost = String(hostname ?? '').trim().replace(/\.local$/iu, '').trim()
-  const name = fromEnv || fromHost
+const LOCAL_HOST_SUFFIX_RE = /\.(?:local|lan|home|localdomain|internal|arpa)$/iu
+
+export function resolveDeviceLabel({ envName = '', computerName = '', hostname = '', platform = 'unknown' } = {}) {
+  const clean = (value) => {
+    let name = String(value ?? '').trim()
+    for (let i = 0; i < 3 && LOCAL_HOST_SUFFIX_RE.test(name); i += 1) {
+      name = name.replace(LOCAL_HOST_SUFFIX_RE, '').trim()
+    }
+    return name
+  }
+  const name = [envName, computerName, hostname].map(clean).find((item) => item !== '')
   return name ? name.slice(0, 40) : `${platform} 主机`
 }
 
@@ -840,12 +848,20 @@ export class RemoteGateway {
     return picked.key
   }
 
-  /** 设备显示名：Electron GUI 进程通常没有 COMPUTERNAME/HOSTNAME，兜底成「DSH 本机」会让用户认不出自己的机器。 */
-  #deviceLabel() {
+  /** 设备显示名：macOS 取 ComputerName（更像人话），其余平台取主机名；绝不再兜底成「DSH 本机」。 */
+  async #deviceLabel() {
     let hostname = ''
     try { hostname = String(osHostname() || '') } catch { hostname = '' }
+    let computerName = ''
+    if (process.platform === 'darwin') {
+      try {
+        const { stdout } = await execFileAsync('scutil', ['--get', 'ComputerName'], { timeout: 1500 })
+        computerName = String(stdout ?? '').trim()
+      } catch { computerName = '' }
+    }
     return resolveDeviceLabel({
       envName: process.env.COMPUTERNAME || process.env.HOSTNAME || '',
+      computerName,
       hostname,
       platform: process.platform,
     })
@@ -903,7 +919,7 @@ export class RemoteGateway {
           password: cleanPassword,
           registerDevice: true,
           deviceKey,
-          deviceLabel: this.#deviceLabel(),
+          deviceLabel: await this.#deviceLabel(),
         }),
         signal: loginController.signal,
       })

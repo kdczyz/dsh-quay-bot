@@ -123,7 +123,7 @@ const sessionCwdOf = (agent) => {
  * - 拿到 upgrade 请求后手写 WS 握手，随后 socket 双向 pipe，插件不解析帧、零拷贝转发；
  * - 上游不可达时回 502，不半开悬挂。
  */
-async function handleScreenWsUpgrade({ req, socket, head, screen, connection, logger }) {
+async function handleScreenWsUpgrade({ req, socket, head, screen, connection, peer, logger }) {
   const refuse = (status, text) => {
     try {
       socket.write(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
@@ -131,9 +131,15 @@ async function handleScreenWsUpgrade({ req, socket, head, screen, connection, lo
     } catch { /* socket already gone */ }
   }
   try {
-    // 1) 同一道浏览器鉴权（requestRejection 同时接受 HTTP 与 upgrade 请求头）
-    if (connection && typeof connection.requestRejection === 'function') {
-      const rejection = connection.requestRejection(req)
+    // 1) 同一道浏览器鉴权：DSH 0.3+ 由 WebServer 准入并传入 Peer；
+    //    旧版或直接调用时回退到 connection 的 requestRejection / admit。
+    if (peer === undefined && connection) {
+      let rejection
+      if (typeof connection.requestRejection === 'function') rejection = connection.requestRejection(req)
+      else if (typeof connection.admit === 'function') {
+        const admission = connection.admit(req)
+        rejection = admission && typeof admission === 'object' ? admission.rejection : undefined
+      }
       if (rejection !== undefined) { refuse(rejection === 401 ? 401 : 403, rejection === 401 ? 'Unauthorized' : 'Forbidden'); return }
     }
     if (!screen) { refuse(503, 'Service Unavailable'); return }
@@ -2191,7 +2197,7 @@ export function apply(ctx) {
     scope.effect(() => scope.webServer.register({
       kind: 'prefix',
       path: PREFIX.replace(/\/$/, ''),
-      handler: (req, res) => api.handle(req, res),
+      handler: (req, res, peer) => api.handle(req, res, peer),
     }), 'botmode: api route')
 
     // BotScreen 虚拟屏 WebSocket 双向流代理（画面下行 + 键鼠上行同一条连接）。
@@ -2199,8 +2205,8 @@ export function apply(ctx) {
     // 避免 HTTP 流多层转发的额外往返，输入与画面共用一条连接显著提升跟手度。
     scope.effect(() => scope.webServer.registerUpgrade({
       path: '/botmode/api/screen/ws',
-      handler: (req, socket, head) => {
-        handleScreenWsUpgrade({ req, socket, head, screen, connection: scope.connection || ctx.get('connection'), logger })
+      handler: (req, socket, head, peer) => {
+        handleScreenWsUpgrade({ req, socket, head, screen, connection: scope.connection || ctx.get('connection'), peer, logger })
       },
     }), 'botmode: screen ws upgrade route')
   })

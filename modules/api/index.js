@@ -335,7 +335,7 @@ export class BotApi {
     return this.#screenSnapshot
   }
 
-  async handle(req, res) {
+  async handle(req, res, peer) {
     const url = new URL(req.url ?? '/', 'http://localhost')
     if (url.pathname.startsWith(PREFIX)) {
       const earlyRoute = url.pathname.slice(PREFIX.length)
@@ -365,15 +365,24 @@ export class BotApi {
       }
     }
 
-    const connection = this.ctx.get('connection')
-    if (!connection || typeof connection.requestRejection !== 'function') {
-      sendJson(res, 503, { ok: false, error: 'connection auth fence unavailable' })
-      return
-    }
-    const rejection = connection.requestRejection(req)
-    if (rejection !== undefined) {
-      sendJson(res, rejection, { ok: false, error: rejection === 401 ? 'sign-in required' : 'request refused' })
-      return
+    // DSH 0.3+ WebServer admits routes by default and passes the admitted Peer.
+    // Older DSH releases (and direct callers without a Peer) use the connection fence.
+    if (peer === undefined) {
+      const connection = this.ctx.get('connection')
+      let rejection
+      if (connection && typeof connection.requestRejection === 'function') {
+        rejection = connection.requestRejection(req)
+      } else if (connection && typeof connection.admit === 'function') {
+        const admission = connection.admit(req)
+        rejection = admission && typeof admission === 'object' ? admission.rejection : undefined
+      } else {
+        sendJson(res, 503, { ok: false, error: 'connection auth fence unavailable' })
+        return
+      }
+      if (rejection !== undefined) {
+        sendJson(res, rejection, { ok: false, error: rejection === 401 ? 'sign-in required' : 'request refused' })
+        return
+      }
     }
     void this.remote?.recordUpstreamHintFromRequest?.(req)
     if (!url.pathname.startsWith(PREFIX)) {

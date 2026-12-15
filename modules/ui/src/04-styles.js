@@ -296,6 +296,10 @@
       .bm-grow:hover { background: var(--dsw-alias-interactive-bg-hover); }
       .bm-grow[data-active='true'] { background: var(--dsw-alias-interactive-bg-hover); }
       .bm-avatar-sm { width: 22px; height: 22px; border-radius: 7px; font-size: 10px; }
+      .bm-group-avatar { position: relative; display: inline-block; flex: none; vertical-align: middle; }
+      .bm-group-avatar-item { position: absolute; display: block; line-height: 0; overflow: hidden; box-sizing: border-box;
+        background: transparent; }
+      .bm-group-avatar-item-av { border-radius: inherit !important; }
       .bm-avatar-lg { width: 40px; height: 40px; border-radius: 13px; font-size: 16px; }
       .bm-grow-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
       .bm-grow-name { font-size: 12px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

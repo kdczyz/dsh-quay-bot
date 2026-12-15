@@ -79,9 +79,67 @@
 
           return h('span', {
             className: `${baseCls} ${props.className || ''}`.trim(),
-            style: { background: color },
+            style: { width: `${px}px`, height: `${px}px`, background: color },
             title: label,
           }, initialOf(label))
+        }
+
+        function GroupAvatar(props) {
+          const group = props.group || {}
+          const bots = Array.isArray(props.bots) ? props.bots : []
+          const px = Number(props.px) > 0 ? Number(props.px) : 30
+          const memberIds = Array.isArray(group.members)
+            ? group.members
+            : (Array.isArray(group.memberIds) ? group.memberIds : [])
+          const byId = new Map(bots.map(bot => [bot.id, bot]))
+          const members = []
+          for (const id of memberIds) {
+            const bot = byId.get(id)
+            if (!bot || members.some(member => member.id === bot.id)) continue
+            members.push(bot)
+            if (members.length === 4) break
+          }
+          if (members.length === 0) {
+            return h('span', {
+              className: `bm-avatar bm-avatar-sm ${props.className || ''}`.trim(),
+              style: { width: `${px}px`, height: `${px}px`, background: group.color || COLORS[3] },
+              title: group.name || '',
+            }, initialOf(group.name))
+          }
+          const count = members.length
+          const childPx = Math.max(14, Math.round(px * (count === 2 ? 0.62 : 0.56)))
+          const radius = Math.max(4, Math.round(childPx * 0.32))
+          const slotOf = (index) => {
+            if (count === 1) return { left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }
+            if (count === 2) return index === 0 ? { left: 0, top: 0 } : { right: 0, bottom: 0 }
+            if (count === 3) return [
+              { left: 0, top: 0 },
+              { right: 0, top: 0 },
+              { left: '50%', bottom: 0, transform: 'translateX(-50%)' },
+            ][index]
+            return [
+              { left: 0, top: 0 },
+              { right: 0, top: 0 },
+              { left: 0, bottom: 0 },
+              { right: 0, bottom: 0 },
+            ][index]
+          }
+          return h('span', {
+            className: `bm-group-avatar ${props.className || ''}`.trim(),
+            style: { width: `${px}px`, height: `${px}px` },
+            title: members.map(bot => bot.name).join(' · '),
+            'data-count': count,
+          }, members.map((bot, index) => h('span', {
+            key: bot.id,
+            className: 'bm-group-avatar-item',
+            style: {
+              ...slotOf(index),
+              width: `${childPx}px`,
+              height: `${childPx}px`,
+              borderRadius: `${radius}px`,
+              zIndex: index + 1,
+            },
+          }, h(BotAvatarBadge, { bot, px: childPx, size: childPx >= 20 ? 'sm' : 'xs', className: 'bm-group-avatar-item-av' }))))
         }
 
         function BotAvatarEditor(props) {

@@ -2300,6 +2300,10 @@ window.__ModuleLoader__.load({
       .bm-grow:hover { background: var(--dsw-alias-interactive-bg-hover); }
       .bm-grow[data-active='true'] { background: var(--dsw-alias-interactive-bg-hover); }
       .bm-avatar-sm { width: 22px; height: 22px; border-radius: 7px; font-size: 10px; }
+      .bm-group-avatar { position: relative; display: inline-block; flex: none; vertical-align: middle; }
+      .bm-group-avatar-item { position: absolute; display: block; line-height: 0; overflow: hidden; box-sizing: border-box;
+        background: transparent; }
+      .bm-group-avatar-item-av { border-radius: inherit !important; }
       .bm-avatar-lg { width: 40px; height: 40px; border-radius: 13px; font-size: 16px; }
       .bm-grow-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
       .bm-grow-name { font-size: 12px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -4913,9 +4917,67 @@ const DS_THEME_CSS = `
 
           return h('span', {
             className: `${baseCls} ${props.className || ''}`.trim(),
-            style: { background: color },
+            style: { width: `${px}px`, height: `${px}px`, background: color },
             title: label,
           }, initialOf(label))
+        }
+
+        function GroupAvatar(props) {
+          const group = props.group || {}
+          const bots = Array.isArray(props.bots) ? props.bots : []
+          const px = Number(props.px) > 0 ? Number(props.px) : 30
+          const memberIds = Array.isArray(group.members)
+            ? group.members
+            : (Array.isArray(group.memberIds) ? group.memberIds : [])
+          const byId = new Map(bots.map(bot => [bot.id, bot]))
+          const members = []
+          for (const id of memberIds) {
+            const bot = byId.get(id)
+            if (!bot || members.some(member => member.id === bot.id)) continue
+            members.push(bot)
+            if (members.length === 4) break
+          }
+          if (members.length === 0) {
+            return h('span', {
+              className: `bm-avatar bm-avatar-sm ${props.className || ''}`.trim(),
+              style: { width: `${px}px`, height: `${px}px`, background: group.color || COLORS[3] },
+              title: group.name || '',
+            }, initialOf(group.name))
+          }
+          const count = members.length
+          const childPx = Math.max(14, Math.round(px * (count === 2 ? 0.62 : 0.56)))
+          const radius = Math.max(4, Math.round(childPx * 0.32))
+          const slotOf = (index) => {
+            if (count === 1) return { left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }
+            if (count === 2) return index === 0 ? { left: 0, top: 0 } : { right: 0, bottom: 0 }
+            if (count === 3) return [
+              { left: 0, top: 0 },
+              { right: 0, top: 0 },
+              { left: '50%', bottom: 0, transform: 'translateX(-50%)' },
+            ][index]
+            return [
+              { left: 0, top: 0 },
+              { right: 0, top: 0 },
+              { left: 0, bottom: 0 },
+              { right: 0, bottom: 0 },
+            ][index]
+          }
+          return h('span', {
+            className: `bm-group-avatar ${props.className || ''}`.trim(),
+            style: { width: `${px}px`, height: `${px}px` },
+            title: members.map(bot => bot.name).join(' · '),
+            'data-count': count,
+          }, members.map((bot, index) => h('span', {
+            key: bot.id,
+            className: 'bm-group-avatar-item',
+            style: {
+              ...slotOf(index),
+              width: `${childPx}px`,
+              height: `${childPx}px`,
+              borderRadius: `${radius}px`,
+              zIndex: index + 1,
+            },
+          }, h(BotAvatarBadge, { bot, px: childPx, size: childPx >= 20 ? 'sm' : 'xs', className: 'bm-group-avatar-item-av' }))))
         }
 
         function BotAvatarEditor(props) {
@@ -8691,7 +8753,7 @@ const DS_THEME_CSS = `
 
           return h('div', { className: 'bm-chat' },
             h('header', { className: 'bm-chat-head' },
-              h('span', { className: 'bm-avatar bm-avatar-sm', style: { background: group.color || COLORS[3] } }, initialOf(group.name)),
+              h(GroupAvatar, { group, bots: props.bots, px: 30 }),
               h('div', { className: 'bm-chat-title' },
                 h('span', { className: 'bm-name' }, group.name),
                 h('span', { className: 'bm-role' },
@@ -14542,7 +14604,7 @@ const DS_THEME_CSS = `
               key: group.id, type: 'button', className: 'bm-frow', 'data-active': active,
               onClick: () => openGroupEntry(group),
             },
-              h('span', { className: 'bm-avatar bm-avatar-sm', style: { background: group.color || COLORS[3] } }, initialOf(group.name)),
+              h(GroupAvatar, { group, bots, px: 30 }),
               h('span', { className: 'bm-frow-text' },
                 h('span', { className: 'bm-frow-top' },
                   h('span', { className: 'bm-frow-name' }, group.name),
@@ -14593,7 +14655,7 @@ const DS_THEME_CSS = `
               'data-active': Boolean(activeGroup && activeGroup.id === group.id) || undefined,
               onClick: () => openGroupEntry(group, { replacePrimary: true }),
             },
-              h('span', { className: 'bm-avatar bm-rail-group-av', style: { background: group.color || COLORS[3] } }, initialOf(group.name)),
+              h(GroupAvatar, { group, bots, px: 34 }),
               group.needsYou ? h('span', { className: 'bm-pane-rail-dot' }) : null)))
           const paneRailFoot = h('div', { className: 'bm-pane-rail-foot' },
             h('button', {

@@ -558,7 +558,7 @@
 
           return h('div', { className: 'bm-chat' },
             h('header', { className: 'bm-chat-head' },
-              h('span', { className: 'bm-avatar bm-avatar-sm', style: { background: group.color || COLORS[3] } }, initialOf(group.name)),
+              h(GroupAvatar, { group, bots: props.bots, px: 30 }),
               h('div', { className: 'bm-chat-title' },
                 h('span', { className: 'bm-name' }, group.name),
                 h('span', { className: 'bm-role' },

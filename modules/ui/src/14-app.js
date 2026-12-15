@@ -591,7 +591,7 @@
               key: group.id, type: 'button', className: 'bm-frow', 'data-active': active,
               onClick: () => openGroupEntry(group),
             },
-              h('span', { className: 'bm-avatar bm-avatar-sm', style: { background: group.color || COLORS[3] } }, initialOf(group.name)),
+              h(GroupAvatar, { group, bots, px: 30 }),
               h('span', { className: 'bm-frow-text' },
                 h('span', { className: 'bm-frow-top' },
                   h('span', { className: 'bm-frow-name' }, group.name),
@@ -642,7 +642,7 @@
               'data-active': Boolean(activeGroup && activeGroup.id === group.id) || undefined,
               onClick: () => openGroupEntry(group, { replacePrimary: true }),
             },
-              h('span', { className: 'bm-avatar bm-rail-group-av', style: { background: group.color || COLORS[3] } }, initialOf(group.name)),
+              h(GroupAvatar, { group, bots, px: 34 }),
               group.needsYou ? h('span', { className: 'bm-pane-rail-dot' }) : null)))
           const paneRailFoot = h('div', { className: 'bm-pane-rail-foot' },
             h('button', {

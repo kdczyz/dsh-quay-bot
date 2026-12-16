@@ -256,7 +256,7 @@
           const t = useT()
           const {
             bot, screen, screenGateway, systemInfo, gatewayAvailable, routines,
-            onCommand, onOpenTakeover, onRefreshHost, onOpenSystemSettings,
+            onCommand, onOpenTakeover, onOpenTerminal, onRefreshHost, onOpenSystemSettings,
             onOpenSettings, onOpenRemote, onOpenDetail, onCloseRail, onNewChat, onEditBot,
             sessionCount = 1, skillsCount = 0, memoryLabel = '',
           } = props
@@ -274,6 +274,8 @@
           const [setupNotice, setSetupNotice] = useState('')
           const [headMenuOpen, setHeadMenuOpen] = useState(false)
           const [compMenuOpen, setCompMenuOpen] = useState(false)
+          const [termRunning, setTermRunning] = useState(false)
+          const [termBusy, setTermBusy] = useState(false)
           const fileInputRef = useRef(null)
           const headMenuRef = useRef(null)
           const compMenuRef = useRef(null)
@@ -355,6 +357,40 @@
           }
 
           const screenRev = `${(screen && screen.epoch) || 0}_${Math.floor((screen && screen.last_agent_call) || 0)}_${shotTick}`
+
+          // 终端状态轮询（轻量）：跟随 Bot 切换刷新。
+          const refreshTerminalStatus = useCallback(async () => {
+            if (!bot || !onCommand) return
+            try {
+              const res = await fetch(botmodeApi(`terminal/status?botId=${encodeURIComponent(bot.id)}`), { credentials: 'include', cache: 'no-store' })
+              const data = await res.json()
+              if (data && data.ok) setTermRunning(Boolean(data.running))
+            } catch (_e) { /* ignore */ }
+          }, [bot && bot.id, onCommand])
+          useEffect(() => {
+            setTermRunning(false)
+            void refreshTerminalStatus()
+            const timer = window.setInterval(() => { void refreshTerminalStatus() }, 4000)
+            return () => window.clearInterval(timer)
+          }, [refreshTerminalStatus])
+
+          const toggleTerminal = async () => {
+            if (termBusy) return
+            setTermBusy(true)
+            setErr('')
+            try {
+              if (termRunning) {
+                await onCommand('terminal.stop', { botId: bot.id })
+                setTermRunning(false)
+              } else {
+                await onCommand('terminal.start', { botId: bot.id })
+                setTermRunning(true)
+                if (onOpenTerminal) onOpenTerminal(bot)
+              }
+            } catch (e) {
+              setErr(e && e.message ? e.message : String(e))
+            } finally { setTermBusy(false) }
+          }
 
           const refreshFiles = async () => {
             if (!bot) return
@@ -600,7 +636,8 @@
                         : null)
                     : null),
 
-                /* Clean screen preview thumbnail */
+                /* Screen preview thumbnail — kept as-is (backdrop color unchanged).
+                   Clicking it now opens the workspace terminal instead of screen takeover. */
                 h('div', {
                   className: 'bm-screen-card bm-prof-screen-card',
                   'data-state': isRunning ? screenState : 'STOPPED',
@@ -627,17 +664,25 @@
                     : null,
                   h('span', { className: 'bm-prof-screen-hover' }, t('screen.takeover'))),
 
-                /* Full-width action bar directly under preview (reference match) */
-                h('button', {
-                  type: 'button',
-                  className: 'bm-prof-comp-cta',
-                  'data-tone': (screenState === 'NEED_HUMAN' || screenState === 'HUMAN_TAKEOVER') ? 'warn' : undefined,
-                  disabled: busy || !props.hostScreenSupported || (!gatewayAvailable && !autoStartable),
-                  onClick: () => void triggerTakeover(),
-                },
-                  h(MonitorGlyph, { size: 16 }),
-                  h('span', { className: 'bm-prof-comp-cta-label' }, t(isRunning ? 'profile.takeoverBtn' : 'profile.takeoverStartBtn')),
-                  h('span', { className: 'bm-prof-chev', 'aria-hidden': true }, '›')),
+                /* Action bar: Terminal button (opens a new terminal window/tab) +
+                   Start/Stop toggle. The old "take over virtual screen" CTA is gone. */
+                h('div', { className: 'bm-prof-comp-actions' },
+                  h('button', {
+                    type: 'button',
+                    className: 'bm-prof-comp-cta',
+                    onClick: () => { if (onOpenTerminal) onOpenTerminal(bot) },
+                  },
+                    h(TerminalGlyph, { size: 16 }),
+                    h('span', { className: 'bm-prof-comp-cta-label' }, t('profile.terminalBtn')),
+                    h('span', { className: 'bm-prof-chev', 'aria-hidden': true }, '›')),
+                  h('button', {
+                    type: 'button',
+                    className: 'bm-prof-comp-toggle',
+                    'data-running': termRunning ? 'true' : undefined,
+                    disabled: termBusy,
+                    title: t(termRunning ? 'profile.terminalStop' : 'profile.terminalStart'),
+                    onClick: () => void toggleTerminal(),
+                  }, termBusy ? '…' : (termRunning ? h(StopGlyph, { size: 15 }) : h(PlayGlyph, { size: 15 })))),
 
                 setupNotice
                   ? h('div', { className: 'bm-prof-notice' }, setupNotice)

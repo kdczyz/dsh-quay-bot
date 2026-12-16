@@ -27,6 +27,7 @@ import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from '
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isAndroidAppRuntime } from '../../virtual-screen/host/android-native.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 /** Packaged Bot Mode built-in skills library (`modules/bot-core/skills`). */
@@ -496,11 +497,20 @@ export async function discoverBotSkills(store, bot, options = {}) {
   const latestBot = (bot?.id && store?.bot?.(bot.id)) ? store.bot(bot.id) : bot
   const disabledSet = new Set(Array.isArray(latestBot?.disabledSkills) ? latestBot.disabledSkills : [])
   const includeDisabled = options.includeDisabled === true
+  const isAndroidMobile = typeof options.androidMobile === 'boolean' ? options.androidMobile : isAndroidAppRuntime()
   const roots = botSkillRoots(store, latestBot, options)
   const seen = new Map()
   for (const root of roots) {
     const items = await scanBotSkillDir(root.path, root.source)
     for (const item of items) {
+      // Platform scoping for built-in browser skills:
+      //  - Desktop DSH hides Android-only `android-browser-automation` (zero impact on desktop).
+      //  - Mobile QuayBot Android DSH hides Linux-desktop `browser-desktop-automation` from built-in tier
+      //    so Bots load `android-browser-automation` cleanly (bot-local/shared custom overrides still work).
+      if (root.source === 'botmode-builtin') {
+        if (!isAndroidMobile && item.name === 'android-browser-automation') continue
+        if (isAndroidMobile && item.name === 'browser-desktop-automation') continue
+      }
       if (!seen.has(item.name)) {
         const enabled = !disabledSet.has(item.name)
         seen.set(item.name, {

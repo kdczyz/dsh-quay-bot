@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MacVmManager, detectMacVmSupport } from '../modules/virtual-screen/host/mac-vm.js'
 import { WinVmManager, detectWinVmSupport } from '../modules/virtual-screen/host/win-vm.js'
+import { ANDROID_NATIVE_BACKEND, detectAndroidNativeSupport } from '../modules/virtual-screen/host/android-native.js'
 import { DEFAULT_WSL_RELEASE_TAG, buildMirrorChannels, detectPreferredRegion } from '../modules/virtual-screen/host/vm-mirrors.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -95,6 +96,35 @@ async function gatewayHealth() {
 const health = await gatewayHealth()
 const nodeMajor = Number(process.versions.node.split('.')[0])
 const nodeOk = nodeMajor >= 22
+
+const androidInfo = detectAndroidNativeSupport()
+if (androidInfo.isAndroidNative) {
+  const serviceable = nodeOk && androidInfo.supported && health.ok
+  const report = {
+    package: 'dsh-quay-bot',
+    root: ROOT,
+    backend: ANDROID_NATIVE_BACKEND,
+    platform: androidInfo,
+    node: { version: process.version, ok: nodeOk, need: '>=22.13' },
+    gateway: health,
+    serviceable,
+  }
+  if (JSON_OUT) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
+    process.exit(serviceable ? 0 : 1)
+  }
+  const mark = ok => (ok ? '✓' : '✗')
+  if (!HINT_ONLY) {
+    console.log('dsh-quay-bot doctor (Android Track A1 · Native Offscreen Host)\n')
+    console.log(`${mark(nodeOk)} node ${process.version} (need >= 22.13)`)
+    console.log(`${mark(androidInfo.supported)} android-native (${androidInfo.arch}) · zero Xvfb/Python in PRoot`)
+    console.log(`${mark(health.ok)} gateway ${health.url}${health.ok ? ` · api v${health.apiVersion}` : ''}`)
+    console.log(`${serviceable ? '\nready — hosted by QuayBot Android native virtual screen' : `\nnot ready — ${androidInfo.reason || 'start Local DSH in QuayBot'}`}\n`)
+  } else if (androidInfo.fixHint) {
+    console.log(androidInfo.fixHint)
+  }
+  process.exit(serviceable ? 0 : 1)
+}
 
 if (process.platform === 'darwin') {
   const platformInfo = detectMacVmSupport()

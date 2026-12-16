@@ -29,6 +29,11 @@ import {
   detectWinVmSupport,
 } from './win-vm.js'
 import {
+  ANDROID_NATIVE_BACKEND,
+  buildAndroidNativeDiagnostics,
+  detectAndroidNativeSupport,
+} from './android-native.js'
+import {
   DEFAULT_WSL_RELEASE_TAG,
   probeMirrors as probeVmMirrors,
 } from './vm-mirrors.js'
@@ -695,9 +700,10 @@ export class ScreenBridge {
   #macVm = null
   #winPlatformInfo = null
   #winVm = null
+  #androidPlatformInfo = null
   #lastMirrorProbe = null
 
-  constructor({ approvals, interventionTracker, logger, gatewayUrl, adminToken, autoSpawn, botscreenRoot, pythonBin, logDir, platformInfo, macVm, winPlatformInfo, winVm } = {}) {
+  constructor({ approvals, interventionTracker, logger, gatewayUrl, adminToken, autoSpawn, botscreenRoot, pythonBin, logDir, platformInfo, macVm, winPlatformInfo, winVm, androidPlatformInfo } = {}) {
     this.approvals = approvals || null
     this.interventionTracker = interventionTracker || new InterventionTracker()
     this.logger = logger || null
@@ -709,6 +715,11 @@ export class ScreenBridge {
     this.#pythonBin = String(pythonBin || '').trim()
     this.#logDir = String(logDir || '').trim()
     this.#explicitAutoSpawn = typeof autoSpawn === 'boolean' ? autoSpawn : undefined
+    this.#androidPlatformInfo = androidPlatformInfo || (
+      platformInfo?.isAndroidNative
+        ? platformInfo
+        : detectAndroidNativeSupport({ gatewayUrl: this.gatewayUrl })
+    )
     this.#platformInfo = platformInfo || detectMacVmSupport()
     this.#macVm = macVm || null
     this.#winPlatformInfo = winPlatformInfo || (this.#platformInfo?.isWin ? this.#platformInfo : detectWinVmSupport())
@@ -731,12 +742,16 @@ export class ScreenBridge {
     return this.interventionTracker?.isHumanControlling?.(botId) === true
   }
 
+  #isAndroidNativeMode() {
+    return Boolean(this.#androidPlatformInfo?.isAndroidNative)
+  }
+
   #isMacMode() {
-    return Boolean(this.#platformInfo?.isMac)
+    return !this.#isAndroidNativeMode() && Boolean(this.#platformInfo?.isMac)
   }
 
   #isWinMode() {
-    return !this.#isMacMode() && Boolean(this.#winPlatformInfo?.isWin)
+    return !this.#isAndroidNativeMode() && !this.#isMacMode() && Boolean(this.#winPlatformInfo?.isWin)
   }
 
   #getMacVm() {
@@ -856,6 +871,18 @@ export class ScreenBridge {
     return this.isMacVmLocal() || this.isWinVmLocal()
   }
 
+  isAndroidNativeLocal() {
+    return this.#isAndroidNativeMode() && this.isLocalGateway()
+  }
+
+  androidNativeDiagnostics() {
+    if (!this.#isAndroidNativeMode()) return null
+    return buildAndroidNativeDiagnostics(
+      { ...this.#androidPlatformInfo, gatewayUrl: this.gatewayUrl },
+      { gatewayAvailable: this.#gatewayAvailable, error: this.#lastError },
+    )
+  }
+
   isManagedVmRunning() {
     if (this.isMacVmLocal()) return this.isMacVmRunning()
     if (this.isWinVmLocal()) return this.isWinVmRunning()
@@ -865,10 +892,12 @@ export class ScreenBridge {
   managedVmDiagnostics() {
     if (this.isMacVmLocal()) return this.macVmDiagnostics()
     if (this.isWinVmLocal()) return this.winVmDiagnostics()
+    if (this.#isAndroidNativeMode()) return this.androidNativeDiagnostics()
     return null
   }
 
   managedVmBackend() {
+    if (this.#isAndroidNativeMode()) return ANDROID_NATIVE_BACKEND
     if (this.#isMacMode()) return 'macos-vz-microvm'
     if (this.#isWinMode()) return 'win-wsl2-microvm'
     return 'linux-xvfb'
@@ -920,6 +949,14 @@ export class ScreenBridge {
   }
 
   async setupManagedVm() {
+    if (this.#isAndroidNativeMode()) {
+      return {
+        ok: true,
+        backend: ANDROID_NATIVE_BACKEND,
+        rebootRequired: false,
+        message: 'Android 原生离屏虚拟屏已由 QuayBot 宿主进程托管，无需在 PRoot 内安装依赖',
+      }
+    }
     if (this.#isWinMode()) {
       const vm = this.#getWinVm()
       const res = await vm.autoInstallWsl()
@@ -953,6 +990,7 @@ export class ScreenBridge {
   }
 
   canAutoStart() {
+    if (this.#isAndroidNativeMode()) return false
     if (!this.#autoSpawn || !this.isLocalGateway()) return false
     if (this.#isMacMode()) {
       return this.#getMacVm().canAutoStart()
@@ -973,15 +1011,21 @@ export class ScreenBridge {
       autoStartable: this.canAutoStart(),
       starting: Boolean(this.#bootPromise),
       error: this.#lastError,
-      platform: this.#isWinMode()
-        ? (this.#winPlatformInfo?.platform || 'win32')
-        : (this.#platformInfo?.platform || os.platform()),
-      arch: this.#isWinMode()
-        ? (this.#winPlatformInfo?.arch || os.arch())
-        : (this.#platformInfo?.arch || os.arch()),
+      platform: this.#isAndroidNativeMode()
+        ? 'android'
+        : (this.#isWinMode()
+          ? (this.#winPlatformInfo?.platform || 'win32')
+          : (this.#platformInfo?.platform || os.platform())),
+      arch: this.#isAndroidNativeMode()
+        ? (this.#androidPlatformInfo?.arch || os.arch())
+        : (this.#isWinMode()
+          ? (this.#winPlatformInfo?.arch || os.arch())
+          : (this.#platformInfo?.arch || os.arch())),
       backend: this.managedVmBackend(),
     }
-    if (this.#isMacMode()) {
+    if (this.#isAndroidNativeMode()) {
+      base.android = this.androidNativeDiagnostics()
+    } else if (this.#isMacMode()) {
       base.vm = this.#getMacVm().diagnostics(port || 6200)
     } else if (this.#isWinMode()) {
       base.vm = this.#getWinVm().diagnostics(port || 6200)
@@ -1046,7 +1090,15 @@ export class ScreenBridge {
     const quick = await this.health()
     if (quick.available) {
       this.#lastError = ''
-      return { available: true, spawned: false }
+      return {
+        available: true,
+        spawned: false,
+        ...(this.#isAndroidNativeMode() ? { backend: ANDROID_NATIVE_BACKEND } : {}),
+      }
+    }
+    if (this.#isAndroidNativeMode()) {
+      this.#lastError = quick.error || 'Android 原生虚拟屏网关未就绪，请检查 QuayBot 本机 DSH 服务'
+      return { available: false, spawned: false, error: this.#lastError, backend: ANDROID_NATIVE_BACKEND }
     }
     if (!this.#autoSpawn || !this.isLocalGateway()) {
       this.#lastError = quick.error || 'BotScreen gateway unavailable'
@@ -1438,7 +1490,7 @@ export class ScreenBridge {
           }
         }
       }
-      if (!this.isManagedVmLocal() && this.#autoSpawn && this.isLocalGateway() && isLinuxLocalGatewayStale(data?.pid)) {
+      if (!this.isManagedVmLocal() && !this.#isAndroidNativeMode() && this.#autoSpawn && this.isLocalGateway() && isLinuxLocalGatewayStale(data?.pid)) {
         this.#gatewayAvailable = false
         return {
           available: false,

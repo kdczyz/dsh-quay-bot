@@ -36,6 +36,48 @@
           status: window.__DSH_AVATAR_ENGINE__ ? 'ready' : 'idle',
           engine: window.__DSH_AVATAR_ENGINE__ || null,
         })
+        const xtermStore = createStore({
+          status: window.__DSH_XTERM__ ? 'ready' : 'idle',
+          xterm: window.__DSH_XTERM__ || null,
+        })
+        let xtermPromise = null
+        const ensureXtermBundle = () => {
+          if (window.__DSH_XTERM__) {
+            if (xtermStore.getSnapshot().status !== 'ready') {
+              xtermStore.set({ status: 'ready', xterm: window.__DSH_XTERM__ })
+            }
+            return Promise.resolve(window.__DSH_XTERM__)
+          }
+          if (xtermPromise) return xtermPromise
+          xtermStore.set({ status: 'loading', xterm: null })
+          xtermPromise = new Promise((resolve) => {
+            const script = document.createElement('script')
+            script.src = botmodeApi('terminal/xterm.js')
+            script.async = true
+            script.onload = () => {
+              const xt = window.__DSH_XTERM__ || null
+              xtermStore.set({ status: xt ? 'ready' : 'error', xterm: xt })
+              resolve(xt)
+            }
+            script.onerror = () => {
+              xtermPromise = null
+              xtermStore.set({ status: 'error', xterm: null })
+              resolve(null)
+            }
+            document.head.appendChild(script)
+          })
+          return xtermPromise
+        }
+        const useXtermBundle = () => {
+          const snap = useSyncExternalStore(
+            listener => xtermStore.subscribe(listener),
+            () => xtermStore.getSnapshot(),
+          )
+          useEffect(() => {
+            if (snap.status === 'idle') void ensureXtermBundle()
+          }, [snap.status])
+          return snap
+        }
         let avatarEnginePromise = null
         const ensureAvatarEngine = () => {
           if (window.__DSH_AVATAR_ENGINE__) {

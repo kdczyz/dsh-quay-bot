@@ -14,6 +14,7 @@
  */
 import { access, readFile, stat } from 'node:fs/promises'
 import { withFileLock, writeTextFile } from '../../settings/store.js'
+import { isAndroidAppRuntime } from '../../virtual-screen/host/android-native.js'
 
 const SERVER_NAME_RE = /^[A-Za-z0-9_-]{1,32}$/
 
@@ -463,15 +464,21 @@ export class BotMcpRegistry {
   /**
    * Compact system-prompt index block pointing Bots to the MCP library & precedence rules.
    */
-  systemPromptIndexBlock() {
+  systemPromptIndexBlock(options = {}) {
     const servers = this.listForMode('bot')
     const botServers = servers.filter(s => s.tier === 'bot')
     const normalServers = servers.filter(s => s.tier === 'normal')
+    const isAndroidMobile = typeof options.androidMobile === 'boolean' ? options.androidMobile : isAndroidAppRuntime()
     const lines = [
       '## MCP Library & Priority',
       `- Bot MCP config: \`${this.configPath}\` (shared with normal DSH MCP; **Bot Mode precedence: Bot MCP > Normal DSH MCP**).`,
       '- Invoke MCP tools directly via `mcp__<server>__<tool>` and inspect MCP resources via `list_mcp_resources` / `read_mcp_resource`.',
     ]
+    if (isAndroidMobile) {
+      lines.push(
+        '- **QuayBot Android Built-in MCP Servers (auto-mounted)**: `browser` (`mcp__browser__*` — fast semantic DOM automation for each Bot\'s built-in Chromium browser; pass your own `bot_id`) and `android` (`mcp__android__*` — direct Android device APIs & accessibility fallback).',
+      )
+    }
     if (botServers.length > 0) {
       lines.push(`- Active Bot MCP servers (highest priority): ${botServers.map(s => `\`${s.name}\` (${s.status})`).join(', ')}.`)
     }

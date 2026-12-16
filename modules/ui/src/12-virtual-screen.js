@@ -5,6 +5,25 @@
             h('path', { d: 'M8.5 20h7M12 17v3', strokeLinecap: 'round' }))
         }
 
+        function TerminalGlyph(props) {
+          const size = props.size || 24
+          return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true },
+            h('rect', { x: 2.5, y: 4, width: 19, height: 16, rx: 2.4 }),
+            h('path', { d: 'M6.5 9l3 3-3 3M12.5 15h5', strokeLinecap: 'round', strokeLinejoin: 'round' }))
+        }
+
+        function PlayGlyph(props) {
+          const size = props.size || 16
+          return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true },
+            h('path', { d: 'M8 5.5v13l11-6.5z' }))
+        }
+
+        function StopGlyph(props) {
+          const size = props.size || 16
+          return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true },
+            h('rect', { x: 6, y: 6, width: 12, height: 12, rx: 1.6 }))
+        }
+
         function ClockGlyph(props) {
           const size = props.size || 26
           return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, 'aria-hidden': true },

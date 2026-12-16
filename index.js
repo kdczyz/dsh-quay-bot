@@ -34,6 +34,8 @@ import { personaBlock, seedInitialMemoryHub, syncBotFiles, syncTeamFiles } from 
 import { botModelCatalog, modelAcceptsImages, resolveBotSelection } from './modules/bot-core/persona/models.js'
 import { checkRoomWriteSoftLock, extractMutatedPathsFromTool } from './modules/bot-core/rooms/room-locks.js'
 import { ScreenBridge } from './modules/virtual-screen/host/screen.js'
+import { isAndroidAppRuntime } from './modules/virtual-screen/host/android-native.js'
+import { BotTerminalManager } from './modules/terminal/host.js'
 import {
   InterventionTracker,
   evaluateTakeoverRequest,
@@ -232,6 +234,8 @@ export function apply(ctx) {
   const interventionTracker = new InterventionTracker()
   dispatcher.setInterventionTracker(interventionTracker)
   const screen = new ScreenBridge({ approvals, interventionTracker, logger, logDir: store.root })
+  // Bot workspace terminal: one real PTY per Bot, streamed to the Web UI over WS.
+  const terminals = new BotTerminalManager({ store, logger })
   const rooms = new Rooms(store, dispatcher, logger, approvals)
   const notifications = new NotificationHub({ store, logger })
   const routines = new Routines(ctx, store, dispatcher, logger, { rooms, notifications })
@@ -246,6 +250,7 @@ export function apply(ctx) {
     memory,
     mcp,
     screen,
+    terminals,
     notifications,
     webhooks,
     logger,
@@ -524,6 +529,38 @@ export function apply(ctx) {
       baseDir: room.workDir || resolved.bot.dir,
     })
   }
+
+  // 把 Agent 的 shell 类工具调用（命令 + 真实结果）实时镜像到该 Bot 的可视终端窗口。
+  // 只在终端工具被调用时写入；其他工具走正常工具 UI。用 tools/result（结果已产出），
+  // 避免重复执行命令或产生副作用。
+  const TERMINAL_TOOL_NAMES = new Set(['bash', 'shell', 'exec', 'run_command', 'pwsh', 'terminal_send'])
+  const mirrorAgentTerminal = (exec, result) => {
+    try {
+      if (!terminals || !exec || !TERMINAL_TOOL_NAMES.has(String(exec.name || ''))) return
+      const sessionId = sessionIdOf(exec.agent)
+      if (!sessionId) return
+      const resolved = store.botByAnySession(sessionId)
+      if (!resolved || !resolved.bot) return
+      const args = exec.arguments || {}
+      const command = typeof args === 'string' ? args : (args.command || args.cmd || args.input || '')
+      if (!command || typeof command !== 'string' || !command.trim()) return
+      // 从工具结果中提取文本输出
+      let output = ''
+      try {
+        const value = result && result.value
+        if (typeof value === 'string') output = value
+        else if (value && typeof value === 'object') {
+          output = value.output || value.stdout || value.text || value.result || ''
+          if (!output && Array.isArray(value.content)) {
+            output = value.content.map(c => (c && typeof c.text === 'string') ? c.text : '').join('')
+          }
+        }
+      } catch (_e) { /* ignore */ }
+      terminals.writeAgentResult(resolved.bot.id, command, { tool: exec.name, output: String(output || '') })
+    } catch (_e) { /* 镜像为尽力而为，绝不影响工具调用本身 */ }
+  }
+  const offToolResult = ctx.on('tools/result', (exec, result) => mirrorAgentTerminal(exec, result))
+  ctx.effect(() => offToolResult, 'botmode: agent terminal mirror')
 
   const preExecuteOff = ctx.on('tools/pre-execute', (exec, next) => {
     const denyReason = evaluateToolGuard(exec)
@@ -1744,11 +1781,19 @@ export function apply(ctx) {
       },
       {
         name: 'screen_open_app',
-        description: 'Launch an application ("chrome", "terminal", or "files") inside this Bot\'s isolated virtual screen, optionally opening a URL in Chrome, and observe the screen.',
+        description: isAndroidAppRuntime()
+          ? 'Open or navigate this Bot\'s built-in Android Chromium browser to a URL (or search query) and observe the screen. For structured DOM clicking/filling prefer `mcp__browser__*`.'
+          : 'Launch an application ("chrome", "terminal", or "files") inside this Bot\'s isolated virtual screen, optionally opening a URL in Chrome, and observe the screen.',
         parameters: {
           type: 'object',
           properties: {
-            app: { type: 'string', enum: ['chrome', 'terminal', 'files'], description: 'Application to launch (default chrome).' },
+            app: {
+              type: 'string',
+              enum: isAndroidAppRuntime() ? ['chrome'] : ['chrome', 'terminal', 'files'],
+              description: isAndroidAppRuntime()
+                ? 'Built-in Android Chromium browser ("chrome").'
+                : 'Application to launch (default chrome).',
+            },
             url: { type: 'string', description: 'Optional URL to open in Chrome.' },
           },
           additionalProperties: false,
@@ -2209,6 +2254,11 @@ export function apply(ctx) {
         handleScreenWsUpgrade({ req, socket, head, screen, connection: scope.connection || ctx.get('connection'), peer, logger })
       },
     }), 'botmode: screen ws upgrade route')
+
+    // Bot workspace terminal WS: same origin + DSH webServer admission, then a
+    // per-Bot PTY. Keystrokes and Agent terminal operations share one stream.
+    scope.effect(() => terminals.registerUpgrade(scope.webServer), 'botmode: terminal ws upgrade route')
+    scope.effect(() => () => terminals.dispose(), 'botmode: terminal dispose')
   })
 
   logger?.info?.(`botmode: state at ${store.root}`)

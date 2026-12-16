@@ -15,6 +15,7 @@
  */
 import { join } from 'node:path'
 import { readTextFile, writeTextFile } from '../../settings/store.js'
+import { isAndroidAppRuntime } from '../../virtual-screen/host/android-native.js'
 import { BUILTIN_SKILLS_ROOT } from './isolation.js'
 import {
   auditBotPrompt,
@@ -56,10 +57,20 @@ export const renderTeam = (state) => {
  * Stores ONLY runtime anchors, a compact capability dispatch index, and dynamic
  * operational slots — never duplicating static rules from the system prompt.
  */
-export const renderInitialMemory = (bot, store) => {
+export const renderInitialMemory = (bot, store, options = {}) => {
   const botDir = bot?.dir || '(unassigned)'
   const sharedSkills = store?.skillsRoot || '$DSH_HOME/botmode/skills'
   const mcpPath = store?.mcpConfigPath || '$DSH_HOME/botmode/mcp.json'
+  const isAndroidMobile = typeof options.androidMobile === 'boolean' ? options.androidMobile : isAndroidAppRuntime()
+  const browserRow = isAndroidMobile
+    ? '| Android Built-in Browser Automation (DOM semantic first, visual fallback & governed takeover) | `android-browser-automation` | `mcp__browser__*`, `screen_*`, `screen_request_help`, `request_action_confirmation` |'
+    : '| Browser & Desktop Automation (self-solve first, governed takeover & action cards) | `browser-desktop-automation` (+ shared `agent-browser` / `webapp-testing`) | `bash`, `screen_*`, `screen_request_help`, `request_action_confirmation` |'
+  const mobileDeviceRow = isAndroidMobile
+    ? '| Android Phone Control (system APIs first, accessibility fallback) | Built-in `android` MCP | `mcp__android__*` (`sms_list`, `notifications`, `storage_*`, `set_alarm`, `system_settings_*`, `ui_tree`, `tap`) |'
+    : null
+  const envHint = isAndroidMobile
+    ? '- (Record durable user preferences and verified site/app facts here; Android built-in Chromium browser is controlled via `mcp__browser__*` with your `bot_id`, never install Chrome/Playwright in PRoot.)'
+    : '- (Record durable user preferences and verified machine facts here; e.g. system Chrome `/usr/bin/google-chrome`, preferred output style.)'
   return [
     `# ${bot.name} — Operational Memory`,
     '',
@@ -72,7 +83,8 @@ export const renderInitialMemory = (bot, store) => {
     '## Capability Dispatch Index (Load via `skill` or call MCP directly)',
     '| Domain | Primary Skill / Entry | Key Tools |',
     '|---|---|---|',
-    '| Browser & Desktop Automation (self-solve first, governed takeover & action cards) | `browser-desktop-automation` (+ shared `agent-browser` / `webapp-testing`) | `bash`, `screen_*`, `screen_request_help`, `request_action_confirmation` |',
+    browserRow,
+    ...(mobileDeviceRow ? [mobileDeviceRow] : []),
     '| Team Comms, Bot CRUD & Multi-Bot Group Rooms | `bot-team-control` | `bot_team`, `message_agent`, `bot_manage`, `room_manage` |',
     '| Group Room Task-Fit & Formal Completion | `team-collaboration`, `room-completion` | `claim_subtask`, `room_task_progress`, `room_finish_task` |',
     '| Persistent Automated Schedules | `scheduled-routines` | `scheduled_tasks` |',
@@ -82,7 +94,7 @@ export const renderInitialMemory = (bot, store) => {
     '| Long-Term Memory Recall & Persistence | Memory Hub + this file | `memory_search`, `memory_conversation_search`, `memory_read_scene`, `memory_save` |',
     '',
     '## Verified Environment & User Preferences',
-    '- (Record durable user preferences and verified machine facts here; e.g. system Chrome `/usr/bin/google-chrome`, preferred output style.)',
+    envHint,
     '',
     '## Operational Lessons & Active Assets',
     '- (Record failure workarounds, active `scheduled_tasks` IDs, and recurring Group Room IDs here. Do NOT copy static system-prompt rules.)',
@@ -104,11 +116,14 @@ export const seedInitialMemoryHub = async (memory, store, bot) => {
     if (existing?.ok && typeof existing.text === 'string' && existing.text.includes('bot-bootstrap-v1')) {
       return { ok: true, skipped: true }
     }
+    const isAndroidMobile = isAndroidAppRuntime()
     const content = [
       '[bot-bootstrap-v1]',
       `Bot=${bot.name}(${bot.id}) Workspace=${bot.dir || ''}.`,
       `SkillsPriority: ${bot.dir ? `${bot.dir}/.dsh/skills` : '<bot>/.dsh/skills'} > ${store?.skillsRoot || '$DSH_HOME/botmode/skills'} > ${BUILTIN_SKILLS_ROOT} > shared normal skills.`,
-      'BuiltinSkills: browser-desktop-automation (L1 CLI -> L2 agent-browser/OSS -> L3 screen_* -> L4 screen_request_help), bot-team-control (message_agent/bot_manage/room_manage), team-collaboration, room-completion, scheduled-routines (scheduled_tasks), artifact-delivery (publish_artifact/system_info), memory-hygiene (MEMORY.md & scene compaction).',
+      isAndroidMobile
+        ? 'BuiltinSkills: android-browser-automation (L1 CLI -> L2 mcp__browser__* DOM semantic -> L3 screen_* visual fallback -> L4 screen_request_help), bot-team-control (message_agent/bot_manage/room_manage), team-collaboration, room-completion, scheduled-routines (scheduled_tasks), artifact-delivery (publish_artifact/system_info), memory-hygiene (MEMORY.md & scene compaction).'
+        : 'BuiltinSkills: browser-desktop-automation (L1 CLI -> L2 agent-browser/OSS -> L3 screen_* -> L4 screen_request_help), bot-team-control (message_agent/bot_manage/room_manage), team-collaboration, room-completion, scheduled-routines (scheduled_tasks), artifact-delivery (publish_artifact/system_info), memory-hygiene (MEMORY.md & scene compaction).',
       `MCPPriority: ${store?.mcpConfigPath || '$DSH_HOME/botmode/mcp.json'} > shared DSH MCP (invoke mcp__<server>__<tool> / list_mcp_resources).`,
     ].join(' ')
     return await memory.saveMemoryForBot(bot, {
@@ -239,12 +254,14 @@ export const personaBlock = async (store, bot, state, options = {}) => {
   // Structured prompt spec (prompts.chat component model): the persona block now states
   // role, audience, capabilities, limits, session context and answer shape explicitly
   // instead of leaving them implicit behind SOUL.md.
+  const isAndroidMobile = typeof options.androidMobile === 'boolean' ? options.androidMobile : isAndroidAppRuntime()
   const spec = botPromptSpec(bot, {
     kind: isRoomSession ? 'room' : 'primary',
     roomId: options.roomId || '',
     workspace: effectiveWorkspace,
     tools: Array.isArray(options.toolNames) ? options.toolNames : [],
     model: options.model,
+    androidMobile: isAndroidMobile,
   })
   const identitySheet = renderIdentitySheet(spec)
   const workingContext = renderWorkingContext(spec)
@@ -259,8 +276,12 @@ export const personaBlock = async (store, bot, state, options = {}) => {
     '   - Check your operational memory (`MEMORY.md` below + `memory_search` / `memory_read_scene`) for prior context, user preferences, verified paths, or known pitfalls.',
     '   - When a task matches any skill in `<available_skills>` or the Capability Dispatch Index in your memory, call `skill({ name })` FIRST to load the authoritative SOP instead of guessing procedures.',
     '2. **Skills Library & Mode Precedence**:',
-    `   - Resolution order in Bot Mode: \`${bot.dir ? `${bot.dir}/.dsh/skills` : '<bot>/.dsh/skills'}\` → \`${store?.skillsRoot || '$DSH_HOME/botmode/skills'}\` → \`${BUILTIN_SKILLS_ROOT}\` → shared normal-mode skills (e.g. \`agent-browser\`, \`webapp-testing\`).`,
-    '   - Built-in Bot skills always outrank same-name normal-mode skills: `browser-desktop-automation` (progressive L1→L4 web/GUI automation & human takeover), `bot-team-control` (1:1 comms, Bot CRUD, Group Room creation), `team-collaboration`, `room-completion`, `scheduled-routines` (persistent schedules via `scheduled_tasks`), `artifact-delivery` (deliverable publishing & host health), and `memory-hygiene` (`MEMORY.md` compaction & Memory Hub curation).',
+    isAndroidMobile
+      ? `   - Resolution order in Bot Mode: \`${bot.dir ? `${bot.dir}/.dsh/skills` : '<bot>/.dsh/skills'}\` → \`${store?.skillsRoot || '$DSH_HOME/botmode/skills'}\` → \`${BUILTIN_SKILLS_ROOT}\` → shared normal-mode skills.`
+      : `   - Resolution order in Bot Mode: \`${bot.dir ? `${bot.dir}/.dsh/skills` : '<bot>/.dsh/skills'}\` → \`${store?.skillsRoot || '$DSH_HOME/botmode/skills'}\` → \`${BUILTIN_SKILLS_ROOT}\` → shared normal-mode skills (e.g. \`agent-browser\`, \`webapp-testing\`).`,
+    isAndroidMobile
+      ? '   - Built-in Bot skills always outrank same-name normal-mode skills: `android-browser-automation` (Android built-in Chromium semantic DOM `mcp__browser__*` -> visual `screen_*` -> governed takeover), `bot-team-control` (1:1 comms, Bot CRUD, Group Room creation), `team-collaboration`, `room-completion`, `scheduled-routines` (persistent schedules via `scheduled_tasks`), `artifact-delivery` (deliverable publishing & host health), and `memory-hygiene` (`MEMORY.md` compaction & Memory Hub curation).'
+      : '   - Built-in Bot skills always outrank same-name normal-mode skills: `browser-desktop-automation` (progressive L1→L4 web/GUI automation & human takeover), `bot-team-control` (1:1 comms, Bot CRUD, Group Room creation), `team-collaboration`, `room-completion`, `scheduled-routines` (persistent schedules via `scheduled_tasks`), `artifact-delivery` (deliverable publishing & host health), and `memory-hygiene` (`MEMORY.md` compaction & Memory Hub curation).',
     '3. **Memory Hygiene (Zero Redundancy)**:',
     '   - Persist only high-signal, evolving facts via `memory_save` or `MEMORY.md` (user preferences, verified environment facts, failure lessons, active routine/room IDs).',
     '   - NEVER copy static system-prompt rules or full `SKILL.md` texts into memory.',
@@ -279,6 +300,14 @@ export const personaBlock = async (store, bot, state, options = {}) => {
     '   - On `no_entry`, recheck the exact URL before offering a card. On `inject_rejected`/`botscreen_unreachable`, use the returned detail, ensure the virtual screen is running, refocus the password field and retry once; only then request human takeover. Never fall back to asking for the password.',
     '   - `vault_fill` returning `{ok:true}` means the password was typed into the focused input. Continue the original task in the SAME turn — never send a standalone "已填入 / 已粘贴" reply and never ask the user to confirm it.',
     '   - After a card is submitted, the gateway automatically sends a `[vault]` service message. Treat it as "存好了，继续": focus the password field, call `vault_fill`, and finish the original task without waiting for another user message.',
+    ...(isAndroidMobile
+      ? [
+        '6. **Android Mobile App Runtime & Browser Efficiency (QuayBot On-Device DSH)**:',
+        `   - **Built-in Chromium Browser first (\`mcp__browser__*\`)**: For web browsing, search, form filling, and extraction, ALWAYS prefer semantic DOM tools (\`mcp__browser__browser_navigate\` → \`browser_snapshot\` → \`browser_click\` / \`browser_fill\` → \`browser_extract\` / \`browser_wait\`) with \`bot_id: "${bot.id}"\`. They run natively inside QuayBot's Chromium WebView, prevent React/Vue duplicate paste, and save ~90% tokens compared to repeated screenshots.`,
+        '   - **Visual fallback only when needed (`screen_*`)**: Use `screen_screenshot`, `screen_click`, or `screen_drag` only for sliders, image CAPTCHAs, canvas UIs, visual verification, or focusing password inputs before `vault_fill`. Never invoke `agent-browser`, `playwright`, `puppeteer`, `/usr/bin/google-chrome`, or `screen_open_app` with desktop `"terminal"` / `"files"`.',
+        '   - **Android Phone Control (`mcp__android__*`)**: For device settings, alarms, `/sdcard` storage, notifications, SMS, clipboard, contacts, calendar, or native Android Apps, use `mcp__android__*` directly (prefer direct system API tools over accessibility tapping).',
+      ]
+      : []),
   ]
 
   const rules = isRoomSession
@@ -290,7 +319,9 @@ export const personaBlock = async (store, bot, state, options = {}) => {
     : [
       `- **Permanent 1:1 Session**: This chat never resets; your workspace is \`${bot.dir || '(unknown)'}\`.`,
       '- **Team & Automation**: Use `bot-team-control` (`message_agent` / `bot_manage` / `room_manage`) for delegation, scaling Bots, or creating Group Rooms; use `scheduled-routines` (`scheduled_tasks`) for recurring or delayed jobs.',
-      '- **Virtual Screen**: You own a dedicated 1280×720 Linux virtual desktop (`screen_*`). Load `browser-desktop-automation` before non-trivial web or GUI automation.',
+      isAndroidMobile
+        ? `- **Built-in Chromium Browser**: You own a dedicated in-app Android Chromium browser (\`mcp__browser__*\` with \`bot_id: "${bot.id}"\` + \`screen_*\` visual fallback). Load \`android-browser-automation\` before non-trivial web automation.`
+        : '- **Virtual Screen**: You own a dedicated 1280×720 Linux virtual desktop (`screen_*`). Load `browser-desktop-automation` before non-trivial web or GUI automation.',
     ]
 
   return [

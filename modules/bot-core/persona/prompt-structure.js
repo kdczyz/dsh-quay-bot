@@ -113,6 +113,7 @@ export function botPromptSpec(bot, options = {}) {
     deniedTools: deny,
     skills,
     disabledSkills,
+    androidMobile: options.androidMobile === true,
     approvalPolicy: record.approvalPolicy === 'always' || record.approvalPolicy === 'never' ? record.approvalPolicy : 'ask',
   }
 }
@@ -191,6 +192,12 @@ export function renderWorkingContext(spec) {
     `- Model: ${spec.model}`,
     `- Current time: read it from the runtime context when a task depends on it; never assume the date.`,
   ]
+  if (spec.androidMobile) {
+    lines.push(
+      `- Runtime: QuayBot Android on-device DSH (built-in Chromium browser + Android Device MCP; no X11/Xvfb desktop, no \`/usr/bin/google-chrome\`, no Playwright/agent-browser).`,
+      `- Browser Bot ID: \`${spec.id || '(current-bot)'}\` (always pass this exact \`bot_id\` to \`mcp__browser__*\` tools).`,
+    )
+  }
   if (spec.kind === 'routine') {
     lines.push('- Nobody is watching this run: do not ask questions, do not wait for approval, and do not request human takeover.')
   }

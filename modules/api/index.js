@@ -54,6 +54,7 @@ import {
   normalizeHex,
   randomAvatar,
 } from '../avatar/host.js'
+import { xtermBundleScript } from '../terminal/host.js'
 import {
   MAX_ARTIFACT_BYTES,
   buildContentDisposition,
@@ -210,7 +211,7 @@ export class BotApi {
   #systemSnapshot = null
   #skillsByBot = new Map()
 
-  constructor({ ctx, store, dispatcher, rooms, routines, approvals, memory, mcp, screen, notifications, webhooks, remote, logger }) {
+  constructor({ ctx, store, dispatcher, rooms, routines, approvals, memory, mcp, screen, terminals, notifications, webhooks, remote, logger }) {
     this.ctx = ctx
     this.store = store
     this.dispatcher = dispatcher
@@ -220,6 +221,7 @@ export class BotApi {
     this.memory = memory ?? null
     this.mcp = mcp ?? null
     this.screen = screen ?? null
+    this.terminals = terminals ?? null
     this.notifications = notifications ?? null
     this.webhooks = webhooks ?? null
     const defaultBotRoot = resolve(join(homedir(), '.dsh', 'botmode'))
@@ -514,6 +516,22 @@ export class BotApi {
         } catch (error) {
           sendJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
         }
+        return
+      }
+      if (route === 'terminal/xterm.js' && req.method === 'GET') {
+        const script = xtermBundleScript()
+        res.statusCode = 200
+        res.setHeader('content-type', 'application/javascript; charset=utf-8')
+        res.setHeader('cache-control', 'public, max-age=300')
+        res.end(script)
+        return
+      }
+      if (route === 'terminal/status' && req.method === 'GET') {
+        if (!this.terminals) { sendJson(res, 503, { ok: false, error: 'Terminal bridge unavailable' }); return }
+        const botId = stringOr(url.searchParams.get('botId'))
+        if (botId) { sendJson(res, 200, this.terminals.status(botId)); return }
+        const bots = (this.store.state && this.store.state.bots) || []
+        sendJson(res, 200, { ok: true, terminals: bots.map(b => ({ botId: b.id, ...this.terminals.status(b.id) })) })
         return
       }
       if (route === 'screen/status' && req.method === 'GET') {
@@ -1817,6 +1835,24 @@ export class BotApi {
       case 'remote.setPassword': return this.remote.setConnectPassword(payload?.password)
       case 'remote.down': return this.remote.down()
       case 'remote.inspect': return this.remote.inspectLink(payload?.link ?? payload?.text ?? '')
+      case 'terminal.start': {
+        if (!this.terminals) return { ok: false, error: 'Terminal bridge unavailable' }
+        return this.terminals.start(stringOr(payload.botId), stringOr(payload.sessionId), {
+          cols: payload?.cols,
+          rows: payload?.rows,
+        })
+      }
+      case 'terminal.stop': {
+        if (!this.terminals) return { ok: false, error: 'Terminal bridge unavailable' }
+        const sessionId = stringOr(payload.sessionId)
+        if (sessionId) return this.terminals.stop(sessionId)
+        // 只有 botId 时终止该 Bot 的全部终端会话。
+        return this.terminals.stopBot(stringOr(payload.botId))
+      }
+      case 'terminal.status': {
+        if (!this.terminals) return { ok: false, error: 'Terminal bridge unavailable' }
+        return this.terminals.status(stringOr(payload.botId))
+      }
       case 'screen.help.decide': {
         const helpId = stringOr(payload.helpId)
         const decision = stringOr(payload.decision, 'release')

@@ -404,8 +404,9 @@
           const selection = !activeTab ? null
             : activeTab.kind === 'bot' ? { kind: 'bot', id: activeTab.refId }
               : activeTab.kind === 'screen' ? { kind: 'bot', id: activeTab.refId }
-                : activeTab.kind === 'group' ? { kind: 'group', id: activeTab.refId }
-                  : { kind: 'settings', module: activeTab.module || 'soul', botId: activeTab.botId || '' }
+                : activeTab.kind === 'terminal' ? { kind: 'terminal', id: activeTab.refId }
+                  : activeTab.kind === 'group' ? { kind: 'group', id: activeTab.refId }
+                    : { kind: 'settings', module: activeTab.module || 'soul', botId: activeTab.botId || '' }
           const selectedBot = selection && selection.kind === 'bot'
             ? bots.find(bot => bot.id === selection.id)
             : undefined
@@ -453,7 +454,9 @@
             ? `settings:${page.botId || 'all'}:${page.module || 'soul'}`
             : page.kind === 'bot'
               ? `bot:${page.refId}:${page.chatId || 'primary'}`
-              : `${page.kind}:${page.refId}`
+              : page.kind === 'terminal'
+                ? `terminal:${page.refId}:${page.nonce || ''}`  // 每次打开终端都是全新窗口/会话
+                : `${page.kind}:${page.refId}`
           const openPage = (page, opts = {}) => {
             setForm(null)
             setChatViewTab('chat')
@@ -513,6 +516,10 @@
             }
             if (tab.kind === 'group') { const g = groups.find(x => x.id === tab.refId); return g ? g.name : tab.refId }
             if (tab.kind === 'screen') return `${tab.botName || tab.refId} · ${t('screen.tabLabel')}`
+            if (tab.kind === 'terminal') {
+              const b = bots.find(x => x.id === tab.refId)
+              return `${b ? b.name : tab.refId} · ${t('profile.terminalTab')}`
+            }
             if (tab.kind === 'settings') {
               const b = bots.find(x => x.id === tab.botId)
               return b ? `${b.name} · ${t('pane.settings')}` : t('pane.settings')
@@ -801,6 +808,11 @@
             })
             : null
           const screenTab = activeTab && activeTab.kind === 'screen' ? activeTab : null
+          const terminalTab = activeTab && activeTab.kind === 'terminal' ? activeTab : null
+          const terminalBot = terminalTab ? bots.find(b => b.id === terminalTab.refId) : null
+          const openTerminalTabs = tabs.filter(tb => tb.kind === 'terminal')
+          // 每次点击「终端」都开一个全新窗口（新 nonce -> 新 tab -> 新会话）。
+          const openTerminal = (b) => openPage({ kind: 'terminal', refId: b && b.id, nonce: `${Date.now()}_${++tabSeqRef.current}` })
           const activeSkillsCount = activeBot
             ? ((Array.isArray(activeBot.discoveredSkills) && activeBot.discoveredSkills.length > 0
               ? activeBot.discoveredSkills.filter(s => s.enabled !== false).length
@@ -814,7 +826,7 @@
             if (st === 'fallback' || st === 'local') return t('memory.modeFallbackShort')
             return ''
           })()
-          const showTabBar = tabs.length > 1 || Boolean(screenTab) || isSettingsView || Boolean(form)
+          const showTabBar = tabs.length > 1 || Boolean(screenTab) || Boolean(terminalTab) || isSettingsView || Boolean(form)
           const tabBar = showTabBar
             ? h('div', { className: 'bm-tabbar' },
               h('div', { className: 'bm-tabbar-strip' },
@@ -828,6 +840,7 @@
                   onClick: () => { setActiveTabId(tab.id); setForm(null); setTabPickerOpen(false) },
                 },
                 tab.kind === 'screen' ? h('span', { className: 'bm-tab-ic', 'data-kind': 'screen' }) : null,
+                tab.kind === 'terminal' ? h('span', { className: 'bm-tab-ic', 'data-kind': 'terminal' }) : null,
                 h('span', { className: 'bm-tab-label' }, tabTitleOf(tab)),
                 h('button', {
                   type: 'button', className: 'bm-tab-close', 'aria-label': 'close',
@@ -842,7 +855,22 @@
                     h('button', { type: 'button', className: 'bm-tab-pick', onClick: () => { openSettingsView('soul'); setTabPickerOpen(false) } }, t('pane.settings')))
                   : null))
             : null
-          const detail = screenTab
+          // 所有已打开的终端标签页保持挂载（非当前标签隐藏但不销毁 PTY，关闭标签 × 时才销毁进程树）。
+          const terminalViews = openTerminalTabs.map(tab => {
+            const tbBot = bots.find(b => b.id === tab.refId)
+            if (!tbBot) return null
+            return h(TerminalView, {
+              key: `terminal-${tab.id}`,
+              bot: tbBot,
+              active: Boolean(terminalTab && terminalTab.id === tab.id),
+              onCommand: hostCommand,
+              onClose: () => closeTab(tab.id),
+              onOpenUrl: openInExternalBrowser,
+            })
+          })
+          const detail = terminalTab
+            ? (terminalBot ? null : h('div', { className: 'bm-detail-empty' }, t('host.loading')))
+            : screenTab
             ? h(ScreenTakeoverModal, {
               key: `screentab-${screenTab.id}`,
               inline: true,
@@ -993,6 +1021,7 @@
                         onNewChat: () => { void newChat(activeBot) },
                         onEditBot: (b) => setForm({ mode: 'edit', bot: b }),
                         onOpenTakeover: (b) => openScreenTakeover(b, screenHelps.find(s => s.botId === b.id) || null),
+                        onOpenTerminal: openTerminal,
                       }))
                     : null)
                 : activeBot
@@ -1004,7 +1033,7 @@
                       onPick: (bot) => openBotEntry(bot),
                     }))
 
-          const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || activeGroup || Boolean(activeBot) || !activeTab)
+          const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || Boolean(terminalTab) || activeGroup || Boolean(activeBot) || !activeTab)
           return h('div', { className: 'bm-page bm-page-split', 'data-bm-theme': bmTheme },
             h('style', null, CSS + DS_THEME_CSS),
             pane,
@@ -1018,7 +1047,7 @@
             h('section', {
               className: 'bm-detail-col',
               style: fullBleedRight ? { padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' } : undefined,
-            }, tabBar, hostNotice, detail),
+            }, tabBar, hostNotice, terminalViews, detail),
             remoteOpen ? h(RemoteDialog, { onClose: () => setRemoteOpen(false) }) : null,
             h(ScreenTakeoverModal, {
               modal: takeoverModal,

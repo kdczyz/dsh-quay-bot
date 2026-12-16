@@ -574,6 +574,21 @@ const DS_THEME_CSS = `
       .bm-prof-comp-cta[data-tone='warn'] { border-color: var(--bm-warn-border); background: var(--bm-warn-bg); color: var(--bm-warn); }
       .bm-prof-comp-cta-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+      /* Terminal + start/stop action group */
+      .bm-prof-comp-actions { display: flex; align-items: stretch; gap: 8px; margin-top: 10px; }
+      .bm-prof-comp-actions .bm-prof-comp-cta { margin-top: 0; height: 44px; }
+      .bm-prof-comp-toggle {
+        flex: none; width: 44px; height: 44px; border-radius: 12px;
+        border: 1px solid var(--bm-border-strong); background: var(--bm-cta-bg);
+        color: var(--bm-text); cursor: pointer;
+        display: flex; align-items: center; justify-content: center;
+        transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+      }
+      .bm-prof-comp-toggle:hover:not(:disabled) { background: var(--bm-cta-hover); border-color: var(--bm-border-hover); }
+      .bm-prof-comp-toggle:disabled { opacity: 0.5; cursor: not-allowed; }
+      .bm-prof-comp-toggle[data-running='true'] { color: #dc2626; border-color: color-mix(in srgb, #dc2626 40%, var(--bm-border-strong)); }
+      body[data-ds-dark-theme] .bm-prof-comp-toggle[data-running='true'] { color: #ff7b72; }
+
       /* Assets & Configuration lists */
       .bm-prof-section { margin-top: 20px; display: flex; flex-direction: column; }
       .bm-prof-section-label { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--bm-text-3); margin-bottom: 4px; padding: 0 2px; }

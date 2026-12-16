@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import vm from 'node:vm'
-import { BotTerminalManager, xtermBundleScript } from '../modules/terminal/host.js'
+import { BotTerminalManager, resolveWebSocketServer, xtermBundleScript } from '../modules/terminal/host.js'
 
 class FakeWs extends EventEmitter {
   constructor() {
@@ -111,6 +111,56 @@ test('BotTerminalManager manages session geometry, input, resize, ping, exit, an
     ws.close()
     assert.equal(mgr.sessions.has(started.sessionId), false)
     mgr.dispose()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('resolveWebSocketServer prefers ws v8 WebSocketServer and falls back to v7 Server', () => {
+  class LegacyServer { constructor() { this.handleUpgrade = () => {}; this.close = () => {} } }
+  class ModernServer { constructor() { this.handleUpgrade = () => {}; this.close = () => {} } }
+
+  // v8 export wins even when an earlier loader only has the v7 Server export.
+  const loaders = [() => ({ Server: LegacyServer }), () => ({ WebSocketServer: ModernServer })]
+  assert.equal(resolveWebSocketServer(loaders), ModernServer)
+
+  // Legacy ws v7 (only exports Server) remains usable.
+  assert.equal(resolveWebSocketServer([() => ({ Server: LegacyServer })]), LegacyServer)
+
+  // Unusable/absent modules resolve to null instead of throwing.
+  assert.equal(resolveWebSocketServer([() => { throw new Error('missing') }, () => ({})]), null)
+  assert.equal(resolveWebSocketServer([]), null)
+})
+
+test('BotTerminalManager.registerUpgrade tolerates legacy ws and missing ws', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-term-ws-'))
+  try {
+    const store = { root, state: { bots: [] } }
+    const mgr = new BotTerminalManager({ store, logger: { warn() {}, info() {}, error() {} } })
+    let constructedWith = null
+    class FakeServer {
+      constructor(opts) { constructedWith = opts; this.handleUpgrade = () => {} }
+      close() {}
+    }
+    const routes = []
+    const webServer = { registerUpgrade: (route) => { routes.push(route); return () => {} } }
+
+    // Legacy ws v7: only Server is exported.
+    mgr.wsLoaders = [() => ({ Server: FakeServer })]
+    const off = mgr.registerUpgrade(webServer)
+    assert.equal(typeof off, 'function')
+    assert.equal(routes.length, 1)
+    assert.equal(routes[0].path, '/botmode/api/terminal/ws')
+    assert.deepEqual(constructedWith, { noServer: true })
+    assert.ok(mgr.wss instanceof FakeServer)
+    mgr.dispose()
+
+    // No usable ws module: return a no-op disposer, never throw, never register.
+    const mgr2 = new BotTerminalManager({ store, logger: { warn() {}, info() {}, error() {} } })
+    mgr2.wsLoaders = [() => ({})]
+    const off2 = mgr2.registerUpgrade(webServer)
+    assert.equal(typeof off2, 'function')
+    assert.equal(routes.length, 1, 'route must not be registered without a WebSocketServer')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

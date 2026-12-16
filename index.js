@@ -2245,19 +2245,30 @@ export function apply(ctx) {
       handler: (req, res, peer) => api.handle(req, res, peer),
     }), 'botmode: api route')
 
+    // Optional upgrade routes are registered defensively: a failure in one
+    // (for example a missing/legacy `ws` build) must never abort this callback
+    // and roll back the HTTP API route registered above.
+    const registerOptional = (label, execute) => {
+      try {
+        scope.effect(execute, label)
+      } catch (error) {
+        logger?.warn?.(`botmode: ${label} skipped: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+
     // BotScreen 虚拟屏 WebSocket 双向流代理（画面下行 + 键鼠上行同一条连接）。
     // 浏览器直连网关可跑满 30fps；远程 App 走 SSH 隧道时 WS 升级经此代理透传，
     // 避免 HTTP 流多层转发的额外往返，输入与画面共用一条连接显著提升跟手度。
-    scope.effect(() => scope.webServer.registerUpgrade({
+    registerOptional('botmode: screen ws upgrade route', () => scope.webServer.registerUpgrade({
       path: '/botmode/api/screen/ws',
       handler: (req, socket, head, peer) => {
         handleScreenWsUpgrade({ req, socket, head, screen, connection: scope.connection || ctx.get('connection'), peer, logger })
       },
-    }), 'botmode: screen ws upgrade route')
+    }))
 
     // Bot workspace terminal WS: same origin + DSH webServer admission, then a
     // per-Bot PTY. Keystrokes and Agent terminal operations share one stream.
-    scope.effect(() => terminals.registerUpgrade(scope.webServer), 'botmode: terminal ws upgrade route')
+    registerOptional('botmode: terminal ws upgrade route', () => terminals.registerUpgrade(scope.webServer))
     scope.effect(() => () => terminals.dispose(), 'botmode: terminal dispose')
   })
 

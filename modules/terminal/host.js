@@ -22,7 +22,7 @@
  *    explicitly from the UI.
  *  - Agent shell operations are broadcast to every LIVE session of that Bot.
  */
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve as resolvePath, isAbsolute as isAbsolutePath } from 'node:path'
 import { spawn as spawnChild } from 'node:child_process'
@@ -84,6 +84,46 @@ function dshRequire() {
   return createRequire(import.meta.url)
 }
 
+/**
+ * Collect candidate `require` functions for resolving the optional `ws` module.
+ * Order: DSH install tree (bundled ws v8) -> DSH_INSTALL_DIR -> the plugin's own
+ * dependency graph (declared `ws` dependency, or profile hoisting).
+ */
+function collectWsLoaders(req) {
+  const loaders = []
+  try {
+    const bin = process.argv[1]
+    if (bin) loaders.push(createRequire(realpathSync(bin)))
+  } catch (_e) { /* argv[1] may not be a JS file (e.g. Electron) */ }
+  const install = process.env.DSH_INSTALL_DIR
+  if (install) {
+    let d = install
+    for (let i = 0; i < 6; i++) {
+      try { loaders.push(createRequire(resolvePath(d, '__ws_resolve__.cjs'))) } catch (_e) { /* try next */ }
+      d = dirname(d)
+    }
+  }
+  if (typeof req === 'function') loaders.push(req)
+  return loaders
+}
+
+/**
+ * Resolve a WebSocketServer constructor across ws v8 (exports WebSocketServer)
+ * and legacy ws v7 (only exports Server; noServer/handleUpgrade are compatible
+ * with how this module uses it). Returns null when no usable ws build is found.
+ */
+export function resolveWebSocketServer(loaders = []) {
+  let legacy = null
+  for (const load of loaders) {
+    try {
+      const mod = load('ws')
+      if (typeof mod?.WebSocketServer === 'function') return mod.WebSocketServer
+      if (!legacy && typeof mod?.Server === 'function') legacy = mod.Server
+    } catch (_e) { /* try next */ }
+  }
+  return legacy
+}
+
 function hasUtf8Locale(env) {
   for (const key of ['LC_ALL', 'LC_CTYPE', 'LANG']) {
     const val = String(env[key] || '')
@@ -122,6 +162,8 @@ export class BotTerminalManager {
     this.store = store
     this.logger = logger || console
     this.req = dshRequire()
+    /** @type {Array<(name: string) => any>|null} test seam for ws resolution */
+    this.wsLoaders = null
     /** @type {Map<string, session>} sessionId -> session */
     this.sessions = new Map()
     /** @type {any} */
@@ -563,9 +605,13 @@ export class BotTerminalManager {
   /** Register the authenticated HTTP upgrade route on DSH's webServer. */
   registerUpgrade(webServer) {
     if (typeof webServer?.registerUpgrade !== 'function') return () => {}
+    const loaders = Array.isArray(this.wsLoaders) ? this.wsLoaders : collectWsLoaders(this.req)
+    const WebSocketServer = resolveWebSocketServer(loaders)
+    if (typeof WebSocketServer !== 'function') {
+      this.#log('warn', 'terminal: no usable ws module found (need ws >= 7); terminal WS route skipped')
+      return () => {}
+    }
     this.webServer = webServer
-    let WebSocketServer
-    try { WebSocketServer = this.req('ws').WebSocketServer } catch (_e) { return () => {} }
     const wss = new WebSocketServer({ noServer: true })
     this.wss = wss
     const handler = (req, socket, head) => {

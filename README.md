@@ -191,7 +191,7 @@ flowchart LR
 │   │   ├── rooms/                         #    多 Bot 群聊状态机、协议与写锁
 │   │   ├── memory/                        #    团队记忆中心与复盘（含多 Provider）
 │   │   ├── mcp/                           #    Bot 侧 MCP 服务注册与分发
-│   │   ├── skills/                        #    7 个内置团队 Skills 提示词库
+│   │   ├── skills/                        #    9 个内置 Skills（含联网搜索 web-access / agent-reach）
 │   │   └── security/                      #    人工审批与密码箱（vault）
 │   ├── scheduler/                         # 5. 定时任务模块（Routines / Cron / 调度与投递）
 │   ├── settings/                          # 6. 设置与通道模块（持久化配置库 + Webhook/IM 通知）

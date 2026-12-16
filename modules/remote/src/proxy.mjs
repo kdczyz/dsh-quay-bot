@@ -310,6 +310,25 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
 
   // ───────────────────────────── 会话 ─────────────────────────────
 
+  /** 上游刷新：不强制重 bootstrap，失败按退避重试，避免单次握手抖动放大成整条上游重置。 */
+  async function ensureUpstreamWithBackoff(attempts = 3) {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        await upstream.ensure()
+        if (upstream.ready) return true
+      } catch (error) {
+        logger.warn?.('upstream ensure failed', {
+          attempt: attempt + 1,
+          error: String(error?.message ?? error),
+        })
+      }
+      if (attempt < attempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 200 * (2 ** attempt)))
+      }
+    }
+    return upstream.ready
+  }
+
   function sessionFromRequest(req, url = null) {
     const cookies = parseCookies(req.headers.cookie)
     const cookieSid = cookies[SESSION_COOKIE] || ''
@@ -1170,6 +1189,10 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     )
     upstreamReq.on('error', (error) => {
       stats.errors += 1
+      if (!target) {
+        // 上游端口变化或 DSH 重启导致连接失败时，后台重新探测最新端口与 cookie
+        ensureUpstreamWithBackoff().catch(() => {})
+      }
       writeFrame(FRAME_CONTROL, Buffer.from(JSON.stringify({ s: 502, h: { 'content-type': 'text/plain; charset=utf-8' } })))
       writeFrame(FRAME_DATA, Buffer.from(`upstream error: ${String(error?.message ?? error)}\n`))
       finish({ t: 'error', message: `upstream: ${String(error?.message ?? error)}` })
@@ -1325,27 +1348,54 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
       return
     }
-    const wsMaxPayload = Math.max(config.e2e.maxFrameBytes, 16 * 1024 * 1024)
+    const wsMaxPayload = Math.max(config.e2e.maxFrameBytes, 64 * 1024 * 1024)
     const client = acceptUpgrade(req, socket, head, { maxPayload: wsMaxPayload })
     if (!client) return
     stats.ws += 1
-    session.ws = client
-    client.on('close', () => {
-      if (session.ws === client) session.ws = null
+    const channelId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+    const openedAt = Date.now()
+    const sidShort = session.sidB64.slice(0, 8)
+    session.channels.set(channelId, { client, targetPath: null, openedAt, bytesIn: 0, bytesOut: 0 })
+    logger.info('e2e ws open', { sid: sidShort, channelId, channels: session.channels.size, remote: clientAddr(req) })
+    client.on('close', (code, reason) => {
+      session.channels.delete(channelId)
+      logger.info('e2e ws close', {
+        sid: sidShort,
+        channelId,
+        code,
+        reason: String(reason ?? ''),
+        livedMs: Date.now() - openedAt,
+        channels: session.channels.size,
+      })
     })
-    bridgeWebSocket(session, client, wsMaxPayload)
+    bridgeWebSocket(session, client, wsMaxPayload, channelId)
   }
 
-  function bridgeWebSocket(session, client, wsMaxPayload = config.e2e.maxFrameBytes) {
+  function bridgeWebSocket(session, client, wsMaxPayload = config.e2e.maxFrameBytes, channelId = 'unknown') {
     const decoder = new FrameDecoder({ maxFrameBytes: wsMaxPayload })
     const c2sAad = sessionAad(session, 'c2s')
     const s2cAad = sessionAad(session, 's2c')
+    const channel = session.channels?.get(channelId)
+    const sidShort = session.sidB64.slice(0, 8)
+    const openedAt = channel?.openedAt ?? Date.now()
+    let channelTargetPath = channel?.targetPath ?? null
     let upstreamWs = null
+    let upstreamInitStarted = false
+    let upstreamOpened = false
+    let upstreamOpenedAt = 0
+    let upstreamLastActivityAt = 0
+    let upstreamKeepaliveTimer = null
+    let pingSent = 0
+    let missingPong = 0
     let wsCompress = false
     const queue = []
     let closed = false
 
-    const sendControl = (obj) => {
+    const sendControl = (obj, onFlushed = null) => {
+      if (client.closed) {
+        if (typeof onFlushed === 'function') onFlushed()
+        return false
+      }
       const frame = sealFrame({
         key: session.keys.s2c,
         sid: session.sid,
@@ -1354,9 +1404,13 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         plaintext: Buffer.from(JSON.stringify(obj)),
         aadExtra: s2cAad,
       })
-      client.sendBinary(encodeLengthPrefixed(frame))
+      const ok = client.sendBinary(encodeLengthPrefixed(frame), onFlushed)
+      if (ok && channel) channel.bytesOut += frame.length
+      if (!ok && typeof onFlushed === 'function') onFlushed()
+      return ok
     }
     const sendData = (opcode, payload, type = FRAME_DATA) => {
+      if (closed || client.closed) return false
       let wireOpcode = opcode
       let wirePayload = payload
       // E2EE WS 内层极速压缩：大文本 JSON 帧（如会话历史 snapshot）先 gzip 再加密，显著提速国内跨境弱网
@@ -1378,22 +1432,61 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         plaintext,
         aadExtra: s2cAad,
       })
-      client.sendBinary(encodeLengthPrefixed(frame))
+      const ok = client.sendBinary(encodeLengthPrefixed(frame))
+      if (ok && channel) channel.bytesOut += frame.length
+      return ok
     }
-    const shutdown = (code = 1000, reason = 'relay closed') => {
+    const shutdown = (code = 1000, reason = 'relay closed', finalControl = null) => {
       if (closed) return
       closed = true
+      if (upstreamKeepaliveTimer) {
+        clearInterval(upstreamKeepaliveTimer)
+        upstreamKeepaliveTimer = null
+      }
       session.sockets?.delete(shutdown)
+      logger.info?.('e2e ws shutdown', {
+        sid: sidShort,
+        channelId,
+        code,
+        reason,
+        targetPath: channelTargetPath,
+        livedMs: Date.now() - openedAt,
+        upstreamClosed: Boolean(upstreamWs?.closed),
+        channels: session.channels?.size ?? 0,
+      })
       try {
         upstreamWs?.close(code, reason)
       } catch {}
-      try {
-        client.close(code, reason)
-      } catch {}
+      if (finalControl && !client.closed) {
+        let settled = false
+        let flushTimer = null
+        const closeClient = () => {
+          if (settled) return
+          settled = true
+          if (flushTimer) clearTimeout(flushTimer)
+          try { client.close(code, reason) } catch {}
+        }
+        flushTimer = setTimeout(() => {
+          logger.warn?.('e2e ws close frame flush timeout', {
+            sid: sidShort,
+            channelId,
+            code,
+            reason,
+            targetPath: channelTargetPath,
+          })
+          closeClient()
+        }, 300)
+        flushTimer.unref?.()
+        if (!sendControl(finalControl, closeClient)) closeClient()
+      } else {
+        try { client.close(code, reason) } catch {}
+      }
     }
     session.sockets?.add(shutdown)
 
     const openUpstream = async (init) => {
+      if (upstreamInitStarted) return
+      upstreamInitStarted = true
       wsCompress = init?.z === 'gzip'
       const rawTargetPath = typeof init?.p === 'string' && init.p.startsWith('/') ? init.p : '/'
       const isGatewayWs = rawTargetPath.startsWith(`${GATEWAY_PREFIX}/`)
@@ -1410,29 +1503,53 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         targetPath = `${rewritten}${parsedGw.search}`
         wsTarget = gatewayTarget
       }
+      channelTargetPath = targetPath
+      if (channel) channel.targetPath = targetPath
+      if (!wsTarget && !upstream.ready) {
+        await ensureUpstreamWithBackoff().catch(() => {})
+      }
+      const buildTarget = () => (wsTarget
+        ? `${gatewayWsBase}${targetPath}`
+        : `ws://${upstream.info.host}:${upstream.info.port}${targetPath}`)
       const headers = scrubUpstreamHeaders(init?.h ?? {}, { method: 'GET', ws: true, target: wsTarget })
       const renewal = session.authMode === 'psk' ? sessions.takeRenewal(session, session.pskKid) : null
       if (renewal) sendControl({ t: 'rotate', renew: renewal })
-      const target = wsTarget
-        ? `${gatewayWsBase}${targetPath}`
-        : `ws://${upstream.info.host}:${upstream.info.port}${targetPath}`
+      let target = buildTarget()
       try {
         upstreamWs = await connectWebSocket(target, { headers, maxPayload: wsMaxPayload })
       } catch (error) {
         const msg = String(error?.message ?? error)
-        if (!wsTarget && /\b(401|403)\b/.test(msg)) {
-          await upstream.onUnauthorized().catch(() => {})
+        const shouldRefreshUpstream = !wsTarget && /\b(401|403)\b|ECONNREFUSED|ECONNRESET|ETIMEDOUT/i.test(msg)
+        if (shouldRefreshUpstream) {
+          if (/\b(401|403)\b/.test(msg)) {
+            await upstream.onUnauthorized().catch(() => {})
+          } else {
+            await ensureUpstreamWithBackoff().catch(() => {})
+          }
           const retryHeaders = scrubUpstreamHeaders(init?.h ?? {}, { method: 'GET', ws: true })
+          target = buildTarget()
           try {
             upstreamWs = await connectWebSocket(target, { headers: retryHeaders, maxPayload: wsMaxPayload })
           } catch (retryError) {
-            logger.warn('upstream ws failed after reauth', { error: String(retryError?.message ?? retryError), target })
+            logger.warn?.('upstream ws failed after refresh', {
+              sid: sidShort,
+              channelId,
+              targetPath: channelTargetPath,
+              error: String(retryError?.message ?? retryError),
+              target,
+            })
             sendControl({ t: 'error', message: `upstream ws: ${String(retryError?.message ?? retryError)}` })
             shutdown(1011, 'upstream failed')
             return
           }
         } else {
-          logger.warn('upstream ws failed', { error: msg, target })
+          logger.warn?.('upstream ws failed', {
+            sid: sidShort,
+            channelId,
+            targetPath: channelTargetPath,
+            error: msg,
+            target,
+          })
           sendControl({ t: 'error', message: `upstream ws: ${msg}` })
           shutdown(1011, 'upstream failed')
           return
@@ -1442,32 +1559,179 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         try { upstreamWs?.close(1000, 'relay closed') } catch {}
         return
       }
+      upstreamOpened = true
+      upstreamOpenedAt = Date.now()
+      upstreamLastActivityAt = upstreamOpenedAt
+      missingPong = 0
       upstreamWs.on('message', (payload, isText) => {
         if (closed) return
+        upstreamLastActivityAt = Date.now()
+        missingPong = 0
         sendData(isText ? 0x1 : 0x2, payload)
       })
+      upstreamWs.on('pong', () => {
+        upstreamLastActivityAt = Date.now()
+        missingPong = 0
+      })
       upstreamWs.on('close', (code, reason) => {
-        sendControl({ t: 'close', code, reason: String(reason ?? '') })
-        shutdown(code === 1005 ? 1000 : code, String(reason ?? ''))
+        if (closed) return
+        const reasonStr = String(reason ?? '')
+        logger.info?.('e2e upstream ws close', {
+          sid: sidShort,
+          channelId,
+          targetPath: channelTargetPath,
+          code,
+          reason: reasonStr,
+          livedMs: Date.now() - upstreamOpenedAt,
+        })
+        shutdown(code === 1005 ? 1000 : code, reasonStr, {
+          t: 'close',
+          code,
+          reason: reasonStr,
+          channel: channelId,
+          ts: Date.now(),
+        })
       })
       upstreamWs.on('error', (error) => {
+        if (closed) return
+        logger.warn?.('e2e upstream ws error', {
+          sid: sidShort,
+          channelId,
+          targetPath: channelTargetPath,
+          error: String(error?.message ?? error),
+        })
         sendControl({ t: 'error', message: String(error?.message ?? error) })
       })
-      upstreamWs.on('ping', (payload) => client.ping(payload))
+      upstreamWs.on('ping', (payload) => {
+        if (closed) return
+        upstreamLastActivityAt = Date.now()
+        missingPong = 0
+        client.ping(payload)
+      })
+      // 本机上游 WS 保活：以「连续 3 次 ping 未收到任何帧/pong」判死，而不是把空闲直接当死连接
+      upstreamKeepaliveTimer = setInterval(() => {
+        if (closed || !upstreamWs) return
+        if (upstreamWs.closed) {
+          logger.warn?.('upstream ws already closed', {
+            sid: sidShort,
+            channelId,
+            targetPath: channelTargetPath,
+            idleMs: Date.now() - upstreamLastActivityAt,
+          })
+          shutdown(1011, 'upstream closed', {
+            t: 'close',
+            code: 1011,
+            reason: 'upstream closed',
+            channel: channelId,
+            ts: Date.now(),
+          })
+          return
+        }
+        const idleMs = Date.now() - upstreamLastActivityAt
+        if (idleMs < 15_000) return
+        let pingOk = false
+        try { pingOk = upstreamWs.ping() } catch (error) {
+          logger.warn?.('upstream ws ping failed', {
+            sid: sidShort,
+            channelId,
+            targetPath: channelTargetPath,
+            error: String(error?.message ?? error),
+          })
+        }
+        if (!pingOk) {
+          logger.warn?.('upstream ws ping write failed', {
+            sid: sidShort,
+            channelId,
+            targetPath: channelTargetPath,
+            idleMs,
+            missingPong,
+          })
+          shutdown(1011, 'upstream timeout', {
+            t: 'close',
+            code: 1011,
+            reason: 'upstream timeout',
+            channel: channelId,
+            ts: Date.now(),
+          })
+          return
+        }
+        pingSent += 1
+        missingPong += 1
+        logger.info?.('e2e upstream ws ping', {
+          sid: sidShort,
+          channelId,
+          targetPath: channelTargetPath,
+          idleMs,
+          pingSent,
+          missingPong,
+        })
+        if (missingPong >= 3) {
+          logger.warn?.('upstream ws keepalive timeout', {
+            sid: sidShort,
+            channelId,
+            targetPath: channelTargetPath,
+            idleMs,
+            missingPong,
+            pingSent,
+          })
+          shutdown(1011, 'upstream timeout', {
+            t: 'close',
+            code: 1011,
+            reason: 'upstream timeout',
+            channel: channelId,
+            ts: Date.now(),
+          })
+        }
+      }, 15_000)
+      upstreamKeepaliveTimer.unref?.()
       for (const item of queue.splice(0)) deliverUpstream(item)
     }
 
     const deliverUpstream = (message) => {
+      if (closed) return
       if (!upstreamWs) {
         queue.push(message)
         return
       }
-      if (message.opcode === 0x1) upstreamWs.sendText(message.payload)
-      else upstreamWs.sendBinary(message.payload)
+      if (upstreamWs.closed) {
+        logger.warn?.('upstream ws closed before client frame', {
+          sid: sidShort,
+          channelId,
+          targetPath: channelTargetPath,
+        })
+        shutdown(1011, 'upstream closed', {
+          t: 'close',
+          code: 1011,
+          reason: 'upstream closed',
+          channel: channelId,
+          ts: Date.now(),
+        })
+        return
+      }
+      const ok = message.opcode === 0x1
+        ? upstreamWs.sendText(message.payload)
+        : upstreamWs.sendBinary(message.payload)
+      if (!ok) {
+        logger.warn?.('upstream ws write failed', {
+          sid: sidShort,
+          channelId,
+          targetPath: channelTargetPath,
+          opcode: message.opcode,
+          bytes: message.payload?.length ?? 0,
+        })
+        shutdown(1011, 'upstream write failed', {
+          t: 'close',
+          code: 1011,
+          reason: 'upstream write failed',
+          channel: channelId,
+          ts: Date.now(),
+        })
+      }
     }
 
     client.on('message', (payload, isText) => {
       if (closed) return
+      if (channel) channel.bytesIn += payload?.length ?? 0
       if (isText) {
         // 明文控制帧只允许出现在上游就绪前；其它一律拒绝，避免绕过加密
         return
@@ -1498,8 +1762,33 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
           } catch {
             continue
           }
-          if (init?.t === 'init' && !upstreamWs) openUpstream(init)
-          else if (init?.t === 'ping') sendControl({ t: 'pong' })
+          if (init?.t === 'init' && !upstreamInitStarted) openUpstream(init)
+          else if (init?.t === 'ping') {
+            // 端到端探活：若上游已断开则立即下发 close 通知客户端重连，不伪装成 pong
+            if (upstreamOpened && (!upstreamWs || upstreamWs.closed)) {
+              logger.warn?.('upstream ws closed on client ping', {
+                sid: sidShort,
+                channelId,
+                targetPath: channelTargetPath,
+              })
+              shutdown(1011, 'upstream closed', {
+                t: 'close',
+                code: 1011,
+                reason: 'upstream closed',
+                channel: channelId,
+                ts: Date.now(),
+              })
+              return
+            }
+            if (upstreamWs && !upstreamWs.closed && Date.now() - upstreamLastActivityAt >= 10_000) {
+              try { upstreamWs.ping() } catch {}
+            }
+            sendControl({
+              t: 'pong',
+              ...(init?.ts !== undefined ? { ts: init.ts } : {}),
+              upstream: Boolean(upstreamWs && !upstreamWs.closed),
+            })
+          }
           else if (init?.t === 'close') shutdown(1000, 'client closed')
           continue
         }
@@ -1522,8 +1811,18 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       }
     })
 
-    client.on('close', () => shutdown(1000, 'client closed'))
-    client.on('error', () => shutdown(1011, 'client error'))
+    client.on('close', (code, reason) => {
+      shutdown(code === 1005 ? 1000 : code, String(reason ?? 'client closed'))
+    })
+    client.on('error', (error) => {
+      logger.warn?.('e2e ws client error', {
+        sid: sidShort,
+        channelId,
+        targetPath: channelTargetPath,
+        error: String(error?.message ?? error),
+      })
+      shutdown(1011, 'client error')
+    })
   }
 
   /** App / 明文通道的 WS 直通：cookie 注入后把帧原样搬运，不做 L7 解析。 */
@@ -1531,17 +1830,33 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     const plainMaxPayload = Math.max(config.proxy.maxBodyBytes ?? 64 * 1024 * 1024, config.e2e.maxFrameBytes)
     const client = acceptUpgrade(req, socket, head, { maxPayload: plainMaxPayload })
     if (!client) return
+    const openedAt = Date.now()
     const headers = scrubUpstreamHeaders(req.headers, { method: 'GET', ws: true, target: wsTarget })
     const target = wsTarget
       ? `${gatewayWsBase}${pathQuery}`
       : `ws://${upstream.info.host}:${String(upstream.info.port)}${pathQuery}`
     const queue = []
     let upstreamWs = null
+    let upstreamLastActivityAt = 0
+    let upstreamKeepaliveTimer = null
+    let missingPong = 0
     let closed = false
+    logger.info?.('plain ws open', { path: pathQuery, target, remote: clientAddr(req) })
     const shutdown = (code = 1000, reason = 'relay closed') => {
       if (closed) return
       closed = true
+      if (upstreamKeepaliveTimer) {
+        clearInterval(upstreamKeepaliveTimer)
+        upstreamKeepaliveTimer = null
+      }
       plainEntry?.sockets?.delete(shutdown)
+      logger.info?.('plain ws shutdown', {
+        path: pathQuery,
+        code,
+        reason,
+        livedMs: Date.now() - openedAt,
+        upstreamClosed: Boolean(upstreamWs?.closed),
+      })
       try {
         upstreamWs?.close(code, reason)
       } catch {}
@@ -1556,34 +1871,49 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         queue.push({ payload, isText })
         return
       }
-      if (isText) upstreamWs.sendText(payload)
-      else upstreamWs.sendBinary(payload)
+      if (upstreamWs.closed) {
+        shutdown(1011, 'upstream closed')
+        return
+      }
+      const ok = isText ? upstreamWs.sendText(payload) : upstreamWs.sendBinary(payload)
+      if (!ok) shutdown(1011, 'upstream write failed')
     })
     client.on('ping', (payload) => upstreamWs?.ping(payload))
-    client.on('close', () => shutdown(1000, 'client closed'))
+    client.on('close', (code, reason) => shutdown(code === 1005 ? 1000 : code, String(reason ?? 'client closed')))
     client.on('error', (error) => {
-      logger.warn('plain ws client error', { error: String(error?.message ?? error) })
+      logger.warn?.('plain ws client error', { path: pathQuery, error: String(error?.message ?? error) })
       shutdown(1011, 'client error')
     })
     try {
       upstreamWs = await connectWebSocket(target, { headers, maxPayload: plainMaxPayload })
     } catch (error) {
       const msg = String(error?.message ?? error)
-      if (!wsTarget && /\b(401|403)\b/.test(msg)) {
-        await upstream.onUnauthorized().catch(() => {})
+      const shouldRefreshUpstream = !wsTarget && /\b(401|403)\b|ECONNREFUSED|ECONNRESET|ETIMEDOUT/i.test(msg)
+      if (shouldRefreshUpstream) {
+        if (/\b(401|403)\b/.test(msg)) {
+          await upstream.onUnauthorized().catch(() => {})
+        } else {
+          await ensureUpstreamWithBackoff().catch(() => {})
+        }
         const retryHeaders = scrubUpstreamHeaders(req.headers, { method: 'GET', ws: true })
-        const retryTarget = `ws://${upstream.info.host}:${String(upstream.info.port)}${pathQuery}`
+        const retryTarget = wsTarget
+          ? `${gatewayWsBase}${pathQuery}`
+          : `ws://${upstream.info.host}:${String(upstream.info.port)}${pathQuery}`
         try {
           upstreamWs = await connectWebSocket(retryTarget, { headers: retryHeaders, maxPayload: plainMaxPayload })
         } catch (retryError) {
           stats.errors += 1
-          logger.warn('plain ws upstream failed after reauth', { error: String(retryError?.message ?? retryError), target: retryTarget })
+          logger.warn?.('plain ws upstream failed after refresh', {
+            path: pathQuery,
+            error: String(retryError?.message ?? retryError),
+            target: retryTarget,
+          })
           shutdown(1011, 'upstream failed')
           return
         }
       } else {
         stats.errors += 1
-        logger.warn('plain ws upstream failed', { error: msg, target })
+        logger.warn?.('plain ws upstream failed', { path: pathQuery, error: msg, target })
         shutdown(1011, 'upstream failed')
         return
       }
@@ -1593,17 +1923,64 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       return
     }
     stats.ws += 1
+    upstreamLastActivityAt = Date.now()
+    missingPong = 0
     upstreamWs.on('message', (payload, isText) => {
       if (closed) return
+      upstreamLastActivityAt = Date.now()
+      missingPong = 0
       if (isText) client.sendText(payload)
       else client.sendBinary(payload)
     })
-    upstreamWs.on('close', (code, reason) => shutdown(code === 1005 ? 1000 : code, String(reason ?? '')))
+    upstreamWs.on('pong', () => {
+      upstreamLastActivityAt = Date.now()
+      missingPong = 0
+    })
+    upstreamWs.on('close', (code, reason) => {
+      if (closed) return
+      const reasonStr = String(reason ?? '')
+      logger.info?.('plain ws upstream close', {
+        path: pathQuery,
+        code,
+        reason: reasonStr,
+        livedMs: Date.now() - openedAt,
+      })
+      shutdown(code === 1005 ? 1000 : code, reasonStr)
+    })
     upstreamWs.on('error', (error) => {
-      logger.warn('plain ws upstream error', { error: String(error?.message ?? error), target })
+      if (closed) return
+      logger.warn?.('plain ws upstream error', { path: pathQuery, error: String(error?.message ?? error), target })
       shutdown(1011, 'upstream error')
     })
-    upstreamWs.on('ping', (payload) => client.ping(payload))
+    upstreamWs.on('ping', (payload) => {
+      if (closed) return
+      upstreamLastActivityAt = Date.now()
+      missingPong = 0
+      client.ping(payload)
+    })
+    upstreamKeepaliveTimer = setInterval(() => {
+      if (closed || !upstreamWs) return
+      if (upstreamWs.closed) {
+        logger.warn?.('plain ws upstream already closed', { path: pathQuery })
+        shutdown(1011, 'upstream closed')
+        return
+      }
+      const idleMs = Date.now() - upstreamLastActivityAt
+      if (idleMs < 15_000) return
+      let pingOk = false
+      try { pingOk = upstreamWs.ping() } catch {}
+      if (!pingOk) {
+        logger.warn?.('plain ws ping write failed', { path: pathQuery, idleMs, missingPong })
+        shutdown(1011, 'upstream timeout')
+        return
+      }
+      missingPong += 1
+      if (missingPong >= 3) {
+        logger.warn?.('plain ws keepalive timeout', { path: pathQuery, idleMs, missingPong })
+        shutdown(1011, 'upstream timeout')
+      }
+    }, 15_000)
+    upstreamKeepaliveTimer.unref?.()
     for (const item of queue.splice(0)) {
       if (item.isText) upstreamWs.sendText(item.payload)
       else upstreamWs.sendBinary(item.payload)
@@ -1924,16 +2301,24 @@ ${bodyContent}
     },
     /** 主动向在线会话推送新 PSK（WS 控制帧）。 */
     pushRenewal(session, payload) {
-      if (!session?.ws || session.authMode !== 'psk') return false
-      const frame = sealFrame({
-        key: session.keys.s2c,
-        sid: session.sid,
-        seq: sessions.nextSeq(session),
-        type: FRAME_CONTROL,
-        plaintext: Buffer.from(JSON.stringify({ t: 'rotate', renew: payload })),
-        aadExtra: sessionAad(session, 's2c'),
-      })
-      return session.ws.sendBinary(encodeLengthPrefixed(frame))
+      if (!session?.channels?.size || session.authMode !== 'psk') return false
+      let pushed = 0
+      for (const { client } of session.channels.values()) {
+        if (!client || client.closed) continue
+        const frame = sealFrame({
+          key: session.keys.s2c,
+          sid: session.sid,
+          seq: sessions.nextSeq(session),
+          type: FRAME_CONTROL,
+          plaintext: Buffer.from(JSON.stringify({ t: 'rotate', renew: payload })),
+          aadExtra: sessionAad(session, 's2c'),
+        })
+        if (client.sendBinary(encodeLengthPrefixed(frame))) pushed += 1
+      }
+      if (pushed > 0) {
+        logger.info?.('e2e psk renewal pushed', { sid: session.sidB64.slice(0, 8), channels: pushed })
+      }
+      return pushed > 0
     },
     /** 吊销明文/App 直连会话并断开其活跃 WS（令牌轮换或开启严格模式后旧设备必须升级/重连）。 */
     revokePlainSessions(channel = null, { keepToken = null } = {}) {

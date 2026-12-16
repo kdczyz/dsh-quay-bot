@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { readTextFile, writeTextFile } from '../../settings/store.js'
 import { isAndroidAppRuntime } from '../../virtual-screen/host/android-native.js'
 import { BUILTIN_SKILLS_ROOT } from './isolation.js'
+import { AGENT_REACH_SKILL, WEB_ACCESS_SKILL, renderWebSearchProtocol } from './web-search.js'
 import {
   auditBotPrompt,
   botPromptSpec,
@@ -85,6 +86,8 @@ export const renderInitialMemory = (bot, store, options = {}) => {
     '|---|---|---|',
     browserRow,
     ...(mobileDeviceRow ? [mobileDeviceRow] : []),
+    '| Web Search, Page Fetch & Real-Browser CDP | `web-access` | `web_search`, `web_fetch`, `bash`, CDP proxy |',
+    '| Platform Read-Only Channels (XHS/Bilibili/X/Reddit/YouTube/...) | `agent-reach` | bundled launcher / Agent Reach MCP |',
     '| Team Comms, Bot CRUD & Multi-Bot Group Rooms | `bot-team-control` | `bot_team`, `message_agent`, `bot_manage`, `room_manage` |',
     '| Group Room Task-Fit & Formal Completion | `team-collaboration`, `room-completion` | `claim_subtask`, `room_task_progress`, `room_finish_task` |',
     '| Persistent Automated Schedules | `scheduled-routines` | `scheduled_tasks` |',
@@ -113,17 +116,17 @@ export const seedInitialMemoryHub = async (memory, store, bot) => {
     const existing = typeof memory.readSceneForBot === 'function'
       ? await memory.readSceneForBot(bot, { sceneId: 'bot-bootstrap' }).catch(() => null)
       : null
-    if (existing?.ok && typeof existing.text === 'string' && existing.text.includes('bot-bootstrap-v1')) {
+    if (existing?.ok && typeof existing.text === 'string' && existing.text.includes('bot-bootstrap-v2')) {
       return { ok: true, skipped: true }
     }
     const isAndroidMobile = isAndroidAppRuntime()
     const content = [
-      '[bot-bootstrap-v1]',
+      '[bot-bootstrap-v2]',
       `Bot=${bot.name}(${bot.id}) Workspace=${bot.dir || ''}.`,
       `SkillsPriority: ${bot.dir ? `${bot.dir}/.dsh/skills` : '<bot>/.dsh/skills'} > ${store?.skillsRoot || '$DSH_HOME/botmode/skills'} > ${BUILTIN_SKILLS_ROOT} > shared normal skills.`,
       isAndroidMobile
-        ? 'BuiltinSkills: android-browser-automation (L1 CLI -> L2 mcp__browser__* DOM semantic -> L3 screen_* visual fallback -> L4 screen_request_help), bot-team-control (message_agent/bot_manage/room_manage), team-collaboration, room-completion, scheduled-routines (scheduled_tasks), artifact-delivery (publish_artifact/system_info), memory-hygiene (MEMORY.md & scene compaction).'
-        : 'BuiltinSkills: browser-desktop-automation (L1 CLI -> L2 agent-browser/OSS -> L3 screen_* -> L4 screen_request_help), bot-team-control (message_agent/bot_manage/room_manage), team-collaboration, room-completion, scheduled-routines (scheduled_tasks), artifact-delivery (publish_artifact/system_info), memory-hygiene (MEMORY.md & scene compaction).',
+        ? 'BuiltinSkills: web-access (web_search/web_fetch/curl -> CDP proxy when available), agent-reach (read-only platform channels via bundled launcher or MCP), android-browser-automation (L1 CLI -> L2 mcp__browser__* DOM semantic -> L3 screen_* visual fallback -> L4 screen_request_help), bot-team-control (message_agent/bot_manage/room_manage), team-collaboration, room-completion, scheduled-routines (scheduled_tasks), artifact-delivery (publish_artifact/system_info), memory-hygiene (MEMORY.md & scene compaction).'
+        : 'BuiltinSkills: web-access (web_search/web_fetch/curl -> CDP proxy on real browser), agent-reach (read-only platform channels via bundled launcher or MCP), browser-desktop-automation (L1 CLI -> L2 agent-browser/OSS -> L3 screen_* -> L4 screen_request_help), bot-team-control (message_agent/bot_manage/room_manage), team-collaboration, room-completion, scheduled-routines (scheduled_tasks), artifact-delivery (publish_artifact/system_info), memory-hygiene (MEMORY.md & scene compaction).',
       `MCPPriority: ${store?.mcpConfigPath || '$DSH_HOME/botmode/mcp.json'} > shared DSH MCP (invoke mcp__<server>__<tool> / list_mcp_resources).`,
     ].join(' ')
     return await memory.saveMemoryForBot(bot, {
@@ -280,8 +283,8 @@ export const personaBlock = async (store, bot, state, options = {}) => {
       ? `   - Resolution order in Bot Mode: \`${bot.dir ? `${bot.dir}/.dsh/skills` : '<bot>/.dsh/skills'}\` → \`${store?.skillsRoot || '$DSH_HOME/botmode/skills'}\` → \`${BUILTIN_SKILLS_ROOT}\` → shared normal-mode skills.`
       : `   - Resolution order in Bot Mode: \`${bot.dir ? `${bot.dir}/.dsh/skills` : '<bot>/.dsh/skills'}\` → \`${store?.skillsRoot || '$DSH_HOME/botmode/skills'}\` → \`${BUILTIN_SKILLS_ROOT}\` → shared normal-mode skills (e.g. \`agent-browser\`, \`webapp-testing\`).`,
     isAndroidMobile
-      ? '   - Built-in Bot skills always outrank same-name normal-mode skills: `android-browser-automation` (Android built-in Chromium semantic DOM `mcp__browser__*` -> visual `screen_*` -> governed takeover), `bot-team-control` (1:1 comms, Bot CRUD, Group Room creation), `team-collaboration`, `room-completion`, `scheduled-routines` (persistent schedules via `scheduled_tasks`), `artifact-delivery` (deliverable publishing & host health), and `memory-hygiene` (`MEMORY.md` compaction & Memory Hub curation).'
-      : '   - Built-in Bot skills always outrank same-name normal-mode skills: `browser-desktop-automation` (progressive L1→L4 web/GUI automation & human takeover), `bot-team-control` (1:1 comms, Bot CRUD, Group Room creation), `team-collaboration`, `room-completion`, `scheduled-routines` (persistent schedules via `scheduled_tasks`), `artifact-delivery` (deliverable publishing & host health), and `memory-hygiene` (`MEMORY.md` compaction & Memory Hub curation).',
+      ? `   - Built-in Bot skills always outrank same-name normal-mode skills: \`${WEB_ACCESS_SKILL}\` (web search/fetch strategy + CDP proxy when available), \`${AGENT_REACH_SKILL}\` (read-only platform channels via bundled launcher or MCP), \`android-browser-automation\` (Android built-in Chromium semantic DOM \`mcp__browser__*\` -> visual \`screen_*\` -> governed takeover), \`bot-team-control\` (1:1 comms, Bot CRUD, Group Room creation), \`team-collaboration\`, \`room-completion\`, \`scheduled-routines\` (persistent schedules via \`scheduled_tasks\`), \`artifact-delivery\` (deliverable publishing & host health), and \`memory-hygiene\` (\`MEMORY.md\` compaction & Memory Hub curation).`
+      : `   - Built-in Bot skills always outrank same-name normal-mode skills: \`${WEB_ACCESS_SKILL}\` (web search/fetch strategy + CDP proxy on the real browser), \`${AGENT_REACH_SKILL}\` (read-only platform channels via bundled launcher or MCP), \`browser-desktop-automation\` (progressive L1→L4 GUI automation & human takeover), \`bot-team-control\` (1:1 comms, Bot CRUD, Group Room creation), \`team-collaboration\`, \`room-completion\`, \`scheduled-routines\` (persistent schedules via \`scheduled_tasks\`), \`artifact-delivery\` (deliverable publishing & host health), and \`memory-hygiene\` (\`MEMORY.md\` compaction & Memory Hub curation).`,
     '3. **Memory Hygiene (Zero Redundancy)**:',
     '   - Persist only high-signal, evolving facts via `memory_save` or `MEMORY.md` (user preferences, verified environment facts, failure lessons, active routine/room IDs).',
     '   - NEVER copy static system-prompt rules or full `SKILL.md` texts into memory.',
@@ -336,6 +339,12 @@ export const personaBlock = async (store, bot, state, options = {}) => {
     ...workingContext,
     '',
     ...executionProtocol,
+    '',
+    renderWebSearchProtocol({
+      tools: Array.isArray(options.toolNames) ? options.toolNames : [],
+      kind: isRoomSession ? 'room' : 'primary',
+      androidMobile: isAndroidMobile,
+    }),
     '',
     '## Session Rules',
     '',

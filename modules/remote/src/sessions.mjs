@@ -75,7 +75,7 @@ export class SessionStore {
       renewKid: pskKid,
       remote,
       userAgent,
-      ws: null,
+      channels: new Map(),
       sockets: new Set(),
       bytesIn: 0,
       bytesOut: 0,
@@ -103,9 +103,12 @@ export class SessionStore {
   delete(sidB64, { code = 1000, reason = 'session closed' } = {}) {
     const session = this.sessions.get(sidB64)
     if (!session) return
-    try {
-      session.ws?.close?.(code, reason)
-    } catch {}
+    if (session.channels) {
+      for (const { client } of [...session.channels.values()]) {
+        try { client?.close?.(code, reason) } catch {}
+      }
+      session.channels.clear()
+    }
     if (session.sockets) {
       for (const closeSocket of [...session.sockets]) {
         try { closeSocket(code, reason) } catch {}
@@ -170,7 +173,8 @@ export class SessionStore {
       expiresAt: new Date(session.expiresAt).toISOString(),
       remote: session.remote,
       userAgent: session.userAgent,
-      ws: Boolean(session.ws),
+      ws: Boolean(session.channels?.size),
+      channels: session.channels?.size ?? 0,
       bytesIn: session.bytesIn,
       bytesOut: session.bytesOut,
     }))

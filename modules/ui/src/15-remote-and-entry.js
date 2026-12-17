@@ -742,6 +742,29 @@
           locale: NS,
         }, PanelIcon))
 
+        const homeFilesLabel = () => {
+          const active = String((locale.getLocale() && locale.getLocale().active) || '').toLowerCase()
+          return active.startsWith('zh') ? '本机文件' : 'Local Files'
+        }
+        function HomeFilesIcon(props) {
+          const size = props.size || 16
+          return h('svg', {
+            width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true,
+          },
+            h('path', {
+              d: 'M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5v-9Z',
+              stroke: 'currentColor', strokeWidth: 1.6, strokeLinejoin: 'round',
+            }),
+            h('path', { d: 'M3 10h18', stroke: 'currentColor', strokeWidth: 1.6 }))
+        }
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist',
+          id: HOME_FILES_PANEL_ID,
+          order: 21,
+          label: homeFilesLabel,
+          locale: NS,
+        }, HomeFilesIcon))
+
         class PageBoundary extends React.Component {
           constructor(props) {
             super(props)
@@ -765,6 +788,14 @@
           key: PANEL_ID,
           locale: NS,
         }, () => h(PageBoundary, null, h(BotsPage))))
+
+        ctx.slots.inject('main', () => ctx.slots.register({
+          name: 'main',
+          key: HOME_FILES_PANEL_ID,
+          locale: NS,
+        }, () => h(PageBoundary, null,
+          h('div', { className: 'bm-page', style: { padding: '24px', height: '100%', overflow: 'auto' } },
+            h(HomeFilesPanel)))))
       },
     }
   },

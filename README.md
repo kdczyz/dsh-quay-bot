@@ -118,6 +118,8 @@ Quay Bot 就是把这四件事**逐项落到 DeepSeek Harness 的真能力上**�
 
 - **原生 Bot 形象**：19 款内置形象 + 12 套黏土色板 + 自定义 JSON，12 字段偏好（`avatarId` / `customJson` / `color` / `eyeColor` / `material` / `clay` / `yaw` / `pitch` / `orbit` / `badge` / `depth` / `followPointer`），拖动可 3D 旋转、轻点可「逗一下」，状态随 Agent 信号在 `idle / thinking / working / waiting / blocked / done` 间过渡。
 - **产物面板**：回复里的 `<artifact>` 与交付文件自动归档，支持文本 / Markdown / 代码 / 图片在线预览、单文件下载、一键打包 ZIP（含 `manifest.json`），带 SHA-256 与工作区路径约束（单文件上限 64 MB）。
+- **本机文件下载（网关传输）**：设置 →「本机文件」面板浏览当前用户主目录（`os.homedir()`，可用 `DSH_HOME_FILES_ROOT` 覆盖）下的任意文件夹，单文件经网关流式下载、整个文件夹实时打成 ZIP 下载；所有路径都经 realpath 校验，严格限制在主目录内（符号链接逃逸会被拒绝）。Bot 也可通过 `home_file_download` 工具列出目录或生成网关下载链接。
+  - **访问权限**：面板工具栏齿轮按钮可配置 `homeFiles`（`settings.homeFiles`）：`enabled` 总开关、`allowRoot` 是否允许主目录本身、`allowedPaths` 相对主目录的路径白名单（每行一个；留空且 allowRoot=true 放行整个主目录，否则仅放行白名单子目录）。经 `GET/PUT /botmode/api/home-files/config` 读写，越权路径返回 403。
 - **回复格式协议**：可开关地给 Bot 注入扩展 Markdown（GFM 表格 / Callouts / Diff / 折叠块）、Mermaid 流程图与 LaTeX 公式、结构化 `<artifact>` 卡片、指标与文件卡片、多模态输出，并带实时格式预览。
 
 ### 隔离与治理：Harness 模式 ↔ Bot 模式
@@ -294,6 +296,7 @@ npm run build:ui && npm test       # 构建前端 UI 并运行全部无头测试
 | `memory_save` + `memory_*_search` / `memory_read_scene` | 显式落库与分层检索 |
 | `screen_screenshot` / `screen_click` / `screen_type` / `screen_key` / `screen_scroll` / `screen_drag` / `screen_open_app` / `screen_windows` / `screen_request_help` | 虚拟桌面操控与求助 |
 | `system_info` / `publish_artifact` | 宿主机指标、产物发布 |
+| `home_file_download` | 浏览用户主目录、生成单文件或整个文件夹（ZIP）的网关下载链接 |
 
 ### HTTP
 
@@ -311,6 +314,8 @@ npm run build:ui && npm test       # 构建前端 UI 并运行全部无头测试
 | `GET /botmode/api/screen/{status,preview,stream,audit}`、`POST /botmode/api/screen/{input,files}` | 虚拟屏管理面代理 |
 | `GET / PUT /botmode/api/avatar`、`GET /botmode/api/avatar/catalog` | 形象偏好与目录 |
 | `GET / POST / DELETE /botmode/api/artifacts`、`POST /botmode/api/artifacts/bundle` | 产物列表、下载、打包 ZIP |
+| `GET /botmode/api/home-files/list?path=...`、`GET /botmode/api/home-files/download?path=...` | 浏览用户主目录、单文件/文件夹（ZIP）经网关下载 |
+| `GET / PUT /botmode/api/home-files/config` | 本机文件访问权限配置（开关 / 主目录 / 路径白名单） |
 | `POST /botmode/api/webhook/<id>` | 入站事件触发（Bearer / `X-Botmode-Secret` / HMAC-SHA256） |
 
 BotScreen 网关（`127.0.0.1:6200`）另有一套 API：管理面 `/api/screens/*`（start / stop / freeze / thaw / takeover / release / brake / preview / audit / files / avatar）、Agent 面 `/api/agent/{bot}/*`（screenshot / click / type / key / scroll / drag / open_app / windows / request_help / wait_release）、宿主指标 `/api/system/*` 与 `/api/artifacts/*`。

@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
     const { useState, useMemo, useEffect, useRef, useCallback, useSyncExternalStore } = React
 
     const PANEL_ID = 'botmode'
+    const HOME_FILES_PANEL_ID = 'botmode-home-files'
     /* A 方案：直连 botscreen 网关的 WS —— 画面下行与键鼠上行复用同一条连接。
        经 Cloudflare 隧道时只有 WS 是逐帧透传，二进制 HTTP 流会被中间层缓冲住。 */
     const gatewaySocket = { current: null, botId: '', frames: 0 }

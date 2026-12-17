@@ -177,6 +177,23 @@ export const normalizeSystemSettings = (input, base = defaultSettingsState().sys
   }
 }
 
+export const normalizeHomeFilesSettings = (input, base = defaultSettingsState().homeFiles) => {
+  const cfg = input && typeof input === 'object' ? input : {}
+  const cleanPaths = (val) => {
+    if (!Array.isArray(val)) return [...(base.allowedPaths || [])]
+    return [...new Set(val
+      .filter(p => typeof p === 'string')
+      .map(p => p.trim().replace(/^\/+|\/+$/g, '').replace(/\\/g, '/'))
+      .filter(p => p !== '' && !p.split('/').includes('..'))
+      .slice(0, 200))]
+  }
+  return {
+    enabled: cfg.enabled !== undefined ? cfg.enabled !== false : base.enabled,
+    allowRoot: cfg.allowRoot !== undefined ? cfg.allowRoot !== false : base.allowRoot,
+    allowedPaths: cleanPaths(cfg.allowedPaths),
+  }
+}
+
 export const clampInt = (value, min, max, fallback) => {
   const num = Number(value)
   if (!Number.isFinite(num)) return fallback
@@ -240,6 +257,11 @@ export const defaultSettingsState = () => ({
     pushUrl: '',            // 可选：通过网关主动上报的目标接口 URL
     pushIntervalSec: 0,     // 0 = 关闭定时主动上报；>0 为秒级周期
     pushToken: '',          // 可选：主动上报鉴权 Token
+  },
+  homeFiles: {
+    enabled: true,          // 本机文件下载功能总开关
+    allowRoot: true,        // 允许访问用户主目录本身（关闭时仅允许白名单子目录）
+    allowedPaths: [],       // 相对主目录的路径白名单；为空且 allowRoot=true 表示放行整个主目录
   },
   routines: { ...DEFAULT_ROUTINE_SETTINGS },
   governance: {
@@ -460,6 +482,7 @@ export class BotStore {
         showActivityStrip: gc.showActivityStrip === true,
       },
       system: normalizeSystemSettings(settings.system, defaults.system),
+      homeFiles: normalizeHomeFilesSettings(settings.homeFiles, defaults.homeFiles),
       routines: normalizeRoutineSettings(settings.routines),
       governance: {
         requireApprovalForBotCrud: settings.governance?.requireApprovalForBotCrud !== false,

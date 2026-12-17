@@ -25,6 +25,7 @@ import { Dispatcher } from './modules/bot-core/runtime/dispatch.js'
 import { Rooms } from './modules/bot-core/rooms/rooms.js'
 import { Routines } from './modules/scheduler/routines.js'
 import { BotApi, PREFIX } from './modules/api/index.js'
+import { listHomeDirectory, resolveHomeRoot } from './modules/bot-core/runtime/home-files.js'
 import { Approvals } from './modules/bot-core/security/approvals.js'
 import { MemoryManager } from './modules/bot-core/memory/manager.js'
 import { MemoryReflector } from './modules/bot-core/memory/reflection.js'
@@ -81,7 +82,7 @@ const SCREEN_TOOLS = [
   'request_action_confirmation',
 ]
 const SYSTEM_TOOLS = ['system_info']
-const ARTIFACT_TOOLS = ['publish_artifact']
+const ARTIFACT_TOOLS = ['publish_artifact', 'home_file_download']
 const ORCHESTRATION_TOOLS = ['bot_manage', 'room_manage']
 const ROOM_COORDINATION_TOOLS = ['claim_subtask', 'room_task_progress', 'room_finish_task']
 const DEFAULT_PRIMARY_TOOLS = ['message_agent', 'bot_team', 'scheduled_tasks', ...ORCHESTRATION_TOOLS, ...MEMORY_TOOLS, ...SCREEN_TOOLS, ...SYSTEM_TOOLS, ...ARTIFACT_TOOLS]
@@ -2031,6 +2032,51 @@ export function apply(ctx) {
             : undefined
           const res = await api.getSystemInfo({ diskPaths: diskPath })
           return JSON.stringify(res)
+        },
+      },
+      {
+        name: 'home_file_download',
+        description: 'Browse folders under the local machine user\'s home directory and produce a gateway download URL for a file or an entire folder (zipped). Paths are relative to the user home and confined to it.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Path relative to the user home directory (e.g. "Documents", "Downloads/report.pdf"). Empty or "." means the home root.' },
+            action: { type: 'string', enum: ['list', 'download'], description: 'list = show folder contents; download = generate a download URL (default download).' },
+            inline: { type: 'boolean', description: 'For a single file, allow safe inline rendering instead of attachment (default false).' },
+            filename: { type: 'string', description: 'Optional download filename override.' },
+          },
+          additionalProperties: false,
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: String(value) }],
+        },
+        async execute(args) {
+          await ready
+          const action = args?.action === 'list' ? 'list' : 'download'
+          const relPath = typeof args?.path === 'string' ? args.path.trim() : ''
+          if (action === 'list') {
+            const root = await resolveHomeRoot()
+            const listing = await listHomeDirectory(relPath || '.', root)
+            if (!listing) return JSON.stringify({ ok: false, error: 'folder not found or outside the user home directory' })
+            return JSON.stringify({
+              ok: true,
+              path: listing.path,
+              items: listing.items.map(item => ({ name: item.name, kind: item.kind, size: item.size, path: item.path })),
+              hint: 'Use home_file_download with action="download" and the item path to get a download URL.',
+            })
+          }
+          if (relPath === '') return JSON.stringify({ ok: false, error: 'path is required for download' })
+          const result = {
+            ok: true,
+            path: relPath,
+            downloadUrl: api.homeFileDownloadUrl(relPath, {
+              inline: args?.inline === true,
+              filename: typeof args?.filename === 'string' ? args.filename : '',
+            }),
+            hint: 'Send this downloadUrl to the user; opening it through the gateway starts the file or folder (ZIP) download.',
+          }
+          return JSON.stringify(result)
         },
       },
       {

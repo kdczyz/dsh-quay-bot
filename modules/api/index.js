@@ -21,21 +21,34 @@
  *   POST artifacts/bundle — download multiple Agent reply artifacts as a ZIP archive via gateway
  *   DELETE artifacts    — delete an Agent reply artifact (`?id=...` or `DELETE artifacts/:id`)
  *   GET  files          — serve one local file inside the shared Bot workspace (`?path=...&inline=0`)
+ *   GET  home-files/list — browse a folder under the local user's home directory (`?path=...`)
+ *   GET  home-files/download — download a file or a whole folder (ZIP) from the home directory through the gateway
  *   POST image          — upload one image attachment
  *   GET  transcript     — fold one Bot Session log into readable chat turns (`?botId=`/`?roomId=`)
  *   GET  live           — SSE: Bot Session snapshot plus durable events and streamed chunks
  *   POST command        — one typed mutation or action
  */
 import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { completeImageRef, isCompleteImageRef } from '../bot-core/runtime/image-ref.js'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
+  collectHomeFiles,
+  isInlineSafe,
+  listHomeDirectory,
+  mimeForFilename,
+  resolveHomeFile,
+  resolveHomeRoot,
+} from '../bot-core/runtime/home-files.js'
+import { streamZip } from '../bot-core/runtime/zip-stream.js'
+import {
   clampInt,
   defaultSettingsState,
   newId,
   normalizeDiskPaths,
+  normalizeHomeFilesSettings,
   normalizeSystemSettings,
   readTextFile,
   writeTextFile,
@@ -115,6 +128,7 @@ const BOT_SCOPED_TOOL_NAMES = [
   'request_action_confirmation',
   'system_info',
   'publish_artifact',
+  'home_file_download',
   'skill',
 ]
 
@@ -1035,6 +1049,176 @@ export class BotApi {
         sendJson(res, 200, { ok: true, ...result, state: this.publicState() })
         return
       }
+      if (route === 'home-files/config' && req.method === 'GET') {
+        await this.store.load()
+        sendJson(res, 200, { ok: true, ...this.#currentHomeFilesSettings() })
+        return
+      }
+      if (route === 'home-files/config' && (req.method === 'PUT' || req.method === 'POST')) {
+        const ct = String(req.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase()
+        if (ct !== 'application/json') {
+          sendJson(res, 415, { ok: false, error: 'content-type must be application/json' })
+          return
+        }
+        const raw = await readBody(req)
+        if (raw === undefined) { sendJson(res, 413, { ok: false, error: 'body too large' }); return }
+        let payload
+        try { payload = JSON.parse(raw) } catch (_error) { sendJson(res, 400, { ok: false, error: 'invalid JSON' }); return }
+        await this.store.load()
+        const next = await this.store.mutate((state) => {
+          const current = normalizeHomeFilesSettings(state.settings?.homeFiles, defaultSettingsState().homeFiles)
+          const patch = payload?.config && typeof payload.config === 'object' ? payload.config : payload
+          const merged = {
+            enabled: patch.enabled !== undefined ? patch.enabled !== false : current.enabled,
+            allowRoot: patch.allowRoot !== undefined ? patch.allowRoot !== false : current.allowRoot,
+            allowedPaths: patch.allowedPaths !== undefined ? patch.allowedPaths : current.allowedPaths,
+          }
+          state.settings = state.settings || defaultSettingsState()
+          state.settings.homeFiles = normalizeHomeFilesSettings(merged, current)
+          return state.settings.homeFiles
+        })
+        sendJson(res, 200, { ok: true, ...(next || this.#currentHomeFilesSettings()) })
+        return
+      }
+      if (route === 'home-files/list' && (req.method === 'GET' || req.method === 'POST')) {
+        await this.store.load()
+        let rawPath = stringOr(url.searchParams.get('path')).trim()
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req)
+          if (body && typeof body === 'object') rawPath = stringOr(body.path || body.dir || body.folder).trim() || rawPath
+        }
+        const root = await resolveHomeRoot()
+        const access = this.#homeFilesAccess(rawPath || '.')
+        if (!access.allowed) {
+          sendJson(res, 403, { ok: false, error: access.reason, access: { enabled: access.config.enabled, allowRoot: access.config.allowRoot, allowedPaths: access.config.allowedPaths } })
+          return
+        }
+        const listing = await listHomeDirectory(rawPath || '.', root)
+        if (!listing) {
+          sendJson(res, 404, { ok: false, error: 'folder not found or outside the user home directory' })
+          return
+        }
+        sendJson(res, 200, { ok: true, root: root, ...listing })
+        return
+      }
+      if (route === 'home-files/download' && (req.method === 'GET' || req.method === 'POST' || req.method === 'HEAD')) {
+        await this.store.load()
+        let rawPath = stringOr(url.searchParams.get('path') || url.searchParams.get('file')).trim()
+        let inlineWanted = url.searchParams.get('inline') === '1' || url.searchParams.get('inline') === 'true'
+        let downloadName = stringOr(url.searchParams.get('filename')).trim()
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req)
+          if (body && typeof body === 'object') {
+            rawPath = stringOr(body.path || body.file).trim() || rawPath
+            if (body.inline !== undefined) inlineWanted = body.inline === true
+            downloadName = stringOr(body.filename).trim() || downloadName
+          }
+        }
+        if (!rawPath) {
+          sendJson(res, 400, { ok: false, error: 'missing path' })
+          return
+        }
+        const access = this.#homeFilesAccess(rawPath)
+        if (!access.allowed) {
+          sendJson(res, 403, { ok: false, error: access.reason, access: { enabled: access.config.enabled, allowRoot: access.config.allowRoot, allowedPaths: access.config.allowedPaths } })
+          return
+        }
+        const root = await resolveHomeRoot()
+        const ac = new AbortController()
+        const onAbort = () => ac.abort()
+        req.on?.('aborted', onAbort)
+        res.on?.('close', onAbort)
+        try {
+          // File: stream it directly with the right MIME type.
+          const file = await resolveHomeFile(rawPath, root)
+          if (file) {
+            const mimeType = downloadName ? mimeForFilename(downloadName) : file.mimeType
+            const filename = downloadName || file.name
+            const inline = inlineWanted && isInlineSafe(mimeType)
+            res.statusCode = 200
+            res.setHeader('content-type', mimeType)
+            res.setHeader('content-length', String(file.size))
+            res.setHeader('content-disposition', buildContentDisposition(filename, inline))
+            res.setHeader('cache-control', 'private, max-age=30')
+            res.setHeader('x-content-type-options', 'nosniff')
+            res.setHeader('x-home-file-name', encodeURIComponent(filename))
+            res.flushHeaders?.()
+            if (req.method === 'HEAD') { res.end(); return }
+            await new Promise((resolveDone, rejectDone) => {
+              const stream = createReadStream(file.path)
+              let settled = false
+              const settle = (err) => {
+                if (settled) return
+                settled = true
+                stream.off?.('error', onStreamError)
+                stream.off?.('end', onStreamEnd)
+                res.off?.('close', onResClose)
+                if (err) rejectDone(err)
+                else resolveDone()
+              }
+              const onStreamError = (err) => settle(err)
+              const onStreamEnd = () => settle()
+              const onResClose = () => settle()
+              stream.on('error', onStreamError)
+              stream.on('end', onStreamEnd)
+              res.on('close', onResClose)
+              const onAbort = () => stream.destroy()
+              ac.signal.addEventListener('abort', onAbort, { once: true })
+              stream.on('close', () => ac.signal.removeEventListener('abort', onAbort))
+              stream.pipe(res, { end: false })
+            })
+            if (!res.writableEnded) res.end()
+            return
+          }
+
+          // Directory: stream a ZIP archive of all files under it.
+          const collection = await collectHomeFiles(rawPath, root)
+          if (!collection) {
+            sendJson(res, 404, { ok: false, error: 'file or folder not found or outside the user home directory' })
+            return
+          }
+          const zipName = downloadName || `${collection.rootName}.zip`
+          res.statusCode = 200
+          res.setHeader('content-type', 'application/zip')
+          res.setHeader('content-disposition', buildContentDisposition(zipName, false))
+          res.setHeader('cache-control', 'no-store')
+          res.setHeader('x-content-type-options', 'nosniff')
+          res.setHeader('x-home-file-count', String(collection.files.length))
+          res.setHeader('x-home-file-truncated', collection.truncated ? '1' : '0')
+          res.setHeader('x-home-file-name', encodeURIComponent(zipName))
+          res.flushHeaders?.()
+          if (req.method === 'HEAD') { res.end(); return }
+          const result = await streamZip(collection.files, (chunk) => {
+            if (ac.signal.aborted || res.writableEnded) return Promise.resolve()
+            return new Promise((resolveDone, rejectDone) => {
+              const ok = res.write(chunk)
+              if (ok) return resolveDone()
+              const onDrain = () => { cleanup(); resolveDone() }
+              const onClose = () => { cleanup(); resolveDone() }
+              const cleanup = () => {
+                res.off?.('drain', onDrain)
+                res.off?.('close', onClose)
+              }
+              res.once('drain', onDrain)
+              res.once('close', onClose)
+            })
+          }, { signal: ac.signal })
+          if (!res.writableEnded) res.end()
+          this.logger?.info?.(`botmode: home-files zip ${collection.files.length} entries, ${result.bytes} bytes`)
+          return
+        } catch (error) {
+          if (!ac.signal.aborted && !res.headersSent) {
+            sendJson(res, error?.status || 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+          } else if (!res.writableEnded) {
+            res.end()
+          }
+        } finally {
+          req.off?.('aborted', onAbort)
+          res.off?.('close', onAbort)
+          ac.abort()
+        }
+        return
+      }
       if (route === 'files' && (req.method === 'GET' || req.method === 'HEAD')) {
         await this.store.load()
         const rawPath = stringOr(url.searchParams.get('path') || url.searchParams.get('file')).trim()
@@ -1604,6 +1788,15 @@ export class BotApi {
     }
   }
 
+  /** Gateway download URL for a path under the user home directory. */
+  homeFileDownloadUrl(filePath = '', { inline = false, filename = '' } = {}) {
+    const qs = new URLSearchParams()
+    qs.set('path', String(filePath ?? ''))
+    if (inline) qs.set('inline', '1')
+    if (filename) qs.set('filename', filename)
+    return `${PREFIX}home-files/download?${qs.toString()}`
+  }
+
   #artifactDownloadUrls(artifactId, botId = '') {
     const gw = this.screen?.gatewayUrl || 'http://127.0.0.1:6200'
     const encId = encodeURIComponent(artifactId)
@@ -2113,6 +2306,35 @@ export class BotApi {
       },
       rawBody: body,
     })
+  }
+
+  #currentHomeFilesSettings() {
+    const defaults = defaultSettingsState().homeFiles
+    return normalizeHomeFilesSettings(this.store.state?.settings?.homeFiles, defaults)
+  }
+
+  /**
+   * Access check for the Home Files gateway feature.
+   * Returns { allowed, reason, config }. A requested relative path is allowed when
+   * it sits under any configured whitelist entry, or the home root itself is allowed.
+   */
+  #homeFilesAccess(rawPath = '') {
+    const config = this.#currentHomeFilesSettings()
+    if (!config.enabled) return { allowed: false, reason: 'home-files access is disabled', config }
+    const rel = String(rawPath ?? '').trim().replace(/^\/+/, '').replace(/\\/g, '/')
+      .split('/').filter(Boolean).join('/')
+    if (rel.split('/').includes('..')) return { allowed: false, reason: 'path escapes the user home directory', config }
+    const allowedPaths = config.allowedPaths || []
+    if (allowedPaths.length > 0) {
+      const inWhitelist = allowedPaths.some((entry) => {
+        const base = String(entry).replace(/^\/+|\/+$/g, '')
+        return rel === base || rel.startsWith(`${base}/`)
+      })
+      if (!inWhitelist) return { allowed: false, reason: 'path is outside the allowed folders', config }
+    } else if (!config.allowRoot) {
+      return { allowed: false, reason: 'home root access is disabled and no folders are whitelisted', config }
+    }
+    return { allowed: true, reason: '', config }
   }
 
   #currentSystemSettings() {

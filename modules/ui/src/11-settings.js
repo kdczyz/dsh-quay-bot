@@ -1607,6 +1607,9 @@
           const selectedModelEntry = modelEntryOf(catalog, botModel)
 
           const renderModuleBody = () => {
+            if (moduleKey === 'homeFiles') {
+              return h('div', { className: 'bm-set-panel' }, h(HomeFilesPanel))
+            }
             if (moduleKey === 'memory') {
               return h('div', { className: 'bm-set-panel' },
                 h(MemoryHubPanel, { memory: props.memory, bots, onCommand: props.onCommand }),
@@ -2458,6 +2461,7 @@
               h('div', { className: 'bm-set-group-label' }, t('settings.groupWork')),
               h('div', { className: 'bm-set-card' },
                 navRow('workspace', 'workspace', t('settings.workspace'), ''),
+                navRow('homeFiles', 'workspace', t('settings.homeFiles'), ''),
                 navRow('routines', 'routines', t('settings.routines'), String(botRoutines.length)),
                 navRow('artifacts', 'artifacts', t('settings.artifacts'), String(artifacts.length)),
                 navRow('rooms', 'rooms', t('settings.rooms'), String(rooms.length))),

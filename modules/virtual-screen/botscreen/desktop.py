@@ -26,6 +26,9 @@ ASSETS = (
     "trash.png",
     "search.png",
     "terminal.png",
+    "file.png",
+    "image.png",
+    "textfile.png",
 )
 
 SEARCH_HTML = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">

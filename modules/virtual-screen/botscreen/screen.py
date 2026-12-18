@@ -467,7 +467,8 @@ class ScreenWorker:
             )
         rc_text = OPENBOX_RC.format(
             topbar_height=TOPBAR_HEIGHT if DESKTOP_SHELL else 0,
-            dock_margin=DOCK_MARGIN_BOTTOM if DESKTOP_SHELL else 0,
+            # 底部不留 margin：窗口最大化/全屏时直接铺到屏幕底边并盖住 Dock。
+            dock_margin=0,
         )
         with open(os.path.join(self.paths.runtime, "openbox", "rc.xml"), "w", encoding="utf-8") as fh:
             fh.write(rc_text)
@@ -925,7 +926,7 @@ class ScreenWorker:
         """在虚拟屏内拉起常用应用（隔离 HOME 与浏览器 Profile，严格位于顶部导航栏下方）。"""
         kind = (app or "chrome").strip().lower()
         top_offset = TOPBAR_HEIGHT + 12 if DESKTOP_SHELL else 0
-        bottom_pad = DOCK_MARGIN_BOTTOM + 8 if DESKTOP_SHELL else 0
+        bottom_pad = DOCK_MARGIN_BOTTOM + 8 if DESKTOP_SHELL else 0  # 普通窗口默认停在 Dock 上方
         win_w = SCREEN_WIDTH - 80 if DESKTOP_SHELL else SCREEN_WIDTH
         win_h = max(360, SCREEN_HEIGHT - top_offset - bottom_pad) if DESKTOP_SHELL else SCREEN_HEIGHT
         extra_env: Optional[dict] = None

@@ -29,41 +29,35 @@ def finish(img: Image.Image, name: str, size: int = 256) -> None:
 
 # ---------------------------------------------------------------- 壁纸 ------
 def wallpaper(w: int = 1280, h: int = 720, name: str = "wallpaper.png") -> None:
-    """参考图那种蓝底 + 斜向几何光斑。"""
+    """使用随仓库分发的毛绒玩偶壁纸源图（tools/wallpaper-source.jpg），居中裁切为 16:9 后缩放。"""
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "tools", "wallpaper-source.jpg")
+    if os.path.exists(src):
+        img = Image.open(src).convert("RGB")
+        tw, th = w, h
+        sw, sh = img.size
+        scale = max(tw / sw, th / sh)
+        nw, nh = int(round(sw * scale)), int(round(sh * scale))
+        img = img.resize((nw, nh), Image.LANCZOS)
+        left, top = max(0, (nw - tw) // 2), max(0, (nh - th) // 2)
+        img = img.crop((left, top, left + tw, top + th))
+        path = os.path.join(OUT, name)
+        img.save(path, optimize=True)
+        print(f"  {name} {os.path.getsize(path)} B")
+        return
+
+    # 源图缺失时回退到蓝底几何壁纸
     base_top = (22, 92, 138)
     base_bot = (16, 68, 106)
     img = Image.new("RGB", (w, h))
     px = img.load()
     for y in range(h):
         t = y / (h - 1)
-        r = int(base_top[0] + (base_bot[0] - base_top[0]) * t)
-        g = int(base_top[1] + (base_bot[1] - base_top[1]) * t)
-        b = int(base_top[2] + (base_bot[2] - base_top[2]) * t)
+        px_row = tuple(
+            int(base_top[i] + (base_bot[i] - base_top[i]) * t) for i in range(3)
+        )
         for x in range(w):
-            px[x, y] = (r, g, b)
-
-    # 斜向方块图案（半透明，制造参考图那种"瓦片"感）
-    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    tile = 190
-    for row in range(-2, h // tile + 3):
-        for col in range(-2, w // tile + 3):
-            x0 = col * tile + (row % 2) * tile // 2
-            y0 = row * int(tile * 0.62)
-            skew = 34
-            pts = [(x0 + skew, y0), (x0 + tile, y0), (x0 + tile - skew, y0 + int(tile * 0.62)),
-                   (x0, y0 + int(tile * 0.62))]
-            d.polygon(pts, fill=(255, 255, 255, 7), outline=(255, 255, 255, 10))
-    img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
-
-    # 左上角柔和高光
-    glow = Image.new("L", (w, h), 0)
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse([-w * 0.35, -h * 0.6, w * 0.9, h * 0.9], fill=70)
-    glow = glow.filter(ImageFilter.GaussianBlur(120))
-    white = Image.new("RGB", (w, h), (255, 255, 255))
-    img = Image.composite(white, img, glow.point(lambda v: int(v * 0.35)))
-
+            px[x, y] = px_row
     path = os.path.join(OUT, name)
     img.save(path, optimize=True)
     print(f"  {name} {os.path.getsize(path)} B")
@@ -186,6 +180,33 @@ def icon_text_placeholder(name: str, glyph: str, bg, fg, font_path: str) -> None
     finish(img, name)
 
 
+def icon_file_basic(name: str, accent, kind: str) -> None:
+    """桌面文件图标：文本/图片/通用文件。"""
+    img, d = canvas()
+    d.rounded_rectangle([44 * S, 20 * S, 212 * S, 236 * S], radius=20 * S,
+                        fill=(250, 252, 255), outline=(178, 190, 205), width=6 * S)
+    d.polygon([(158 * S, 20 * S), (212 * S, 74 * S), (212 * S, 36 * S), (176 * S, 20 * S)],
+              fill=(224, 232, 242), outline=(178, 190, 205))
+    d.line([(164 * S, 32 * S), (164 * S, 68 * S), (200 * S, 68 * S)], fill=(170, 184, 200), width=4 * S)
+    if kind == "text":
+        d.rounded_rectangle([58 * S, 102 * S, 128 * S, 114 * S], radius=5 * S, fill=accent)
+        for i, y in enumerate((138, 162, 186, 210)):
+            d.rounded_rectangle([58 * S, y * S, (196 if i < 3 else 160) * S, (y + 9) * S],
+                                radius=4 * S, fill=(158, 172, 190))
+    elif kind == "image":
+        d.rounded_rectangle([56 * S, 98 * S, 200 * S, 208 * S], radius=14 * S,
+                            fill=(224, 242, 255), outline=(150, 182, 210), width=4 * S)
+        d.ellipse([154 * S, 114 * S, 178 * S, 138 * S], fill=(251, 188, 5))
+        d.polygon([(66 * S, 196 * S), (110 * S, 142 * S), (146 * S, 184 * S), (194 * S, 196 * S)],
+                  fill=accent)
+    else:
+        d.rounded_rectangle([76 * S, 112 * S, 180 * S, 194 * S], radius=14 * S,
+                            fill=(232, 238, 246), outline=(150, 164, 182), width=5 * S)
+        d.line([(96 * S, 142 * S), (160 * S, 142 * S)], fill=(130, 146, 166), width=8 * S)
+        d.line([(96 * S, 166 * S), (142 * S, 166 * S)], fill=(130, 146, 166), width=8 * S)
+    finish(img, name)
+
+
 def main() -> None:
     os.makedirs(OUT, exist_ok=True)
     print("壁纸:")
@@ -198,6 +219,9 @@ def main() -> None:
     icon_trash()
     icon_search()
     icon_terminal()
+    icon_file_basic("textfile.png", (66, 133, 244), "text")
+    icon_file_basic("image.png", (66, 160, 110), "image")
+    icon_file_basic("file.png", (130, 146, 166), "file")
     # dock 用的稍小尺寸版本由 tint2 缩放，不需要单独出
 
 

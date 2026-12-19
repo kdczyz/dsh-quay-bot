@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import {
   closeSync,
+  createWriteStream,
   existsSync,
   mkdirSync,
   openSync,
@@ -31,6 +32,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { createGzip } from 'node:zlib'
 import net from 'node:net'
 import os, { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -847,6 +849,7 @@ export class WinVmManager {
   #pluginRoot
   #botscreenRoot
   #vmRoot
+  #explicitVmRoot
   #dataDir
   #logDir
   #logger
@@ -895,6 +898,7 @@ export class WinVmManager {
     this.#pluginRoot = resolve(pluginRoot)
     this.#botscreenRoot = botscreenRoot ? resolve(botscreenRoot) : this.#pluginRoot
     const baseHome = join(homedir(), '.dsh', 'botmode')
+    this.#explicitVmRoot = Boolean(vmRoot)
     this.#vmRoot = vmRoot ? resolve(vmRoot) : join(baseHome, 'vm')
     this.#dataDir = dataDir ? resolve(dataDir) : join(baseHome, 'screens')
     this.#logDir = logDir ? resolve(logDir) : baseHome
@@ -1146,6 +1150,72 @@ export class WinVmManager {
     this.#provisioning = patch ? { ...(this.#provisioning || {}), ...patch, updatedAt: Date.now() } : null
   }
 
+  #findCachedTarball(filename) {
+    const candidates = [join(this.downloadCacheDir(), filename)]
+    if (!this.#explicitVmRoot) {
+      const std = join(homedir(), '.dsh', 'botmode', 'vm', 'downloads', filename)
+      if (!candidates.includes(std)) candidates.push(std)
+    }
+    for (const p of candidates) {
+      try {
+        if (existsSync(p) && statSync(p).size > 1024 * 1024) return p
+      } catch { /* ignore */ }
+    }
+    return ''
+  }
+
+  async #tryLocalDockerBuildWslTarball(vmArch, destPath, emit) {
+    const vmImageDir = join(this.#pluginRoot, 'vm-image')
+    if (!existsSync(join(vmImageDir, 'Dockerfile'))) return false
+    try {
+      await execFileAsync('docker', ['info'], { timeout: 6000, windowsHide: true })
+    } catch {
+      return false
+    }
+    emit({
+      phase: 'building_local',
+      artifact: `botscreen-wsl-linux-${vmArch}.tar.gz`,
+      message: `远端 Release 资产暂不可用，检测到本机 Docker，正在自动构建 WSL2 根文件系统 (${vmArch})…`,
+      percent: 10,
+      error: '',
+    })
+    const imageTag = `dsh-botscreen-wsl:${vmArch}`
+    const platform = vmArch === 'arm64' ? 'linux/arm64' : 'linux/amd64'
+    await execFileAsync(
+      'docker',
+      ['build', '--platform', platform, '--build-arg', 'TARGET_MODE=wsl', '-t', imageTag, vmImageDir],
+      { timeout: 900_000, windowsHide: true },
+    )
+    const { stdout } = await execFileAsync(
+      'docker',
+      ['create', '--platform', platform, imageTag, '/usr/local/bin/dsh-wsl-init'],
+      { timeout: 30_000, windowsHide: true },
+    )
+    const cid = String(stdout || '').trim()
+    if (!cid) return false
+    try {
+      mkdirSync(dirname(destPath), { recursive: true })
+      await new Promise((resolveExport, rejectExport) => {
+        const exp = spawn('docker', ['export', cid], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+        const gz = createGzip({ level: 6 })
+        const out = createWriteStream(destPath)
+        let stderrText = ''
+        exp.stderr.on('data', d => { stderrText += String(d) })
+        exp.on('error', rejectExport)
+        gz.on('error', rejectExport)
+        out.on('error', rejectExport)
+        out.on('finish', () => resolveExport())
+        exp.on('close', (code) => {
+          if (code !== 0) rejectExport(new Error(`docker export exited ${code}: ${stderrText.trim()}`))
+        })
+        exp.stdout.pipe(gz).pipe(out)
+      })
+      return existsSync(destPath) && statSync(destPath).size > 0
+    } finally {
+      await execFileAsync('docker', ['rm', '-f', cid], { timeout: 15_000, windowsHide: true }).catch(() => undefined)
+    }
+  }
+
   /**
    * Ensure the private WSL2 distro `dsh-botscreen` is downloaded and imported.
    * Safe for concurrent callers (single-flight deduplication).
@@ -1200,7 +1270,7 @@ export class WinVmManager {
         throw new Error(`镜像清单缺少 Windows WSL2 架构 ${vmArch} 的制品定义`)
       }
 
-      const tarDest = join(this.downloadCacheDir(), spec.filename)
+      let tarDest = this.#findCachedTarball(spec.filename) || join(this.downloadCacheDir(), spec.filename)
       mkdirSync(this.downloadCacheDir(), { recursive: true })
       mkdirSync(this.distroInstallDir(), { recursive: true })
 
@@ -1209,17 +1279,27 @@ export class WinVmManager {
         if (typeof onProgress === 'function') onProgress(ev)
       }
 
-      await downloadArtifactWithMirrors({
-        channels: ranked,
-        filename: spec.filename,
-        destPath: tarDest,
-        expectedSha256: spec.sha256 || '',
-        expectedSize: Number(spec.size || 0),
-        fetchImpl: this.#fetchImpl,
-        onProgress: emit,
-        logger: this.#logger,
-        logPrefix: 'win-vm',
-      })
+      if (!existsSync(tarDest) || statSync(tarDest).size <= 1024 * 1024) {
+        try {
+          await downloadArtifactWithMirrors({
+            channels: ranked,
+            filename: spec.filename,
+            destPath: tarDest,
+            expectedSha256: spec.sha256 || '',
+            expectedSize: Number(spec.size || 0),
+            fetchImpl: this.#fetchImpl,
+            onProgress: emit,
+            logger: this.#logger,
+            logPrefix: 'win-vm',
+          })
+        } catch (dlErr) {
+          const canLocalBuild = dlErr?.code === 'RELEASE_ASSETS_MISSING'
+          const built = canLocalBuild
+            ? await this.#tryLocalDockerBuildWslTarball(vmArch, tarDest, emit).catch(() => false)
+            : false
+          if (!built) throw dlErr
+        }
+      }
 
       emit({ phase: 'importing', artifact: spec.filename, message: `正在导入独立 WSL2 实例 (${this.#distro})…`, percent: 100 })
       let importedWslVersion = 2

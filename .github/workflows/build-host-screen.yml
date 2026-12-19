@@ -1,0 +1,129 @@
+name: Build Cross-Platform Host Screen Binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. hostscreen-v1)"
+        required: true
+        default: "hostscreen-v1"
+  push:
+    tags:
+      - "hostscreen-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build universal2 dsh-hostscreen (arm64 + x86_64)
+        run: |
+          mkdir -p dist
+          SRC="modules/host-screen/native/src/macos/Sources/dsh-hostscreen/main.swift"
+          FLAGS="-O -framework ScreenCaptureKit -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework AppKit -framework Network -framework Foundation -framework ApplicationServices"
+          swiftc -target arm64-apple-macos13.0 $FLAGS "$SRC" -o dist/dsh-hostscreen-arm64
+          swiftc -target x86_64-apple-macos13.0 $FLAGS "$SRC" -o dist/dsh-hostscreen-x86_64
+          lipo -create -output dist/dsh-hostscreen dist/dsh-hostscreen-arm64 dist/dsh-hostscreen-x86_64
+          chmod +x dist/dsh-hostscreen
+          codesign --force --sign - dist/dsh-hostscreen
+          tar -C dist -czf dist/dsh-hostscreen-darwin-universal.tar.gz dsh-hostscreen
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-hostscreen-darwin-universal
+          path: dist/dsh-hostscreen-darwin-universal.tar.gz
+
+  build-linux:
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libx11-dev libxext-dev libxfixes-dev libavcodec-dev libavutil-dev libswscale-dev libx264-dev libx265-dev libvpx-dev
+      - name: Build dsh-hostscreen (${{ matrix.arch }})
+        run: |
+          cmake -S modules/host-screen/native -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target dsh-hostscreen -j
+          mkdir -p dist
+          cp build/dsh-hostscreen dist/dsh-hostscreen
+          chmod +x dist/dsh-hostscreen
+          tar -C dist -czf dist/dsh-hostscreen-linux-${{ matrix.arch }}.tar.gz dsh-hostscreen
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-hostscreen-linux-${{ matrix.arch }}
+          path: dist/dsh-hostscreen-linux-${{ matrix.arch }}.tar.gz
+
+  build-windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build dsh-hostscreen (win32-x64)
+        shell: pwsh
+        run: |
+          cmake -S modules/host-screen/native -B build -A x64
+          cmake --build build --config Release --target dsh-hostscreen
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item build/Release/dsh-hostscreen.exe dist/dsh-hostscreen.exe
+          tar -C dist -czf dist/dsh-hostscreen-win32-x64.tar.gz dsh-hostscreen.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-hostscreen-win32-x64
+          path: dist/dsh-hostscreen-win32-x64.tar.gz
+
+  publish:
+    needs: [build-macos, build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate manifest.json
+        env:
+          TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const files = [
+              ["darwin_universal", "dsh-hostscreen-darwin-universal.tar.gz"],
+              ["linux_x64", "dsh-hostscreen-linux-x64.tar.gz"],
+              ["linux_aarch64", "dsh-hostscreen-linux-aarch64.tar.gz"],
+              ["win32_x64", "dsh-hostscreen-win32-x64.tar.gz"],
+            ];
+            const artifacts = {};
+            for (const [key, filename] of files) {
+              const buf = fs.readFileSync("dist/" + filename);
+              artifacts[key] = { filename, size: buf.length, sha256: crypto.createHash("sha256").update(buf).digest("hex") };
+            }
+            fs.writeFileSync("dist/manifest.json", JSON.stringify({
+              schemaVersion: 1,
+              releaseTag: process.env.TAG || "hostscreen-v1",
+              repo: process.env.REPO || "kdczyz/dsh-quay-bot",
+              generatedAt: new Date().toISOString(),
+              artifacts,
+            }, null, 2) + "\n");
+          '
+          cat dist/manifest.json
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/hostscreen-v') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.release_tag || github.ref_name }}
+          files: |
+            dist/manifest.json
+            dist/dsh-hostscreen-darwin-universal.tar.gz
+            dist/dsh-hostscreen-linux-x64.tar.gz
+            dist/dsh-hostscreen-linux-aarch64.tar.gz
+            dist/dsh-hostscreen-win32-x64.tar.gz

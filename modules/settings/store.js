@@ -174,6 +174,18 @@ export const normalizeSystemSettings = (input, base = defaultSettingsState().sys
       ? clampInt(sys.pushIntervalSec, 0, 86400, base.pushIntervalSec)
       : base.pushIntervalSec,
     pushToken: typeof sys.pushToken === 'string' ? sys.pushToken.trim() : base.pushToken,
+    hostScreen: (() => {
+      const hsIn = sys.hostScreen && typeof sys.hostScreen === 'object' ? sys.hostScreen : {}
+      const hsBase = base.hostScreen && typeof base.hostScreen === 'object'
+        ? base.hostScreen
+        : { enabled: false, fps: 30, bitrateKbps: 4500, display: '' }
+      return {
+        enabled: hsIn.enabled !== undefined ? hsIn.enabled === true : Boolean(hsBase.enabled),
+        fps: clampInt(hsIn.fps, 5, 60, hsBase.fps || 30),
+        bitrateKbps: clampInt(hsIn.bitrateKbps, 500, 20000, hsBase.bitrateKbps || 4500),
+        display: typeof hsIn.display === 'string' ? hsIn.display.trim() : (hsBase.display || ''),
+      }
+    })(),
   }
 }
 
@@ -255,6 +267,12 @@ export const defaultSettingsState = () => ({
     frameRate: 30,          // 虚拟屏推流帧率档位：60 / 30 / 15，默认 30（上限；静止画面不发帧）
     qualityMode: 'high',    // 虚拟屏画质档位：high / balanced / low，默认 high（码率最大、文字最锐）
     pushUrl: '',            // 可选：通过网关主动上报的目标接口 URL
+    hostScreen: {
+      enabled: false,       // 物理主屏幕远程共享（隐私开关：默认关闭，仅本机显式开启）
+      fps: 30,
+      bitrateKbps: 4500,
+      display: '',
+    },
     pushIntervalSec: 0,     // 0 = 关闭定时主动上报；>0 为秒级周期
     pushToken: '',          // 可选：主动上报鉴权 Token
   },

@@ -1,6 +1,6 @@
 {
   "name": "dsh-quay-bot",
-  "version": "1.0.29",
+  "version": "1.0.33",
   "description": "Bot mode for DeepSeek Harness: isolated Bot personas, loop-guarded teammate messaging, Hermes-style Group Rooms, persistent Routines, a pluggable Team Memory Hub, and a bundled BotScreen virtual desktop — installs and runs with no separate dependency setup.",
   "author": "kdczyz",
   "keywords": [
@@ -33,7 +33,7 @@
     "build:avatar": "node modules/avatar/build.mjs",
     "build:terminal": "node modules/terminal/build.mjs",
     "doctor": "node bin/doctor.mjs",
-    "test": "node modules/ui/build.mjs --check && node test/host.test.mjs && node --test test/terminal.test.mjs && node test/bot-steer-queue.test.mjs && node test/isolation.test.mjs && node test/prompt-structure.test.mjs && node test/web-search-prompt.test.mjs && node test/governance-channels.test.mjs && node test/screen.test.mjs && node test/intervention-policy.test.mjs && node test/mac-vm.test.mjs && node test/win-vm.test.mjs && node test/avatar.test.mjs && node test/artifacts.test.mjs && node test/home-files.test.mjs && node test/home-files-api.test.mjs && node test/routines.test.mjs && node test/transcript.test.mjs && node test/live.test.mjs && node test/session-log.test.mjs && node test/chat-sessions.test.mjs && node test/chat-api.test.mjs && node test/context-text.test.mjs && node test/memory-reflection.test.mjs && node test/qr.test.mjs && node test/remote.test.mjs && node test/remote-service.test.mjs && node test/remote-gateway.test.mjs && node --test test/remote-device-identity.test.mjs test/remote-lifecycle-and-auth.test.mjs test/remote-self-hosted-hub.test.mjs test/remote-e2e-v3-credentials.test.mjs && node --test modules/remote/test/*.test.mjs && node --test server/test/*.test.mjs",
+    "test": "node modules/ui/build.mjs --check && node test/host.test.mjs && node --test test/terminal.test.mjs && node test/bot-steer-queue.test.mjs && node test/isolation.test.mjs && node test/prompt-structure.test.mjs && node test/web-search-prompt.test.mjs && node test/governance-channels.test.mjs && node test/screen.test.mjs && node test/host-screen.test.mjs && node test/intervention-policy.test.mjs && node test/mac-vm.test.mjs && node test/win-vm.test.mjs && node test/avatar.test.mjs && node test/artifacts.test.mjs && node test/home-files.test.mjs && node test/home-files-api.test.mjs && node test/routines.test.mjs && node test/transcript.test.mjs && node test/live.test.mjs && node test/session-log.test.mjs && node test/chat-sessions.test.mjs && node test/chat-api.test.mjs && node test/context-text.test.mjs && node test/memory-reflection.test.mjs && node test/qr.test.mjs && node test/remote.test.mjs && node test/remote-service.test.mjs && node test/remote-gateway.test.mjs && node --test test/remote-device-identity.test.mjs test/remote-lifecycle-and-auth.test.mjs test/remote-self-hosted-hub.test.mjs test/remote-e2e-v3-credentials.test.mjs && node --test modules/remote/test/*.test.mjs && node --test server/test/*.test.mjs",
     "relay": "node server/index.mjs"
   },
   "bin": {
@@ -62,6 +62,7 @@
     "modules/avatar/catalog.json",
     "modules/avatar/dist/avatar-engine.js",
     "modules/avatar/LICENSE",
+    "modules/avatar/THIRD_PARTY_NOTICES.md",
     "modules/bot-core/**/*.js",
     "modules/bot-core/**/*.mjs",
     "modules/bot-core/**/*.json",
@@ -76,8 +77,12 @@
     "modules/terminal/**/*.js",
     "modules/terminal/dist/**/*",
     "modules/terminal/THIRD_PARTY_NOTICES.md",
+    "modules/host-screen/host/**/*",
+    "modules/host-screen/bin/**/*",
+    "modules/host-screen/native/CMakeLists.txt",
+    "modules/host-screen/native/src/**/*",
     "modules/virtual-screen/host/**/*.js",
-    "modules/virtual-screen/vm-image/wsl-init.sh",
+    "modules/virtual-screen/vm-image/**/*",
     "modules/virtual-screen/botscreen/**/*",
     "!modules/virtual-screen/botscreen/**/__pycache__/**",
     "!modules/virtual-screen/botscreen/**/*.pyc",

@@ -118,6 +118,7 @@ export function buildMirrorChannels({
   splitUrlList(env.BOTSCREEN_VM_CN_MIRROR_URL).forEach((url, i) => {
     push(`cn-custom-${i + 1}`, 'cn', url, 10 + i)
   })
+  push('cn-gh-proxy-org', 'cn', `https://gh-proxy.org/${ghBase}`, 19)
   push('cn-ghfast', 'cn', `https://ghfast.top/${ghBase}`, 20)
   push('cn-ghproxy', 'cn', `https://gh-proxy.com/${ghBase}`, 21)
   push('cn-ghproxy-net', 'cn', `https://ghproxy.net/${ghBase}`, 22)
@@ -394,8 +395,10 @@ async function downloadFromSingleChannel({
     return { path: destPath, bytes: existingBytes, sha256: '', mirror: channel, resumed: true }
   }
 
+  const err = new Error(`HTTP ${res.status} from ${channel.name} (${url})`)
+  err.status = res.status
   if (!res.ok && res.status !== 206) {
-    throw new Error(`HTTP ${res.status} from ${channel.name} (${url})`)
+    throw err
   }
 
   const isResume = res.status === 206 && existingBytes > 0
@@ -533,6 +536,60 @@ async function downloadFromSingleChannel({
   }
 }
 
+function extractGitHubReleaseTarget(channels = []) {
+  for (const ch of channels) {
+    const base = String(ch?.baseUrl || '')
+    const m = /https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/releases\/download\/([^/\s]+)/i.exec(base)
+    if (m) return { repo: m[1], releaseTag: m[2] }
+  }
+  return null
+}
+
+/**
+ * When a configured GitHub release tag returns HTTP 404 across all channels (for example
+ * when assets were published under a newer tag or not yet uploaded), query the GitHub
+ * Releases API to auto-discover any published release containing `filename`.
+ */
+export async function discoverGitHubReleaseChannels({
+  repo = DEFAULT_VM_REPO,
+  excludeTag = '',
+  filename = '',
+  timeoutMs = 6000,
+  fetchImpl = fetch,
+  env = process.env,
+  logger = null,
+  logPrefix = 'vm',
+} = {}) {
+  if (!repo || !filename) return { found: false, tag: '', channels: [] }
+  const apiUrl = `https://api.github.com/repos/${repo}/releases?per_page=25`
+  try {
+    const res = await fetchImpl(apiUrl, {
+      method: 'GET',
+      headers: { accept: 'application/vnd.github+json', 'user-agent': 'dsh-quay-bot' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!res.ok) return { found: false, tag: '', channels: [] }
+    const releases = await res.json().catch(() => null)
+    if (!Array.isArray(releases)) return { found: false, tag: '', channels: [] }
+    for (const rel of releases) {
+      if (!rel || rel.draft) continue
+      const tag = String(rel.tag_name || '').trim()
+      if (!tag || tag === excludeTag) continue
+      const assets = Array.isArray(rel.assets) ? rel.assets : []
+      if (assets.some(a => a && a.name === filename)) {
+        logger?.info?.(`${logPrefix}: auto-discovered ${filename} in GitHub Release ${repo}@${tag}`)
+        const channels = buildMirrorChannels({ repo, releaseTag: tag, env })
+        return { found: true, tag, channels }
+      }
+    }
+    return { found: false, tag: '', channels: [], checkedReleases: releases.length }
+  } catch (error) {
+    logger?.debug?.(`${logPrefix}: GitHub release auto-discovery skipped: ${error instanceof Error ? error.message : String(error)}`)
+    return { found: false, tag: '', channels: [] }
+  }
+}
+
 /**
  * Download an artifact by walking ranked domestic (CN) + international (Global) mirrors
  * with automatic failover, resumable partial transfers, and SHA-256 verification.
@@ -549,30 +606,72 @@ export async function downloadArtifactWithMirrors({
   onProgress = null,
   logger = null,
   logPrefix = 'vm',
+  allowReleaseDiscovery = true,
 }) {
   const list = Array.isArray(channels) && channels.length > 0 ? channels : buildMirrorChannels()
   const errors = []
-  for (let idx = 0; idx < list.length; idx += 1) {
-    const channel = list[idx]
-    try {
-      logger?.info?.(`${logPrefix}: downloading ${filename} via ${channel.name} (${channel.region})`)
-      return await downloadFromSingleChannel({
-        channel,
-        filename,
-        destPath,
-        expectedSha256,
-        expectedSize,
-        stallTimeoutMs,
-        connectTimeoutMs,
-        fetchImpl,
-        onProgress,
-        attempt: idx + 1,
-      })
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error)
-      errors.push(`${channel.name}: ${msg}`)
-      logger?.warn?.(`${logPrefix}: mirror ${channel.name} failed for ${filename} (${msg}), trying next channel`)
+  let saw404 = 0
+  let sawNon404 = 0
+
+  const tryList = async (channelList, attemptOffset = 0) => {
+    for (let idx = 0; idx < channelList.length; idx += 1) {
+      const channel = channelList[idx]
+      try {
+        logger?.info?.(`${logPrefix}: downloading ${filename} via ${channel.name} (${channel.region})`)
+        return await downloadFromSingleChannel({
+          channel,
+          filename,
+          destPath,
+          expectedSha256,
+          expectedSize,
+          stallTimeoutMs,
+          connectTimeoutMs,
+          fetchImpl,
+          onProgress,
+          attempt: attemptOffset + idx + 1,
+        })
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error)
+        if (error?.status === 404 || /\bHTTP 404\b/.test(msg)) saw404 += 1
+        else sawNon404 += 1
+        errors.push(`${channel.name}: ${msg}`)
+        logger?.warn?.(`${logPrefix}: mirror ${channel.name} failed for ${filename} (${msg}), trying next channel`)
+      }
+    }
+    return null
+  }
+
+  const primary = await tryList(list, 0)
+  if (primary) return primary
+
+  // If GitHub Release assets returned 404 across channels, try auto-discovering
+  // another published release in the same repository that actually carries `filename`.
+  const ghTarget = allowReleaseDiscovery && saw404 > 0 ? extractGitHubReleaseTarget(list) : null
+  if (ghTarget) {
+    const discovered = await discoverGitHubReleaseChannels({
+      repo: ghTarget.repo,
+      excludeTag: ghTarget.releaseTag,
+      filename,
+      fetchImpl,
+      logger,
+      logPrefix,
+    })
+    if (discovered.found && discovered.channels.length > 0) {
+      const retry = await tryList(discovered.channels, list.length)
+      if (retry) return retry
     }
   }
-  throw new Error(`所有镜像通道下载 ${filename} 均失败: ${errors.join(' | ')}`)
+
+  const allMissingFromRelease = saw404 > 0 && (ghTarget !== null)
+  const finalErr = new Error(
+    allMissingFromRelease
+      ? `远端 Release 尚未发布 ${filename}（${ghTarget.repo}@${ghTarget.releaseTag} 返回 404）。请先在 GitHub Actions 运行对应镜像构建工作流发布资产，或通过 BOTSCREEN_VM_MIRROR_URL 指定自建镜像源。明细: ${errors.join(' | ')}`
+      : `所有镜像通道下载 ${filename} 均失败: ${errors.join(' | ')}`,
+  )
+  if (allMissingFromRelease) {
+    finalErr.code = 'RELEASE_ASSETS_MISSING'
+    finalErr.releaseRepo = ghTarget.repo
+    finalErr.releaseTag = ghTarget.releaseTag
+  }
+  throw finalErr
 }

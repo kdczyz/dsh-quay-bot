@@ -21,7 +21,36 @@
           const [manualOpen, setManualOpen] = useState(false)
           const [manual, setManual] = useState({ email: '', hostId: '', secret: '', password: '' })
           const [gatewayInput, setGatewayInput] = useState('')
+          const [hostScreenState, setHostScreenState] = useState(null)
+          const [hostScreenModalOpen, setHostScreenModalOpen] = useState(false)
           const toastTimer = useRef(null)
+
+          const refreshHostScreenSummary = async () => {
+            try {
+              const res = await fetch(botmodeApi('host-screen/state'), { credentials: 'include', cache: 'no-store' })
+              if (res.ok) setHostScreenState(await res.json())
+            } catch {}
+          }
+          const toggleRemoteHostScreen = async (enable) => {
+            try {
+              setBusy(enable ? '正在开启物理主屏幕…' : '正在关闭物理主屏幕…')
+              const res = await fetch(botmodeApi('host-screen/config'), {
+                method: 'PUT',
+                credentials: 'include',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ enabled: enable }),
+              })
+              const next = await res.json().catch(() => null)
+              if (!res.ok) throw new Error(next?.error || `HTTP ${res.status}`)
+              setHostScreenState(next)
+              flash(enable ? '已开启物理主屏幕' : '已关闭物理主屏幕')
+            } catch (err) {
+              setError(err?.message || String(err))
+            } finally {
+              setBusy('')
+            }
+          }
+          useEffect(() => { void refreshHostScreenSummary() }, [])
 
           const flash = (message) => {
             setToast(message)
@@ -664,6 +693,33 @@
                         ? passwordGatePane
                         : h(React.Fragment, null, tunnelMainPane, sharedPasswordPane))),
                 busy ? h('div', { className: 'bm-remote-busy' }, busy) : null,
+                hostScreenState
+                  ? h('div', {
+                    style: {
+                      marginTop: '10px', padding: '10px 12px', borderRadius: '10px',
+                      border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(255,255,255,0.03)',
+                      display: 'flex', alignItems: 'center', gap: '10px', fontSize: '12px',
+                    },
+                  },
+                    h(HostScreenIcon, { size: 14 }),
+                    h('span', null, `物理主屏幕: ${hostScreenState.enabled ? (hostScreenState.stream?.activeCodec || '已开启') : '已关闭'}`),
+                    h('button', {
+                      type: 'button',
+                      role: 'switch',
+                      'aria-checked': hostScreenState.enabled ? 'true' : 'false',
+                      className: 'bm-remote-switch',
+                      'data-checked': hostScreenState.enabled ? 'true' : 'false',
+                      disabled: Boolean(busy),
+                      style: { marginLeft: 'auto' },
+                      onClick: () => { void toggleRemoteHostScreen(!hostScreenState.enabled) },
+                    }, h('span', { className: 'bm-remote-switch-thumb' })),
+                    h('button', {
+                      type: 'button',
+                      className: 'bm-remote-btn',
+                      style: { padding: '4px 10px', fontSize: '11.5px' },
+                      onClick: () => setHostScreenModalOpen(true),
+                    }, '打开主屏幕'))
+                  : null,
                 error ? h('div', { className: 'bm-remote-error' }, error) : null),
 
               showTunnelControls
@@ -690,7 +746,12 @@
 
           // 侧边栏存在 transform 祖先，fixed 定位会被拽回；挂到 body 才是真正的全屏浮层
           return typeof ReactDOM?.createPortal === 'function' && document?.body
-            ? ReactDOM.createPortal(h(React.Fragment, null, h('style', null, REMOTE_CSS), dialog), document.body)
+            ? ReactDOM.createPortal(
+              h(React.Fragment, null,
+                h('style', null, REMOTE_CSS),
+                dialog,
+                hostScreenModalOpen ? h(HostScreenDialog, { onClose: () => { setHostScreenModalOpen(false); void refreshHostScreenSummary() } }) : null),
+              document.body)
             : dialog
         }
 
@@ -709,6 +770,16 @@
               props.wide === false ? null : h('span', null, t('remote.button'))),
             open ? h(RemoteDialog, { onClose: () => setOpen(false) }) : null)
         }
+
+        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+          name: 'sidebar.footer.action',
+          id: 'botmode.host-screen',
+          order: 12,
+          label: () => (typeof locale.getLocale === 'function'
+            ? (String((locale.getLocale() || {}).active || '').startsWith('zh') ? '主屏幕' : 'Host Screen')
+            : 'Host Screen'),
+          locale: NS,
+        }, HostScreenFooterButton))
 
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action',

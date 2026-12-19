@@ -225,7 +225,7 @@ export class BotApi {
   #systemSnapshot = null
   #skillsByBot = new Map()
 
-  constructor({ ctx, store, dispatcher, rooms, routines, approvals, memory, mcp, screen, terminals, notifications, webhooks, remote, logger }) {
+  constructor({ ctx, store, dispatcher, rooms, routines, approvals, memory, mcp, screen, hostScreen, terminals, notifications, webhooks, remote, logger }) {
     this.ctx = ctx
     this.store = store
     this.dispatcher = dispatcher
@@ -235,6 +235,7 @@ export class BotApi {
     this.memory = memory ?? null
     this.mcp = mcp ?? null
     this.screen = screen ?? null
+    this.hostScreen = hostScreen ?? null
     this.terminals = terminals ?? null
     this.notifications = notifications ?? null
     this.webhooks = webhooks ?? null
@@ -546,6 +547,59 @@ export class BotApi {
         if (botId) { sendJson(res, 200, this.terminals.status(botId)); return }
         const bots = (this.store.state && this.store.state.bots) || []
         sendJson(res, 200, { ok: true, terminals: bots.map(b => ({ botId: b.id, ...this.terminals.status(b.id) })) })
+        return
+      }
+      if (route === 'host-screen/state' && req.method === 'GET') {
+        if (!this.hostScreen) {
+          sendJson(res, 503, { ok: false, error: 'Host screen bridge unavailable' })
+          return
+        }
+        sendJson(res, 200, this.hostScreen.getState())
+        return
+      }
+      if (route === 'host-screen/config' && req.method === 'GET') {
+        if (!this.hostScreen) {
+          sendJson(res, 503, { ok: false, error: 'Host screen bridge unavailable' })
+          return
+        }
+        sendJson(res, 200, { ok: true, config: this.hostScreen.getConfig() })
+        return
+      }
+      if (route === 'host-screen/config' && (req.method === 'PUT' || req.method === 'POST')) {
+        if (!this.hostScreen) {
+          sendJson(res, 503, { ok: false, error: 'Host screen bridge unavailable' })
+          return
+        }
+        const body = await readJsonBody(req)
+        const state = await this.hostScreen.setConfig(body || {})
+        sendJson(res, 200, { ...state, stateSnapshot: this.publicState() })
+        return
+      }
+      if (route === 'host-screen/takeover' && req.method === 'POST') {
+        if (!this.hostScreen) {
+          sendJson(res, 503, { ok: false, error: 'Host screen bridge unavailable' })
+          return
+        }
+        const body = await readJsonBody(req)
+        const resLock = this.hostScreen.acquireTakeover({
+          clientId: stringOr(body?.clientId),
+          label: stringOr(body?.label) || 'viewer',
+          force: body?.force === true,
+        })
+        sendJson(res, resLock.status || (resLock.ok ? 200 : 409), { ...resLock, state: this.hostScreen.getState() })
+        return
+      }
+      if (route === 'host-screen/release' && req.method === 'POST') {
+        if (!this.hostScreen) {
+          sendJson(res, 503, { ok: false, error: 'Host screen bridge unavailable' })
+          return
+        }
+        const body = await readJsonBody(req)
+        const resLock = this.hostScreen.releaseTakeover({
+          clientId: stringOr(body?.clientId),
+          force: body?.force === true,
+        })
+        sendJson(res, resLock.status || (resLock.ok ? 200 : 409), { ...resLock, state: this.hostScreen.getState() })
         return
       }
       if (route === 'screen/status' && req.method === 'GET') {
@@ -1683,6 +1737,7 @@ export class BotApi {
         host: this.#screenSnapshot.host,
       },
       system: this.#systemSnapshot || (this.#screenSnapshot.host?.cpu ? this.#screenSnapshot.host : null),
+      hostScreen: this.hostScreen ? this.hostScreen.getState() : null,
       memory: this.memory ? this.memory.publicSummary() : null,
       mcp: this.mcp ? this.mcp.publicConfig() : null,
       webhooks: this.webhooks ? this.webhooks.list() : (state.webhooks ?? []),
@@ -2140,6 +2195,19 @@ export class BotApi {
       })
       case 'system.config.get': return this.getSystemConfig()
       case 'system.config.save': return this.saveSystemConfig(payload)
+      case 'hostScreen.state': return this.hostScreen ? this.hostScreen.getState() : { ok: false, error: 'unavailable' }
+      case 'hostScreen.setEnabled': return this.hostScreen
+        ? this.hostScreen.setConfig({ enabled: payload?.enabled !== false })
+        : { ok: false, error: 'unavailable' }
+      case 'hostScreen.config': return this.hostScreen
+        ? this.hostScreen.setConfig(payload?.config ?? payload ?? {})
+        : { ok: false, error: 'unavailable' }
+      case 'hostScreen.takeover': return this.hostScreen
+        ? this.hostScreen.acquireTakeover({ clientId: stringOr(payload?.clientId), label: stringOr(payload?.label), force: payload?.force === true })
+        : { ok: false, error: 'unavailable' }
+      case 'hostScreen.release': return this.hostScreen
+        ? this.hostScreen.releaseTakeover({ clientId: stringOr(payload?.clientId), force: payload?.force === true })
+        : { ok: false, error: 'unavailable' }
       case 'system.push': return this.pushSystemInfo(payload)
       case 'artifact.list': return this.listArtifacts({
         botId: stringOr(payload?.botId || payload?.bot_id).trim(),
@@ -2475,6 +2543,7 @@ export class BotApi {
       ...(rawPatch.push_interval_sec !== undefined ? { pushIntervalSec: rawPatch.push_interval_sec } : {}),
       ...(rawPatch.pushToken !== undefined ? { pushToken: String(rawPatch.pushToken ?? '').trim() } : {}),
       ...(rawPatch.push_token !== undefined ? { pushToken: String(rawPatch.push_token ?? '').trim() } : {}),
+      ...(rawPatch.hostScreen && typeof rawPatch.hostScreen === 'object' ? { hostScreen: rawPatch.hostScreen } : {}),
     }
 
     let updated

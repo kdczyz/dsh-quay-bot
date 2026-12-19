@@ -20,6 +20,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -330,6 +331,7 @@ export class MacVmManager {
   #botscreenRoot
   #dataRoot
   #vmRoot
+  #explicitVmRoot
   #logger
   #platformInfo
   #explicitVmBin
@@ -385,6 +387,7 @@ export class MacVmManager {
     this.#botscreenRoot = resolve(botscreenRoot || this.#pluginRoot)
     const baseDir = logDir || join(homedir(), '.dsh', 'botmode')
     this.#dataRoot = resolve(dataRoot || process.env.BOTSCREEN_DATA_ROOT || join(baseDir, 'screens'))
+    this.#explicitVmRoot = Boolean(vmRoot || process.env.BOTSCREEN_VM_ROOT)
     this.#vmRoot = resolve(vmRoot || process.env.BOTSCREEN_VM_ROOT || join(baseDir, 'vm'))
     this.#explicitVmBin = String(vmBin || process.env.BOTSCREEN_VM_BIN || '').trim()
     this.#logger = logger
@@ -557,11 +560,77 @@ export class MacVmManager {
     return ''
   }
 
-  hasCachedImage() {
-    const dir = this.#imageDir()
-    return existsSync(join(dir, '.ready.json'))
+  #isValidImageDir(dir) {
+    return Boolean(
+      dir
+      && existsSync(join(dir, '.ready.json'))
       && existsSync(join(dir, 'vmlinuz'))
-      && existsSync(join(dir, 'rootfs.img'))
+      && existsSync(join(dir, 'rootfs.img')),
+    )
+  }
+
+  #findReusableImageDir() {
+    const primary = this.#imageDir()
+    if (this.#isValidImageDir(primary)) return primary
+
+    const archSuffix = `-${this.#platformInfo.vmArch}`
+    const scanRoots = [this.#vmRoot]
+    if (!this.#explicitVmRoot) {
+      const defaults = [
+        resolve(join(homedir(), '.dsh', 'botmode', 'vm')),
+        resolve(join(homedir(), '.dsh', 'vm')),
+      ]
+      for (const candidate of defaults) {
+        if (!scanRoots.includes(candidate)) scanRoots.push(candidate)
+      }
+    }
+
+    for (const root of scanRoots) {
+      const exact = join(root, 'images', `${this.#releaseTag()}${archSuffix}`)
+      if (this.#isValidImageDir(exact)) return exact
+      const imagesRoot = join(root, 'images')
+      if (!existsSync(imagesRoot)) continue
+      try {
+        const entries = readdirSync(imagesRoot)
+          .filter(name => name.endsWith(archSuffix))
+          .sort()
+          .reverse()
+        for (const entry of entries) {
+          const full = join(imagesRoot, entry)
+          if (this.#isValidImageDir(full)) return full
+        }
+      } catch { /* ignore unreadable dirs */ }
+    }
+    return ''
+  }
+
+  hasCachedImage() {
+    return Boolean(this.#findReusableImageDir())
+  }
+
+  async #tryLocalDockerBuildImage(tarPath) {
+    const buildScript = join(this.#pluginRoot, 'vm-image', 'build-vm-image.sh')
+    if (!existsSync(buildScript)) return false
+    try {
+      await execFileAsync('docker', ['info'], { timeout: 6000 })
+    } catch {
+      return false
+    }
+    this.#setProvisioning({
+      phase: 'building_local',
+      artifact: `botscreen-vm-linux-${this.#platformInfo.vmArch}.tar.gz`,
+      message: `远端 Release 资产暂不可用，检测到本机 Docker，正在从内置脚本自动构建 MicroVM 镜像 (${this.#platformInfo.vmArch})…`,
+      percent: 10,
+      error: '',
+    })
+    const outDir = dirname(tarPath)
+    mkdirSync(outDir, { recursive: true })
+    await execFileAsync('bash', [buildScript], {
+      cwd: join(this.#pluginRoot, 'vm-image'),
+      env: { ...process.env, ARCH: this.#platformInfo.vmArch, OUT_DIR: outDir },
+      timeout: 900_000,
+    })
+    return existsSync(tarPath)
   }
 
   diagnostics(port = this.#activePort) {
@@ -777,16 +846,22 @@ export class MacVmManager {
           throw new Error(`镜像清单缺少架构 ${this.#platformInfo.vmArch} 的制品定义`)
         }
         const tarPath = join(this.#vmRoot, 'downloads', imgSpec.filename)
-        await downloadArtifactWithMirrors({
-          channels: ranked,
-          filename: imgSpec.filename,
-          destPath: tarPath,
-          expectedSha256: imgSpec.sha256 || '',
-          expectedSize: imgSpec.size || 0,
-          fetchImpl: this.#fetchImpl,
-          logger: this.#logger,
-          onProgress: (p) => this.#setProvisioning(p),
-        })
+        try {
+          await downloadArtifactWithMirrors({
+            channels: ranked,
+            filename: imgSpec.filename,
+            destPath: tarPath,
+            expectedSha256: imgSpec.sha256 || '',
+            expectedSize: imgSpec.size || 0,
+            fetchImpl: this.#fetchImpl,
+            logger: this.#logger,
+            onProgress: (p) => this.#setProvisioning(p),
+          })
+        } catch (dlErr) {
+          const canLocalBuild = dlErr?.code === 'RELEASE_ASSETS_MISSING'
+          const built = canLocalBuild ? await this.#tryLocalDockerBuildImage(tarPath).catch(() => false) : false
+          if (!built) throw dlErr
+        }
         this.#setProvisioning({ phase: 'extracting', artifact: imgSpec.filename, percent: 100 })
         const targetDir = this.#imageDir()
         const stagingDir = `${targetDir}.tmp-${Date.now()}`
@@ -824,7 +899,7 @@ export class MacVmManager {
     chmodSync(runnerBin, 0o755)
     ensureVirtualizationSignature(runnerBin, this.#pluginRoot, this.#vmRoot, this.#logger)
 
-    const imgDir = this.#imageDir()
+    const imgDir = this.#findReusableImageDir() || this.#imageDir()
     return {
       runnerBin,
       kernelPath: join(imgDir, 'vmlinuz'),

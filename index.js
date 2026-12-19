@@ -35,6 +35,7 @@ import { personaBlock, seedInitialMemoryHub, syncBotFiles, syncTeamFiles } from 
 import { botModelCatalog, modelAcceptsImages, resolveBotSelection } from './modules/bot-core/persona/models.js'
 import { checkRoomWriteSoftLock, extractMutatedPathsFromTool } from './modules/bot-core/rooms/room-locks.js'
 import { ScreenBridge } from './modules/virtual-screen/host/screen.js'
+import { HostScreenBridge } from './modules/host-screen/host/bridge.js'
 import { isAndroidAppRuntime } from './modules/virtual-screen/host/android-native.js'
 import { BotTerminalManager } from './modules/terminal/host.js'
 import {
@@ -235,6 +236,13 @@ export function apply(ctx) {
   const interventionTracker = new InterventionTracker()
   dispatcher.setInterventionTracker(interventionTracker)
   const screen = new ScreenBridge({ approvals, interventionTracker, logger, logDir: store.root })
+  let apiRef = null
+  const hostScreen = new HostScreenBridge({
+    store,
+    logger,
+    getSettings: () => store.state?.settings?.system || {},
+    saveSettings: async (patch) => apiRef?.saveSystemConfig(patch),
+  })
   // Bot workspace terminal: one real PTY per Bot, streamed to the Web UI over WS.
   const terminals = new BotTerminalManager({ store, logger })
   const rooms = new Rooms(store, dispatcher, logger, approvals)
@@ -251,11 +259,13 @@ export function apply(ctx) {
     memory,
     mcp,
     screen,
+    hostScreen,
     terminals,
     notifications,
     webhooks,
     logger,
   })
+  apiRef = api
   dispatcher.setArtifactHandler(event => api.syncReplyArtifacts(event))
   dispatcher.setBudgetExceededHandler((info) => {
     void notifications.notify({
@@ -349,6 +359,10 @@ export function apply(ctx) {
           return undefined
         })
         .catch(() => undefined)
+      // Pre-provision native host-screen daemon in background when enabled so first remote WS connect is instant.
+      if (hostScreen.isEnabled()) {
+        void hostScreen.warmUp().catch(() => undefined)
+      }
     })
     .catch((error) => {
       logger?.warn?.(`botmode: startup initialization warning: ${String(error)}`)
@@ -360,6 +374,7 @@ export function apply(ctx) {
   ctx.effect(() => () => { void memory.shutdown() }, 'botmode: memory hub shutdown')
   ctx.effect(() => () => mcp.dispose(), 'botmode: mcp registry shutdown')
   ctx.effect(() => async () => { await api.remote?.dispose?.() }, 'botmode: remote gateway shutdown')
+  ctx.effect(() => async () => { await hostScreen.shutdown() }, 'botmode: host-screen shutdown')
   // 远程模块跟随 DSH 网关启停：网关启动/重启自动拉起（除非用户手动关闭滑动开关），网关关闭自动停止
   ctx.effect(() => {
     const startTimer = setTimeout(() => {
@@ -2316,6 +2331,30 @@ export function apply(ctx) {
     // per-Bot PTY. Keystrokes and Agent terminal operations share one stream.
     registerOptional('botmode: terminal ws upgrade route', () => terminals.registerUpgrade(scope.webServer))
     scope.effect(() => () => terminals.dispose(), 'botmode: terminal dispose')
+
+    // Host physical screen WS streaming & control proxy (opt-in via settings.system.hostScreen.enabled).
+    registerOptional('botmode: host-screen ws upgrade route', () => scope.webServer.registerUpgrade({
+      path: '/botmode/api/host-screen/ws',
+      handler: (req, socket, head, peer) => {
+        const connection = scope.connection || ctx.get('connection')
+        if (peer === undefined && connection) {
+          let rejection
+          if (typeof connection.requestRejection === 'function') rejection = connection.requestRejection(req)
+          else if (typeof connection.admit === 'function') {
+            const admission = connection.admit(req)
+            rejection = admission && typeof admission === 'object' ? admission.rejection : undefined
+          }
+          if (rejection !== undefined) {
+            try {
+              socket.write(`HTTP/1.1 ${rejection === 401 ? 401 : 403} ${rejection === 401 ? 'Unauthorized' : 'Forbidden'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+              socket.destroy()
+            } catch {}
+            return
+          }
+        }
+        void hostScreen.handleWsUpgrade({ req, socket, head })
+      },
+    }))
   })
 
   logger?.info?.(`botmode: state at ${store.root}`)

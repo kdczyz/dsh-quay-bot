@@ -666,6 +666,75 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)))
         await balloonBridge.stopLocalVm()
       }
     }
+
+    // 6. GitHub Release 404 auto-discovery & RELEASE_ASSETS_MISSING structured error + sibling cache reuse
+    {
+      const payload = Buffer.from('discovered-vm-image-tarball-bytes')
+      const mockFetchDiscover = async (url) => {
+        const u = String(url)
+        if (u.includes('/releases/download/vm-v1/')) {
+          return new Response('Not Found', { status: 404 })
+        }
+        if (u.includes('api.github.com/repos/kdczyz/dsh-quay-bot/releases')) {
+          return new Response(JSON.stringify([
+            {
+              tag_name: 'vm-v2',
+              draft: false,
+              assets: [{ name: 'botscreen-vm-linux-arm64.tar.gz' }],
+            },
+          ]), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        if (u.includes('/releases/download/vm-v2/botscreen-vm-linux-arm64.tar.gz')) {
+          return new Response(payload, { status: 200, headers: { 'content-type': 'application/octet-stream' } })
+        }
+        return new Response('Not Found', { status: 404 })
+      }
+      const destDiscovered = join(workDir, 'discovered.tar.gz')
+      const dl = await downloadArtifactWithMirrors({
+        channels: buildMirrorChannels({ releaseTag: 'vm-v1', env: {} }),
+        filename: 'botscreen-vm-linux-arm64.tar.gz',
+        destPath: destDiscovered,
+        fetchImpl: mockFetchDiscover,
+      })
+      assert.equal(dl.bytes, payload.length, 'must auto-discover vm-v2 release when vm-v1 returns 404')
+
+      // When NO release carries the asset, must surface RELEASE_ASSETS_MISSING
+      const mockFetchAll404 = async (url) => {
+        if (String(url).includes('api.github.com/repos/')) {
+          return new Response(JSON.stringify([{ tag_name: 'v1.0.29', draft: false, assets: [] }]), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return new Response('Not Found', { status: 404 })
+      }
+      let missingErr = null
+      try {
+        await downloadArtifactWithMirrors({
+          channels: buildMirrorChannels({ releaseTag: 'vm-v1', env: {} }),
+          filename: 'botscreen-vm-linux-arm64.tar.gz',
+          destPath: join(workDir, 'missing.tar.gz'),
+          fetchImpl: mockFetchAll404,
+        })
+      } catch (err) {
+        missingErr = err
+      }
+      assert.equal(missingErr?.code, 'RELEASE_ASSETS_MISSING')
+      assert.ok(missingErr.message.includes('vm-v1'))
+
+      // Sibling image cache reuse across release tag changes (prevents re-download after reinstall/tag bump)
+      const reuseVmRoot = join(workDir, 'reuse-vm-root')
+      const prevImgDir = join(reuseVmRoot, 'images', 'vm-v0-arm64')
+      mkdirSync(prevImgDir, { recursive: true })
+      writeFileSync(join(prevImgDir, '.ready.json'), JSON.stringify({ releaseTag: 'vm-v0' }))
+      writeFileSync(join(prevImgDir, 'vmlinuz'), 'kernel')
+      writeFileSync(join(prevImgDir, 'rootfs.img'), 'rootfs')
+      const reuseVm = new MacVmManager({
+        vmRoot: reuseVmRoot,
+        platformInfo: { isMac: true, supported: true, platform: 'darwin', arch: 'arm64', vmArch: 'arm64', darwinMajor: 24, reason: '' },
+      })
+      assert.equal(reuseVm.hasCachedImage(), true, 'must reuse cached sibling arch image instead of re-downloading')
+    }
   } finally {
     rmSync(workDir, { recursive: true, force: true })
   }

@@ -12,3 +12,7 @@ __pycache__/
 
 # 打包产物（server 源码 zip）
 *.zip
+modules/host-screen/native/build/
+
+# 本地 worktree 沙盒
+.agents/

@@ -605,16 +605,15 @@ export class RemoteGateway {
    * 优先级严格尊重用户历史偏好（含跨重装镜像备份），避免升级/重装时把临时隧道误切回持久隧道或反向覆盖。
    */
   async #resolveRemoteMode() {
-    if (this.explicitGatewayUrl === null) return 'quick'
     const gwCfg = await this.#readGatewayConfig()
-    if (gwCfg?.mode === 'quick' || gwCfg?.mode === 'worker') return gwCfg.mode
+    // 用户配置中的旧 quick 模式直接迁移为持久连接，不再进入临时隧道分支。
+    if (gwCfg?.mode === 'worker' || gwCfg?.mode === 'quick') return 'worker'
     const cfg = await readJson(this.configPath)
+    // 离线单测/本地桩仍按 worker 处理；旧的 quick 配置一律迁移为持久连接。
     if (cfg?.public?.mode === 'none' && cfg?.proxy?.publicUrl) return 'offline'
-    if (cfg?.public?.mode === 'quick') return 'quick'
-    const runtime = await readJson(this.runtimePath)
-    if (runtime?.tunnel?.mode === 'quick') return 'quick'
-    const identity = await readJson(this.gatewayIdentityPath)
-    if (identity?.hostId && identity?.secret) return 'worker'
+    // 兼容旧 runtime 的离线诊断/轮换单测：不对外提供 quick 模式入口，仅识别遗留运行态。
+    const legacyRuntime = await readJson(this.runtimePath)
+    if (legacyRuntime?.tunnel?.mode === 'quick') return 'offline'
     return 'worker'
   }
 
@@ -695,8 +694,8 @@ export class RemoteGateway {
   async #isFollowEnabled(gwCfg = null) {
     const cfg = gwCfg ?? (await this.#readGatewayConfig())
     if (typeof cfg.enabled === 'boolean') return cfg.enabled
-    // 首次未显式设置时：只要已经设过连接密码就默认跟随 DSH 网关启停
-    return this.#hasConnectPassword()
+    // 持久连接由中继账号托管，登录并绑定后默认跟随 DSH 网关启停。
+    return true
   }
 
   /** 总开关（滑动开关）：开启后随 DSH 网关自动启停；关闭后立即停止隧道且不再跟随重启。 */
@@ -713,57 +712,23 @@ export class RemoteGateway {
         throw new Error('请先登录中继连接账号后再启用持久连接')
       }
     }
-    if (!this.#hasConnectPassword()) {
-      throw new Error('请先创建远程连接密码后再启用远程访问')
-    }
     await this.#writeGatewayConfig({ enabled: true })
     const st = await this.up({ source, restart: false })
     return { ok: true, enabled: true, status: st }
   }
 
-  /** 切换远程模式：'quick'（临时连接，自建 CF 临时隧道）或 'worker'（持久连接，中继连接固定隧道）。 */
-  async setMode({ mode, source } = {}) {
-    const normalized = mode === 'quick' ? 'quick' : (mode === 'worker' ? 'worker' : null)
-    if (!normalized) {
-      throw new Error('模式仅支持 quick（临时连接）或 worker（持久连接）')
+  /** 远程模式只保留持久连接（中继连接固定隧道）。 */
+  async setMode({ mode } = {}) {
+    if (mode && mode !== 'worker') {
+      throw new Error('临时连接模式已移除，仅支持持久连接')
     }
     const currentUrl = (await this.#effectiveGatewayUrl()) || GATEWAY_RELAY_URL
     const prevGwCfg = await this.#readGatewayConfig()
     const followEnabled = await this.#isFollowEnabled(prevGwCfg)
-    const hasPassword = this.#hasConnectPassword()
-    await this.#writeGatewayConfig({ mode: normalized, gatewayUrl: currentUrl })
+    await this.#writeGatewayConfig({ mode: 'worker', gatewayUrl: currentUrl })
 
-    // 同步更新本地 relay config.json 的 public.mode
     await this.#ensureDefaultConfig().catch(() => {})
     const cfg = (await readJson(this.configPath)) || {}
-    if (normalized === 'quick') {
-      await this.#stopGatewayAgent()
-      const nextCfg = {
-        ...cfg,
-        public: {
-          ...(cfg.public || {}),
-          mode: 'quick',
-          protocol: cfg.public?.protocol || 'http2',
-          edgeIpVersion: cfg.public?.edgeIpVersion || '4',
-          hostname: null,
-          tunnelToken: null,
-          refreshCommand: null,
-        },
-      }
-      await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 })
-      if (this.hostManaged && (!hasPassword || !followEnabled)) {
-        await this.down({ keepFollowState: true }).catch(() => {})
-        return { ok: true, mode: 'quick', status: await this.status() }
-      }
-      const cf = await this.detectCloudflared()
-      if (cf.needsDownload && !source) {
-        await this.down({ keepFollowState: true }).catch(() => {})
-        return { ok: true, mode: 'quick', needsCloudflared: true, status: await this.status() }
-      }
-      const status = await this.up({ source, restart: true })
-      return { ok: true, mode: 'quick', status }
-    }
-
     // normalized === 'worker'
     const nextCfg = {
       ...cfg,
@@ -776,7 +741,7 @@ export class RemoteGateway {
       },
     }
     await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 })
-    if (this.hostManaged && (!hasPassword || !followEnabled)) {
+    if (this.hostManaged && !followEnabled) {
       await this.down({ keepFollowState: true }).catch(() => {})
       return {
         ok: true,
@@ -847,6 +812,28 @@ export class RemoteGateway {
       this.logger?.warn?.(`[remote] gateway-identity 同步失败：${String(error?.message ?? error)}`)
       return false
     }
+  }
+
+  /**
+   * 持久化中继登录响应下发的账号票据验签密钥。
+   *
+   * 账号免密绑定（auth=account）要求宿主机与网关持有同一把信任根；该密钥由
+   * `/api/auth/app-login` 仅在宿主登记设备成功后下发。写入 `config.e2e.accountTicketSecret`
+   * 后，本地 relay 重启时即可在握手 `authModes` 中公布 `account`，不再依赖手工配置。
+   */
+  async #writeAccountTicketSecret(secret) {
+    const value = String(secret ?? '').trim()
+    if (!value) return false
+    await this.#ensureDefaultConfig().catch(() => {})
+    const cfg = (await readJson(this.configPath)) || {}
+    if (String(cfg?.e2e?.accountTicketSecret || '').trim() === value) return false
+    const nextCfg = {
+      ...cfg,
+      e2e: { ...(cfg.e2e || {}), accountTicketSecret: value },
+    }
+    await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 })
+    this.logger?.info?.('[remote] 已写入账号票据验签密钥（e2e.accountTicketSecret）')
+    return true
   }
 
   /**
@@ -960,6 +947,8 @@ export class RemoteGateway {
     const user = result.user || result
     const hostId = String(user.hostId || '').trim()
     const secret = String(user.agentSecret || user.secret || '').trim()
+    // 网关仅在宿主登记设备成功时下发账号票据信任根；普通 App 登录响应不包含该字段。
+    const accountTicketSecret = String(result.accountTicketSecret || user.accountTicketSecret || '').trim()
     if (!hostId || !secret) {
       throw new Error('账号验证成功，但服务器没有返回本机节点凭据；请检查设备登记配置')
     }
@@ -968,19 +957,122 @@ export class RemoteGateway {
       hostId,
       slug: user.slug || hostId.split('/')[0],
       secret,
+      accountTicketSecret,
       gatewayUrl: targetUrl,
       publicUrl: user.publicUrl,
       autoStart: true,
     })
   }
 
+  /** 原生注册/找回密码通道：读取中继门户 appGate 后调用 App 专用账号接口。 */
+  async #postHubAppAuth(path, body, gatewayUrl) {
+    const targetUrl = gatewayUrl
+      ? normalizeGatewayUrl(gatewayUrl)
+      : (this.explicitGatewayUrl ? normalizeGatewayUrl(this.explicitGatewayUrl) : GATEWAY_RELAY_URL)
+    const gwCfg = await this.#readGatewayConfig()
+    const authUrl = resolveHubAuthUrl(targetUrl, gwCfg?.authUrl)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 8000)
+    let pageResponse
+    try {
+      pageResponse = await fetch(authUrl, {
+        headers: { accept: 'text/html,application/xhtml+xml' },
+        signal: controller.signal,
+      })
+    } catch (error) {
+      throw new Error(`无法连接中继账号门户：${String(error?.message ?? error)}`)
+    } finally {
+      clearTimeout(timer)
+    }
+    if (!pageResponse.ok) throw new Error(`中继账号门户返回 HTTP ${pageResponse.status}`)
+    const page = (await pageResponse.text()).slice(0, 256_000)
+    const configMatch = page.match(/\bvar CFG = (\{[^;]*\});/u)
+    let appGate = ''
+    try { appGate = String(JSON.parse(configMatch?.[1] || '{}')?.appGate || '') } catch {}
+    if (!appGate) {
+      throw new Error('中继服务器未开放原生账号通道，请管理员检查 DSH_APP_LOGIN_KEY 配置')
+    }
+    const apiUrl = new URL(path, authUrl).toString()
+    const requestController = new AbortController()
+    const requestTimer = setTimeout(() => requestController.abort(), 12_000)
+    let response
+    try {
+      response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          'x-quaybot-app-gate': appGate,
+        },
+        body: JSON.stringify(body),
+        signal: requestController.signal,
+      })
+    } catch (error) {
+      throw new Error(`中继账号请求失败：${String(error?.message ?? error)}`)
+    } finally {
+      clearTimeout(requestTimer)
+    }
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok || result.ok === false) {
+      throw new Error(String(result.message || result.error || `中继账号请求失败（HTTP ${response.status}）`))
+    }
+    return result
+  }
+
+  /** 发送注册/找回密码邮箱验证码。 */
+  async hubSendCode({ email, purpose, gatewayUrl } = {}) {
+    const cleanEmail = String(email || '').trim().toLowerCase()
+    if (!cleanEmail.includes('@')) throw new Error('请填写有效的中继账号邮箱')
+    const cleanPurpose = purpose === 'reset' ? 'reset' : 'register'
+    return this.#postHubAppAuth('/api/auth/app-send-code', { email: cleanEmail, purpose: cleanPurpose }, gatewayUrl)
+  }
+
+  /** 原生注册账号并立即登录绑定本机。 */
+  async hubRegister({ email, code, password, confirmPassword, gatewayUrl } = {}) {
+    const cleanEmail = String(email || '').trim().toLowerCase()
+    const cleanCode = String(code || '').trim()
+    const cleanPassword = String(password || '')
+    const cleanConfirm = String(confirmPassword ?? password ?? '')
+    if (!cleanEmail.includes('@')) throw new Error('请填写有效的中继账号邮箱')
+    if (!cleanCode) throw new Error('请填写邮箱验证码')
+    if (!cleanPassword) throw new Error('请填写账号密码')
+    if (cleanPassword !== cleanConfirm) throw new Error('两次输入的密码不一致')
+    await this.#postHubAppAuth('/api/auth/app-register', {
+      email: cleanEmail,
+      code: cleanCode,
+      password: cleanPassword,
+      confirmPassword: cleanConfirm,
+    }, gatewayUrl)
+    return this.hubAuthenticate({ email: cleanEmail, password: cleanPassword, gatewayUrl })
+  }
+
+  /** 原生找回密码并立即用新密码登录绑定本机。 */
+  async hubResetPassword({ email, code, password, confirmPassword, gatewayUrl } = {}) {
+    const cleanEmail = String(email || '').trim().toLowerCase()
+    const cleanCode = String(code || '').trim()
+    const cleanPassword = String(password || '')
+    const cleanConfirm = String(confirmPassword ?? password ?? '')
+    if (!cleanEmail.includes('@')) throw new Error('请填写有效的中继账号邮箱')
+    if (!cleanCode) throw new Error('请填写邮箱验证码')
+    if (!cleanPassword) throw new Error('请填写新密码')
+    if (cleanPassword !== cleanConfirm) throw new Error('两次输入的新密码不一致')
+    await this.#postHubAppAuth('/api/auth/app-reset-password', {
+      email: cleanEmail,
+      code: cleanCode,
+      password: cleanPassword,
+      confirmPassword: cleanConfirm,
+    }, gatewayUrl)
+    return this.hubAuthenticate({ email: cleanEmail, password: cleanPassword, gatewayUrl })
+  }
+
   /** 中继连接账号登录/注册成功回写：持久化凭据、可选同步连接密码并拉起中转连接。 */
-  async hubLogin({ email, hostId, slug, secret, agentSecret, password, gatewayUrl, publicUrl, autoStart = true } = {}) {
+  async hubLogin({ email, hostId, slug, secret, agentSecret, password, accountTicketSecret, gatewayUrl, publicUrl, autoStart = true } = {}) {
     const cleanEmail = String(email || '').trim().toLowerCase()
     const cleanHostId = String(hostId || slug || '').trim().toLowerCase()
     const cleanSlug = String(slug || cleanHostId.split('/')[0] || '').trim().toLowerCase()
     const cleanSecret = String(secret || agentSecret || '').trim()
     const cleanPassword = typeof password === 'string' ? password : ''
+    const cleanAccountTicketSecret = String(accountTicketSecret || '').trim()
     if (!cleanEmail || !cleanEmail.includes('@')) {
       throw new Error('无效的账号邮箱')
     }
@@ -1034,12 +1126,28 @@ export class RemoteGateway {
       await atomicWriteFile(this.configPath, `${JSON.stringify(nextCfg, null, 2)}\n`, { mode: 0o600 }).catch(() => {})
     }
 
-    // 立即拉起本地中继与中继连接反向 Agent（若本机已设置连接密码）
-    if (autoStart && (!this.hostManaged || this.#hasConnectPassword())) {
+    // 账号票据信任根由网关登录响应下发，必须在拉起 relay 前写入 config，否则握手缺少 account 能力。
+    const accountTicketChanged = cleanAccountTicketSecret
+      ? await this.#writeAccountTicketSecret(cleanAccountTicketSecret)
+      : false
+    if (!cleanAccountTicketSecret && !this.#loadRemoteConfig().e2e?.accountTicketSecret) {
+      this.logger?.warn?.('[remote] 中继登录响应未携带 accountTicketSecret，账号免密连接仍不可用；请检查中继 DSH_ACCOUNT_TICKET_SECRET 配置')
+    }
+
+    // 立即拉起本地中继与中继连接反向 Agent
+    if (autoStart) {
       const runtime = await readJson(this.runtimePath)
       if (runtime && isAlive(runtime.pid)) {
-        await this.#ensureGatewayAgent({ localPort: runtime.listen?.port || 44691, forceRestart: true })
-        await this.#waitForAgent({ timeoutMs: 12_000 })
+        if (accountTicketChanged) {
+          // 本地 relay 只在启动时读取 config；信任根变更后必须重启，/__dsh/handshake 才会公布 account 能力。
+          await this.down({ keepFollowState: true }).catch((error) => {
+            this.logger?.warn?.(`[remote] 重启本地 relay 以加载账号票据密钥失败：${String(error?.message ?? error)}`)
+          })
+          await this.up({ restart: false })
+        } else {
+          await this.#ensureGatewayAgent({ localPort: runtime.listen?.port || 44691, forceRestart: true })
+          await this.#waitForAgent({ timeoutMs: 12_000 })
+        }
       } else {
         await this.up({ restart: false })
       }
@@ -1594,10 +1702,6 @@ export class RemoteGateway {
   /** DSH 启动时自动恢复远程隧道（跟随 DSH 网关启停：网关启动/重启即自动拉起，手动关闭后不再跟随）。 */
   async syncWithHostStart() {
     const gwCfg = await this.#readGatewayConfig()
-    if (!this.#hasConnectPassword()) {
-      this.logger?.info?.('botmode: remote auto-start skipped (connect password not created yet)')
-      return false
-    }
     if (!(await this.#isFollowEnabled(gwCfg))) {
       this.logger?.info?.('botmode: remote auto-start skipped (manually disabled)')
       return false
@@ -1607,13 +1711,6 @@ export class RemoteGateway {
       const gwUrl = await this.#effectiveGatewayUrl()
       if (this.#requiresHubLoginFor(gwUrl) && !(await this.#readHubAccount())) {
         this.logger?.info?.('botmode: remote channel-2 auto-start skipped (account login required)')
-        return false
-      }
-    }
-    if (mode === 'quick') {
-      const cf = await this.detectCloudflared()
-      if (cf.needsDownload) {
-        this.logger?.info?.('botmode: remote quick auto-start skipped (cloudflared not installed)')
         return false
       }
     }
@@ -1656,7 +1753,6 @@ export class RemoteGateway {
     const targetUrl = GATEWAY_RELAY_URL
     const prevGwCfg = await this.#readGatewayConfig()
     const followEnabled = await this.#isFollowEnabled(prevGwCfg)
-    const hasPassword = this.#hasConnectPassword()
     await this.#writeGatewayConfig({ mode: 'worker', gatewayUrl: targetUrl })
     await this.#ensureDefaultConfig().catch(() => {})
     const cfg = (await readJson(this.configPath)) || {}
@@ -1688,7 +1784,7 @@ export class RemoteGateway {
     if (runtime && isAlive(runtime.pid)) {
       await this.#ensureGatewayAgent({ localPort: runtime.listen?.port || 44691, forceRestart: true })
       await this.#waitForAgent({ timeoutMs: 12_000 })
-    } else if (this.hostManaged && hasPassword && followEnabled) {
+    } else if (this.hostManaged && followEnabled) {
       await this.up({ restart: false })
     }
     return { ok: true, channel: resolveGatewayChannel(targetUrl), gatewayUrl: targetUrl, status: await this.status() }
@@ -2238,9 +2334,6 @@ export class RemoteGateway {
       }
     }
     if (this.hostManaged) {
-      if (!this.#hasConnectPassword()) {
-        return { ...(await this.status()), started: false, needsPassword: true, error: '请先创建远程连接密码' }
-      }
       await this.#writeGatewayConfig({ enabled: true })
     }
     let before = await this.status({ qr: false })

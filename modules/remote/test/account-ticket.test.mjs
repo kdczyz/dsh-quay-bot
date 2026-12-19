@@ -22,6 +22,8 @@ import { KeyRing, keyRingPath } from '../src/keys.mjs'
 import { SessionStore } from '../src/sessions.mjs'
 import { Upstream } from '../src/upstream.mjs'
 import { createEdge } from '../src/proxy.mjs'
+import { FRAME_CONTROL, FRAME_DATA, FrameDecoder, deriveKeys, frameAadExtra, openFrame, sealFrame } from '../src/crypto.mjs'
+import { connectWebSocket } from '../src/ws.mjs'
 import { b64u, unb64u } from '../src/util.mjs'
 import { clientKeyPair, startFakeUpstream, tempHome } from './helpers.mjs'
 
@@ -50,7 +52,7 @@ async function bindWithTicket(ticket, { claimedTunnelId = null } = {}) {
   const challenge = await (await fetch(`${base}/__dsh/handshake`)).json()
   const kp = clientKeyPair()
   const serverPub = createPublicKey({ key: unb64u(challenge.spk), format: 'der', type: 'spki' })
-  diffieHellman({ privateKey: kp.privateKey, publicKey: serverPub }) // 与真实客户端一致：先算 ECDH
+  const shared = diffieHellman({ privateKey: kp.privateKey, publicKey: serverPub }) // 与真实客户端一致：先算 ECDH
   const tunnel = claimedTunnelId ?? challenge.tunnelId
   const bindKey = createHash('sha256').update(ticket, 'utf8').digest()
   const proof = createHmac('sha256', bindKey)
@@ -81,7 +83,36 @@ async function bindWithTicket(ticket, { claimedTunnelId = null } = {}) {
     }),
   })
   const body = await response.json().catch(() => ({}))
-  return { status: response.status, body, challenge }
+  const setCookie = response.headers.get('set-cookie') || ''
+  const cookie = setCookie.split(';')[0] || null
+  const keys = body.sid
+    ? deriveKeys({
+        secret: shared,
+        salt: unb64u(challenge.nonce),
+        kid: challenge.kid,
+        spk: challenge.spk,
+        cpk: kp.spki,
+        sessionId: unb64u(body.sid),
+        tunnelId: tunnel,
+      })
+    : null
+  return { status: response.status, body, challenge, cookie, keys, cpk: kp.spki, tunnelId: tunnel }
+}
+
+function lengthPrefixed(frame) {
+  const out = Buffer.alloc(4 + frame.length)
+  out.writeUInt32BE(frame.length, 0)
+  frame.copy(out, 4)
+  return out
+}
+
+async function waitFor(check, { timeoutMs = 2000, intervalMs = 10 } = {}) {
+  const started = Date.now()
+  for (;;) {
+    if (check()) return
+    if (Date.now() - started > timeoutMs) throw new Error('waitFor timeout')
+    await new Promise((resolve) => setTimeout(resolve, intervalMs))
+  }
 }
 
 before(async () => {
@@ -126,6 +157,8 @@ test('配置票据密钥后，握手公布 account 认证能力', async () => {
   const challenge = await (await fetch(`${base}/__dsh/handshake`)).json()
   assert.equal(Array.isArray(challenge.authModes), true)
   assert.equal(challenge.authModes.includes('account'), true)
+  // 未配置连接密码时不公布 password 认证，账号票据是唯一面向 App 的持久连接凭据。
+  assert.equal(challenge.authModes.includes('password'), false)
 })
 
 test('账号票据可直接绑定：不再落进 psk 分支变成 bad_proof', async () => {
@@ -151,4 +184,65 @@ test('票据绑定其他设备时被拒为 account_ticket_host_mismatch', async 
   const { status, body } = await bindWithTicket(ticket)
   assert.equal(status, 403)
   assert.equal(body.error, 'account_ticket_host_mismatch')
+})
+
+test('账号票据绑定后可建立持久 E2EE WebSocket，并连续收发多帧', async () => {
+  const ticket = issueTicket({ hostId: tunnelId })
+  const bound = await bindWithTicket(ticket)
+  assert.equal(bound.status, 200, `bind 应成功，实际 ${bound.status} ${JSON.stringify(bound.body)}`)
+  assert.equal(bound.cookie?.startsWith('dshr_sid='), true)
+  assert.ok(bound.keys)
+
+  const socket = await connectWebSocket(`${base.replace('http://', 'ws://')}/__dsh/ws`, {
+    headers: { cookie: bound.cookie, origin: base },
+  })
+  const decoder = new FrameDecoder()
+  const received = []
+  const closed = new Promise((resolve) => socket.on('close', (code, reason) => resolve({ code, reason })))
+  socket.on('message', (payload, isText) => {
+    if (isText) return
+    for (const frame of decoder.push(payload)) {
+      received.push(openFrame({
+        key: bound.keys.s2c,
+        sid: unb64u(bound.body.sid),
+        frame,
+        aadExtra: frameAadExtra('s2c', bound.tunnelId),
+      }))
+    }
+  })
+
+  let seq = 0
+  const send = (type, plaintext) => {
+    const frame = sealFrame({
+      key: bound.keys.c2s,
+      sid: unb64u(bound.body.sid),
+      seq: seq++,
+      type,
+      plaintext,
+      aadExtra: frameAadExtra('c2s', bound.tunnelId),
+    })
+    socket.sendBinary(lengthPrefixed(frame))
+  }
+
+  send(FRAME_CONTROL, Buffer.from(JSON.stringify({ t: 'init', p: '/ws' })))
+  await new Promise((resolve) => setTimeout(resolve, 100))
+
+  send(FRAME_DATA, Buffer.concat([Buffer.from([0x1]), Buffer.from('persist-1')]))
+  await waitFor(() => received.some((frame) =>
+    frame.type === FRAME_DATA && frame.plaintext.subarray(1).toString('utf8') === 'echo:persist-1',
+  ))
+
+  // 间隔一段时间后再发一帧，确认同一 E2EE 会话/WS 仍然存活，而不是一次性连接。
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  send(FRAME_DATA, Buffer.concat([Buffer.from([0x1]), Buffer.from('persist-2')]))
+  await waitFor(() => received.some((frame) =>
+    frame.type === FRAME_DATA && frame.plaintext.subarray(1).toString('utf8') === 'echo:persist-2',
+  ))
+
+  const dataFrames = received.filter((frame) => frame.type === FRAME_DATA)
+  assert.equal(dataFrames.filter((frame) =>
+    frame.plaintext.subarray(1).toString('utf8').startsWith('echo:persist-'),
+  ).length, 2)
+  socket.close(1000, 'done')
+  await closed
 })

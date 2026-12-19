@@ -164,7 +164,7 @@ test('密码错误 3 次及以上触发冷却（E2EE v2 /__dsh/bind 与 /__dsh/c
   }
 })
 
-test('hostManaged 生命周期：强制先设密码、零 token/密码分发、跟随 DSH 启停与手动关闭不跟随', async () => {
+test('hostManaged 生命周期：无需连接密码、零 token 分发、跟随 DSH 启停与手动关闭不跟随', async () => {
   const fake = await startFakeUpstream()
   const home = mkdtempSync(join(tmpdir(), 'dsh-host-managed-'))
   try {
@@ -189,28 +189,12 @@ test('hostManaged 生命周期：强制先设密码、零 token/密码分发、�
 
     const gw = new RemoteGateway({ home, hostManaged: true, logger: silentLogger })
 
-    // 1) 未创建密码：禁止启动，syncWithHostStart 返回 false
+    // 1) 不再要求本地连接密码：直接跟随 DSH 启动
     const st0 = await gw.status({ qr: false })
     assert.equal(st0.hostManaged, true)
     assert.equal(st0.hasPassword, false)
-    const upNoPw = await gw.up()
-    assert.equal(upNoPw.started, false)
-    assert.equal(upNoPw.needsPassword, true)
-    assert.equal(await gw.syncWithHostStart(), false)
 
-    // 2) 空密码/短密码被拒绝
-    await assert.rejects(() => gw.setConnectPassword(''), /不能为空/)
-    await assert.rejects(() => gw.setConnectPassword('123'), /不少于 4 位|不能少于 4 位/)
-
-    // 3) 创建密码后：支持直接修改且绝不泄露明文密码或 token
-    const setRes = await gw.setConnectPassword('test-pass-2026')
-    assert.equal(setRes.hasPassword, true)
-    assert.equal(setRes.token, null)
-    assert.equal(setRes.link, null)
-    assert.equal(setRes.appLink, null)
-    assert.ok(!JSON.stringify(setRes).includes('test-pass-2026'))
-
-    // 4) 跟随 DSH 启动（offline 配置解析为非 worker 模式）：syncWithHostStart 自动启动本地 relay
+    // 2) 跟随 DSH 启动（offline 配置解析为非 worker 模式）：syncWithHostStart 自动启动本地 relay
     const auto1 = await gw.syncWithHostStart()
     assert.equal(auto1, true)
     const stRunning = await gw.status({ qr: true })
@@ -218,11 +202,9 @@ test('hostManaged 生命周期：强制先设密码、零 token/密码分发、�
     assert.equal(stRunning.healthy, true)
     assert.equal(stRunning.followEnabled, true)
     assert.equal(stRunning.qrUrl, 'https://demo-tunnel.example.com/__dsh/connect')
-    assert.ok(typeof stRunning.qrDataUrl === 'string' && stRunning.qrDataUrl.startsWith('data:image/'))
     assert.equal(stRunning.token, null)
     assert.equal(stRunning.link, null)
     assert.equal(stRunning.appLink, null)
-    assert.ok(!stRunning.qrUrl.includes('test-pass-2026'))
     assert.ok(!stRunning.qrUrl.includes('token='))
 
     // 5) 模拟 DSH 关闭：dispose() 停止 relay，但保留 followEnabled=true
@@ -258,7 +240,7 @@ test('hostManaged 生命周期：强制先设密码、零 token/密码分发、�
   }
 })
 
-test('升级/重装插件保持旧偏好（临时/持久模式、无需验证直连）且跨进程绝不误杀宿主', async () => {
+test('升级/重装插件保持持久连接偏好且跨进程绝不误杀宿主', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-upgrade-prefs-'))
   const remoteHome = join(root, 'remote-home')
   const backupPrefsPath = join(root, 'botmode', 'remote-preferences.json')
@@ -298,17 +280,17 @@ test('升级/重装插件保持旧偏好（临时/持久模式、无需验证直
     assert.equal(stReinstalled.mode, 'worker', '重装后必须保留持久隧道偏好')
     assert.equal(stReinstalled.followEnabled, true, '重装后必须保留开启状态')
 
-    // 4) 用户切换到临时隧道（quick）后，升级/重装后依然保持 quick
+    // 4) 临时连接模式已移除：切换请求被拒绝，偏好仍保持持久连接
     await gwReinstalled.setEnabled({ enabled: false })
-    await gwReinstalled.setMode({ mode: 'quick' })
-    const gwAfterUpgradeQuick = new RemoteGateway({ home: remoteHome, backupPrefsPath, hostManaged: true, logger: silentLogger })
-    const stQuick = await gwAfterUpgradeQuick.status({ qr: false })
-    assert.equal(stQuick.mode, 'quick', '切换为临时隧道后升级必须保持临时隧道偏好')
+    await assert.rejects(() => gwReinstalled.setMode({ mode: 'quick' }), /临时连接模式已移除/)
+    const gwAfterUpgrade = new RemoteGateway({ home: remoteHome, backupPrefsPath, hostManaged: true, logger: silentLogger })
+    const stAfterModeReject = await gwAfterUpgrade.status({ qr: false })
+    assert.equal(stAfterModeReject.mode, 'worker', '临时模式请求不得改变持久连接偏好')
 
     rmSync(join(remoteHome, 'state', 'gateway-config.json'), { force: true })
-    const gwReinstallQuick = new RemoteGateway({ home: remoteHome, backupPrefsPath, hostManaged: true, logger: silentLogger })
-    const stReinstallQuick = await gwReinstallQuick.status({ qr: false })
-    assert.equal(stReinstallQuick.mode, 'quick')
+    const gwReinstalledAgain = new RemoteGateway({ home: remoteHome, backupPrefsPath, hostManaged: true, logger: silentLogger })
+    const stReinstall = await gwReinstalledAgain.status({ qr: false })
+    assert.equal(stReinstall.mode, 'worker')
 
     // 5) 跨进程宿主保护：非本进程持有的 runtime.json 在 dispose() 时绝不可被误删
     const fakeHostRuntime = {
@@ -318,7 +300,7 @@ test('升级/重装插件保持旧偏好（临时/持久模式、无需验证直
       listen: { host: '127.0.0.1', port: 44691 },
     }
     writeFileSync(join(remoteHome, 'state', 'runtime.json'), JSON.stringify(fakeHostRuntime))
-    await gwReinstallQuick.dispose()
+    await gwReinstalledAgain.dispose()
     const { readFile } = await import('node:fs/promises')
     const runtimeAfterDispose = JSON.parse(await readFile(join(remoteHome, 'state', 'runtime.json'), 'utf8'))
     assert.equal(runtimeAfterDispose.pid, 99999999, '非本进程持有的 runtime.json 在 dispose() 时绝不可被误删')

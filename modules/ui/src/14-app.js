@@ -1143,7 +1143,7 @@
           const active = Boolean(panel && panel.activePanelId === PANEL_ID)
           return h('button', {
             type: 'button',
-            className: 'bm-foot-toggle',
+            className: 'bm-foot-toggle bm-bot-trigger',
             'data-active': active,
             'data-wide': props.wide !== false,
             title: t(active ? 'mode.toHarness' : 'mode.toBots'),

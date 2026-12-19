@@ -2255,6 +2255,103 @@ window.__ModuleLoader__.load({
  .bm-remote-login-url { font-size: 11.5px; line-height: 16px; word-break: break-all; padding: 8px 10px; border-radius: 10px;
    background: var(--dsw-alias-bg-layer-1, #1d1d24); border: 0.5px solid var(--dsw-alias-border-l2, #2a2a31);
    color: var(--dsw-alias-label-primary, #e8e8ec); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 90px; overflow: auto; }
+
+.bm-remote-backdrop { background: rgba(7,10,18,.58); backdrop-filter: blur(14px); padding: 20px; }
+.bm-remote-dialog { width: min(680px, 94vw); max-height: 90vh; border-radius: 20px;
+  border: 1px solid var(--dsw-alias-border-l2, #2a2a31);
+  box-shadow: 0 28px 80px rgba(0,0,0,.35), 0 4px 16px rgba(0,0,0,.15); }
+.bm-remote-head { padding: 22px 24px 16px; align-items: center; }
+.bm-remote-head-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.bm-remote-head-icon { width: 42px; height: 42px; border-radius: 13px; display: flex; align-items: center; justify-content: center;
+  flex: none; color: #4d6bfe; background: color-mix(in srgb, #4d6bfe 14%, transparent);
+  border: 1px solid color-mix(in srgb, #4d6bfe 22%, transparent); }
+.bm-remote-title { font-size: 18px; font-weight: 700; letter-spacing: -.2px; display: flex; align-items: center; gap: 6px; }
+.bm-remote-sub { margin-top: 4px; font-size: 12.5px; line-height: 18px; }
+.bm-remote-head-right { margin-left: auto; gap: 12px; }
+.bm-remote-x { width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 20px; border-radius: 10px; }
+.bm-remote-body { padding: 0 24px 18px; gap: 16px; }
+.bm-remote-explain { padding: 12px 14px; border-radius: 12px; font-size: 12px; line-height: 1.7; }
+.bm-remote-auth-wrap { gap: 12px; }
+.bm-remote-auth-card { padding: 18px; border-radius: 16px; border: 1px solid var(--dsw-alias-border-l2, #2a2a31);
+  background: var(--dsw-alias-bg-layer-1, #1d1d24); display: flex; flex-direction: column; gap: 14px; }
+.bm-remote-card-title { font-size: 14px; font-weight: 650; color: var(--dsw-alias-label-primary, #e8e8ec); }
+.bm-remote-card-desc { margin-top: 4px; font-size: 12px; line-height: 1.6; color: var(--dsw-alias-label-secondary, #9b9ba4); }
+.bm-remote-field { display: flex; flex-direction: column; gap: 6px; }
+.bm-remote-label { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary, #9b9ba4); }
+.bm-remote-input { width: 100%; height: 42px; min-height: 42px; box-sizing: border-box; padding: 0 12px; resize: none;
+  border-radius: 11px; border: 1px solid var(--dsw-alias-border-l2, #2a2a31);
+  background: var(--dsw-alias-card-fill, #17171c); color: var(--dsw-alias-label-primary, #e8e8ec);
+  font: inherit; font-size: 13px; outline: none; transition: border-color .15s, box-shadow .15s, background .15s; }
+.bm-remote-input:focus { border-color: #4d6bfe; box-shadow: 0 0 0 3px rgba(77,107,254,.16); }
+.bm-remote-input::placeholder { color: var(--dsw-alias-label-tertiary, #777b86); }
+.bm-remote-btn { height: 36px; padding: 0 14px; border-radius: 10px; font-size: 12.5px; font-weight: 500;
+  display: inline-flex; align-items: center; justify-content: center; transition: background .15s, border-color .15s, transform .05s; }
+.bm-remote-btn:active:not(:disabled) { transform: translateY(1px); }
+.bm-remote-primary-btn { width: 100%; height: 42px; background: #4d6bfe; color: #fff; border-color: transparent;
+  font-weight: 650; box-shadow: 0 6px 18px rgba(77,107,254,.24); }
+.bm-remote-primary-btn:hover:not(:disabled) { background: #4261f0; }
+.bm-remote-auth-foot { display: flex; justify-content: flex-end; margin-top: -2px; }
+.bm-remote-auth-foot a { font-size: 12px; }
+.bm-remote-alert { padding: 10px 12px; border-radius: 12px; font-size: 12px; line-height: 1.6; }
+.bm-remote-alert-error { background: rgba(239,68,68,.10); border: 1px solid rgba(239,68,68,.3);
+  color: var(--dsw-alias-label-primary, #e8e8ec); }
+.bm-remote-advanced { border-top: 1px solid var(--dsw-alias-border-l2, #2a2a31); padding-top: 12px; }
+.bm-remote-advanced-toggle { appearance: none; border: 0; background: transparent; color: var(--dsw-alias-label-secondary, #9b9ba4);
+  font: inherit; font-size: 12px; font-weight: 600; padding: 2px 0; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.bm-remote-advanced-toggle:hover { color: var(--dsw-alias-label-primary, #e8e8ec); }
+.bm-remote-advanced-body { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.bm-remote-advanced-row { display: flex; gap: 8px; align-items: center; }
+.bm-remote-advanced-row .bm-remote-input { flex: 1; min-width: 0; }
+.bm-remote-hub-bar { padding: 14px 16px; border-radius: 16px; border: 1px solid rgba(34,197,94,.28);
+  background: color-mix(in srgb, #22c55e 8%, var(--dsw-alias-bg-layer-1, #1d1d24)); }
+.bm-remote-hub-email { font-size: 13px; }
+.bm-remote-hub-sub { font-size: 11.5px; }
+.bm-remote-status-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 16px;
+  border: 1px solid var(--dsw-alias-border-l2, #2a2a31); background: var(--dsw-alias-bg-layer-1, #1d1d24); }
+.bm-remote-status-icon { width: 38px; height: 38px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+  flex: none; color: #16a34a; background: color-mix(in srgb, #22c55e 14%, transparent); }
+.bm-remote-status-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bm-remote-status-title { font-size: 13px; font-weight: 650; color: var(--dsw-alias-label-primary, #e8e8ec); }
+.bm-remote-status-desc { font-size: 11.5px; line-height: 1.55; color: var(--dsw-alias-label-secondary, #9b9ba4); }
+.bm-remote-status-pill { margin-left: auto; padding: 5px 10px; border-radius: 999px; font-size: 11px; font-weight: 650;
+  background: rgba(34,197,94,.12); color: #16a34a; white-space: nowrap; }
+.bm-remote-status-pill[data-state='starting'] { background: rgba(245,158,11,.14); color: #d97706; }
+.bm-remote-status-pill[data-state='off'] { background: rgba(107,114,128,.14); color: var(--dsw-alias-label-secondary, #9b9ba4); }
+.bm-remote-host-card { margin-top: 14px; padding: 12px 14px !important; border-radius: 14px !important;
+  border: 1px solid var(--dsw-alias-border-l2, #2a2a31) !important; background: var(--dsw-alias-bg-layer-1, #1d1d24) !important; }
+.bm-remote-host-card .bm-remote-btn { height: 32px; padding: 0 12px; font-size: 11.5px; }
+.bm-remote-foot { padding: 14px 24px 18px; background: transparent; border-top: 1px solid var(--dsw-alias-border-l2, #2a2a31); }
+.bm-remote-actions-bar { gap: 10px; }
+.bm-remote-busy { padding: 10px 12px; border-radius: 10px; background: rgba(77,107,254,.08); }
+.bm-remote-error { padding: 10px 12px; border-radius: 10px; background: rgba(220,38,38,.08);
+  border: 1px solid rgba(220,38,38,.18); }
+.bm-remote-toast { padding: 4px 10px; border-radius: 999px; background: rgba(22,163,74,.10); }
+@media (max-width: 560px) {
+  .bm-remote-dialog { width: 100%; max-height: 94vh; border-radius: 18px; }
+  .bm-remote-head { padding: 18px 18px 12px; }
+  .bm-remote-body { padding: 0 18px 14px; }
+  .bm-remote-foot { padding: 12px 18px 16px; }
+  .bm-remote-head-icon { width: 38px; height: 38px; }
+}
+
+.bm-remote-auth-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--dsw-alias-bg-layer-1, #1d1d24);
+  border: 1px solid var(--dsw-alias-border-l2, #2a2a31); }
+.bm-remote-auth-tab { flex: 1; height: 34px; border: 0; border-radius: 9px; background: transparent;
+  color: var(--dsw-alias-label-secondary, #9b9ba4); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  transition: background .15s, color .15s, box-shadow .15s; }
+.bm-remote-auth-tab:hover:not(:disabled) { color: var(--dsw-alias-label-primary, #e8e8ec); }
+.bm-remote-auth-tab[data-active='true'] { background: var(--dsw-alias-card-fill, #17171c);
+  color: var(--dsw-alias-label-primary, #e8e8ec); box-shadow: 0 1px 4px rgba(0,0,0,.10), inset 0 0 0 1px var(--dsw-alias-border-l2, #2a2a31); }
+.bm-remote-auth-tab:disabled { opacity: .55; cursor: default; }
+.bm-remote-code-row { display: flex; align-items: center; gap: 8px; }
+.bm-remote-code-row .bm-remote-input { flex: 1; min-width: 0; }
+.bm-remote-code-btn { height: 42px; flex: none; padding: 0 14px; white-space: nowrap; }
+.bm-remote-link-btn { appearance: none; border: 0; background: transparent; color: #4d6bfe; font: inherit; font-size: 12px;
+  font-weight: 500; padding: 0; cursor: pointer; }
+.bm-remote-link-btn:hover:not(:disabled) { text-decoration: underline; }
+.bm-remote-link-btn:disabled { opacity: .5; cursor: default; }
+.bm-remote-auth-foot { justify-content: space-between; align-items: center; gap: 10px; margin-top: 0; }
     `
 
     const CSS = `
@@ -3091,6 +3188,36 @@ window.__ModuleLoader__.load({
         padding: 5px 8px; border-radius: var(--dsw-radius-md); cursor: pointer; width: 100%; text-align: left; }
       .bm-foot-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
       .bm-foot-toggle[data-active='true'] { color: var(--dsw-alias-brand-primary); }
+
+      .bm-remote-trigger, .bm-bot-trigger {
+        width: auto !important; min-width: 0; flex: 0 0 auto !important; height: 32px;
+        padding: 0 12px !important; border-radius: 999px !important;
+        border: 1px solid var(--dsw-alias-border-l2, #2a2a31) !important;
+        background: var(--dsw-alias-bg-layer-1, #1d1d24) !important;
+        color: var(--dsw-alias-label-secondary, #9b9ba4) !important;
+        font-size: 12px !important; font-weight: 600 !important; line-height: 1 !important;
+        display: inline-flex !important; align-items: center; justify-content: center; gap: 6px;
+        box-shadow: 0 1px 2px rgba(0,0,0,.04);
+        transition: background .15s, color .15s, border-color .15s, transform .05s;
+      }
+      .bm-remote-trigger {
+        color: #4d6bfe !important;
+        background: color-mix(in srgb, #4d6bfe 8%, var(--dsw-alias-bg-layer-1, #1d1d24)) !important;
+        border-color: color-mix(in srgb, #4d6bfe 22%, var(--dsw-alias-border-l2, #2a2a31)) !important;
+      }
+      .bm-remote-trigger:hover, .bm-bot-trigger:hover {
+        color: #4d6bfe !important;
+        background: color-mix(in srgb, #4d6bfe 12%, var(--dsw-alias-bg-layer-1, #1d1d24)) !important;
+        border-color: color-mix(in srgb, #4d6bfe 32%, var(--dsw-alias-border-l2, #2a2a31)) !important;
+      }
+      .bm-bot-trigger[data-active='true'] {
+        color: #4d6bfe !important;
+        background: color-mix(in srgb, #4d6bfe 10%, var(--dsw-alias-bg-layer-1, #1d1d24)) !important;
+        border-color: color-mix(in srgb, #4d6bfe 24%, var(--dsw-alias-border-l2, #2a2a31)) !important;
+      }
+      .bm-remote-trigger:active, .bm-bot-trigger:active { transform: translateY(1px); }
+      .bm-remote-trigger span, .bm-bot-trigger span { font-weight: 600; letter-spacing: .1px; }
+      .bm-remote-trigger svg, .bm-bot-trigger svg { flex: none; }
 
       /* ---- 3-column workspace + Right Rail (Profile & Virtual Screen) ---- */
       .bm-workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
@@ -15775,7 +15902,7 @@ const DS_THEME_CSS = `
           const active = Boolean(panel && panel.activePanelId === PANEL_ID)
           return h('button', {
             type: 'button',
-            className: 'bm-foot-toggle',
+            className: 'bm-foot-toggle bm-bot-trigger',
             'data-active': active,
             'data-wide': props.wide !== false,
             title: t(active ? 'mode.toHarness' : 'mode.toBots'),
@@ -17142,42 +17269,12 @@ const DS_THEME_CSS = `
           const [busy, setBusy] = useState('')
           const [error, setError] = useState('')
           const [toast, setToast] = useState('')
-          const [downloadSource, setDownloadSource] = useState('mirror')
-          const [passwordInput, setPasswordInput] = useState('')
           const [hubCredentials, setHubCredentials] = useState({ email: '', password: '' })
-          const [manualOpen, setManualOpen] = useState(false)
-          const [manual, setManual] = useState({ email: '', hostId: '', secret: '', password: '' })
-          const [gatewayInput, setGatewayInput] = useState('')
-          const [hostScreenState, setHostScreenState] = useState(null)
-          const [hostScreenModalOpen, setHostScreenModalOpen] = useState(false)
+          const [authMode, setAuthMode] = useState('login')
+          const [authCode, setAuthCode] = useState('')
+          const [confirmPassword, setConfirmPassword] = useState('')
+          const [codeCooldown, setCodeCooldown] = useState(0)
           const toastTimer = useRef(null)
-
-          const refreshHostScreenSummary = async () => {
-            try {
-              const res = await fetch(botmodeApi('host-screen/state'), { credentials: 'include', cache: 'no-store' })
-              if (res.ok) setHostScreenState(await res.json())
-            } catch {}
-          }
-          const toggleRemoteHostScreen = async (enable) => {
-            try {
-              setBusy(enable ? '正在开启物理主屏幕…' : '正在关闭物理主屏幕…')
-              const res = await fetch(botmodeApi('host-screen/config'), {
-                method: 'PUT',
-                credentials: 'include',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ enabled: enable }),
-              })
-              const next = await res.json().catch(() => null)
-              if (!res.ok) throw new Error(next?.error || `HTTP ${res.status}`)
-              setHostScreenState(next)
-              flash(enable ? '已开启物理主屏幕' : '已关闭物理主屏幕')
-            } catch (err) {
-              setError(err?.message || String(err))
-            } finally {
-              setBusy('')
-            }
-          }
-          useEffect(() => { void refreshHostScreenSummary() }, [])
 
           const flash = (message) => {
             setToast(message)
@@ -17189,21 +17286,9 @@ const DS_THEME_CSS = `
             if (toastTimer.current) window.clearTimeout(toastTimer.current)
           }, [])
 
-          const inferMode = (st) => {
-            if (!st) return 'quick'
-            if (st.mode === 'quick' || st.mode === 'worker') return st.mode
-            if (st.tunnel && st.tunnel.mode === 'quick') return 'quick'
-            if (typeof st.publicUrl === 'string' && st.publicUrl.includes('.trycloudflare.com')) return 'quick'
-            return 'worker'
-          }
-
           const syncRemoteError = (next) => {
             if (!next) return
-            if (next.healthy && (next.qrUrl || next.publicUrl)) {
-              setError('')
-              return
-            }
-            if (inferMode(next) === 'quick' && next.cloudflared && next.cloudflared.needsDownload) {
+            if (next.healthy) {
               setError('')
               return
             }
@@ -17248,9 +17333,6 @@ const DS_THEME_CSS = `
             try {
               const next = await hostRequest('remote')
               setData(next)
-              if (next && next.cloudflared && next.cloudflared.source) {
-                setDownloadSource(next.cloudflared.source === 'official' ? 'official' : 'mirror')
-              }
               syncRemoteError(next)
             } catch (failure) {
               if (!silent) setError(String(failure && failure.message ? failure.message : failure))
@@ -17259,15 +17341,20 @@ const DS_THEME_CSS = `
 
           useEffect(() => { void load() }, [])
 
-          // 隧道启动中自动静默轮询，就绪后停止
+          // 持久连接启动中自动静默轮询，就绪后停止
           useEffect(() => {
             if (!data || !data.running || data.healthy) return undefined
-            if (inferMode(data) === 'quick' && data.cloudflared && data.cloudflared.needsDownload) return undefined
             const timer = window.setInterval(() => {
               void load({ silent: true })
             }, 2000)
             return () => window.clearInterval(timer)
-          }, [data && data.running, data && data.healthy, data && data.mode, data && data.cloudflared && data.cloudflared.needsDownload])
+          }, [data && data.running, data && data.healthy])
+
+          useEffect(() => {
+            if (codeCooldown <= 0) return undefined
+            const timer = window.setTimeout(() => setCodeCooldown((value) => Math.max(0, value - 1)), 1000)
+            return () => window.clearTimeout(timer)
+          }, [codeCooldown])
 
           useEffect(() => {
             const onKey = (event) => { if (event.key === 'Escape') onClose() }
@@ -17275,19 +17362,17 @@ const DS_THEME_CSS = `
             return () => window.removeEventListener('keydown', onKey)
           }, [onClose])
 
-          const hasPassword = Boolean(data && (data.hasPassword || data.connectEnabled))
-          const followEnabled = Boolean(data && data.followEnabled !== false && hasPassword)
-          const currentMode = inferMode(data)
-          const isQuick = currentMode === 'quick'
-          const isWorker = !isQuick
-          // 持久连接只保留中继连接入口：Cloudflare 云中继通道已整条下线
-          const isSelfChannel = Boolean(isWorker)
           const hubAccount = (data && data.hubAccount) || null
-          const needsHubLogin = Boolean(isSelfChannel && (data && (data.needsHubLogin || (data.gateway && data.gateway.needsLogin) || !hubAccount)))
+          const needsHubLogin = Boolean(data && (data.needsHubLogin || (data.gateway && data.gateway.needsLogin) || !hubAccount))
+          const followEnabled = Boolean(data && data.followEnabled !== false)
           const hubAuthUrl = (data && (data.hubAuthUrl || (data.gateway && data.gateway.authUrl))) || 'https://quaybot.cc.cd/auth'
-          const needsCloudflared = Boolean(hasPassword && isQuick && data && data.cloudflared && data.cloudflared.needsDownload)
-          const qrImage = data && (data.qrDataUrl || data.connectQrDataUrl)
-          const qrUrl = (data && (data.qrUrl || data.publicUrl)) || ''
+          const statusState = data && data.running
+            ? ((data.healthy && hubAccount && !needsHubLogin) ? 'online' : 'starting')
+            : 'off'
+          const statusText = statusState === 'online'
+            ? t('remote.healthy')
+            : (statusState === 'starting' ? t('remote.tunnelStarting') : t('remote.stopped'))
+          const switchChecked = Boolean(!needsHubLogin && (followEnabled || (data && data.running)))
 
           const hubLogout = async () => {
             if (busy) return
@@ -17301,40 +17386,6 @@ const DS_THEME_CSS = `
               flash(t('remote.hubLoggedOut'))
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
-          const submitManualLogin = async () => {
-            if (busy) return
-            const email = String(manual.email || '').trim()
-            const hostId = String(manual.hostId || '').trim()
-            const secret = String(manual.secret || '').trim()
-            const password = String(manual.password || '')
-            if (!email.includes('@')) { setError('请填写账号邮箱'); return }
-            if (!hostId) { setError('请填写节点 ID（hostId）'); return }
-            if (secret.length < 16) { setError('节点密钥至少 16 位'); return }
-            setError('')
-            setBusy(t('remote.hubLoginSyncing'))
-            try {
-              const res = await hostCommand('remote.hubLogin', {
-                email,
-                hostId,
-                slug: hostId,
-                secret,
-                ...(password ? { password } : {}),
-              })
-              const next = (res && res.status) || (await hostRequest('remote'))
-              setData(next)
-              syncRemoteError(next)
-              setManualOpen(false)
-              flash(t('remote.hubLoginSuccess'))
-            } catch (failure) {
-              const message = String(failure && failure.message ? failure.message : failure)
-              setError(message.includes('Unknown command "remote.hubAuthenticate"')
-                ? '插件后台仍是旧版本，请完整重启 DSH 插件宿主后再登录。'
-                : message)
             } finally {
               setBusy('')
             }
@@ -17366,17 +17417,97 @@ const DS_THEME_CSS = `
             }
           }
 
-          const applyGatewayUrl = async () => {
+          const authGatewayUrl = (data && data.gateway && data.gateway.gatewayUrl) || undefined
+
+          const switchAuthMode = (mode) => {
             if (busy) return
-            const url = String(gatewayInput || '').trim()
             setError('')
-            setBusy('正在切换中转地址…')
+            setAuthMode(mode)
+            setAuthCode('')
+            setConfirmPassword('')
+            setHubCredentials((current) => ({ ...current, password: '' }))
+          }
+
+          const sendAuthCode = async () => {
+            if (busy || codeCooldown > 0) return
+            const email = String(hubCredentials.email || '').trim()
+            if (!email.includes('@')) { setError('请填写有效的账号邮箱'); return }
+            setError('')
+            setBusy('正在发送验证码…')
             try {
-              const res = await hostCommand('remote.gatewaySetUrl', { gatewayUrl: url })
+              await hostCommand('remote.hubSendCode', {
+                email,
+                purpose: authMode === 'reset' ? 'reset' : 'register',
+                gatewayUrl: authGatewayUrl,
+              })
+              setCodeCooldown(60)
+              flash('验证码已发送，请查收邮箱')
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const submitRegister = async () => {
+            if (busy) return
+            const email = String(hubCredentials.email || '').trim()
+            const password = String(hubCredentials.password || '')
+            if (!email.includes('@')) { setError('请填写有效的账号邮箱'); return }
+            if (!authCode.trim()) { setError('请填写邮箱验证码'); return }
+            if (!password) { setError('请填写账号密码'); return }
+            if (password !== confirmPassword) { setError('两次输入的密码不一致'); return }
+            setError('')
+            setBusy('正在注册并绑定本机…')
+            try {
+              const res = await hostCommand('remote.hubRegister', {
+                email,
+                code: authCode.trim(),
+                password,
+                confirmPassword,
+                gatewayUrl: authGatewayUrl,
+              })
               const next = (res && res.status) || (await hostRequest('remote'))
               setData(next)
               syncRemoteError(next)
-              flash('中转地址已切换')
+              setAuthCode('')
+              setConfirmPassword('')
+              setHubCredentials({ email, password: '' })
+              setAuthMode('login')
+              flash('注册成功，已绑定本机')
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const submitReset = async () => {
+            if (busy) return
+            const email = String(hubCredentials.email || '').trim()
+            const password = String(hubCredentials.password || '')
+            if (!email.includes('@')) { setError('请填写有效的账号邮箱'); return }
+            if (!authCode.trim()) { setError('请填写邮箱验证码'); return }
+            if (!password) { setError('请填写新密码'); return }
+            if (password !== confirmPassword) { setError('两次输入的新密码不一致'); return }
+            setError('')
+            setBusy('正在重置密码…')
+            try {
+              const res = await hostCommand('remote.hubResetPassword', {
+                email,
+                code: authCode.trim(),
+                password,
+                confirmPassword,
+                gatewayUrl: authGatewayUrl,
+              })
+              const next = (res && res.status) || (await hostRequest('remote'))
+              setData(next)
+              syncRemoteError(next)
+              setAuthCode('')
+              setConfirmPassword('')
+              setHubCredentials({ email, password: '' })
+              setAuthMode('login')
+              flash('密码已重置并绑定本机')
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
             } finally {
@@ -17385,78 +17516,16 @@ const DS_THEME_CSS = `
           }
 
           const toggleFollow = async () => {
-            if (busy || !hasPassword) return
+            if (busy || !hubAccount) return
             const nextEnabled = !(data && data.running ? true : followEnabled)
             setError('')
             setBusy(nextEnabled ? t('remote.starting') : t('remote.stoppedToast'))
             try {
-              const res = await hostCommand('remote.setEnabled', {
-                enabled: nextEnabled,
-                source: isQuick ? downloadSource : undefined,
-              })
+              const res = await hostCommand('remote.setEnabled', { enabled: nextEnabled })
               const next = (res && res.status) || (await hostRequest('remote'))
               setData(next)
               syncRemoteError(next)
               if (!nextEnabled) flash(t('remote.stoppedToast'))
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
-          const switchMode = async (targetMode) => {
-            if (targetMode === currentMode || busy) return
-            setError('')
-            setBusy(targetMode === 'quick' ? t('remote.modeSwitchingQuick') : t('remote.modeSwitchingWorker'))
-            try {
-              const res = await hostCommand('remote.setMode', { mode: targetMode })
-              const next = (res && res.status) || (await hostRequest('remote'))
-              setData(next)
-              syncRemoteError(next)
-              if (!(res && res.needsCloudflared)) {
-                flash(targetMode === 'quick' ? t('remote.modeSwitchedQuick') : t('remote.modeSwitchedWorker'))
-              }
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
-          const savePassword = async ({ initialCreate = false } = {}) => {
-            const value = passwordInput.trim()
-            if (value.length < 4) {
-              setError('密码长度不能少于 4 位')
-              return
-            }
-            setError('')
-            setBusy(initialCreate ? t('remote.pwCreateBtn') : t('remote.pwChangeBtn'))
-            try {
-              let next = await hostCommand('remote.setPassword', { password: value })
-              setPasswordInput('')
-              // 首次创建密码后，若环境就绪则直接跟随启用，无需再手动点开启
-              if (initialCreate && !(inferMode(next) === 'quick' && next.cloudflared && next.cloudflared.needsDownload)) {
-                const enabledRes = await hostCommand('remote.setEnabled', { enabled: true })
-                if (enabledRes && enabledRes.status) next = enabledRes.status
-              }
-              setData(next)
-              syncRemoteError(next)
-              flash(t('remote.pwUpdated'))
-            } catch (failure) {
-              setError(String(failure && failure.message ? failure.message : failure))
-            } finally {
-              setBusy('')
-            }
-          }
-
-          const downloadAndStart = async () => {
-            setError('')
-            setBusy(downloadSource === 'official' ? t('remote.downloadingOfficial') : t('remote.downloadingMirror'))
-            try {
-              const next = await hostCommand('remote.up', { source: downloadSource })
-              setData(next)
-              syncRemoteError(next)
             } catch (failure) {
               setError(String(failure && failure.message ? failure.message : failure))
             } finally {
@@ -17469,7 +17538,7 @@ const DS_THEME_CSS = `
             setError('')
             setBusy(t('remote.restarting'))
             try {
-              const next = await hostCommand('remote.up', { restart: true, source: isQuick ? downloadSource : undefined })
+              const next = await hostCommand('remote.up', { restart: true })
               setData(next)
               syncRemoteError(next)
             } catch (failure) {
@@ -17495,225 +17564,57 @@ const DS_THEME_CSS = `
             }
           }
 
-          const copyAddress = async () => {
-            const addr = (data && data.publicUrl) || qrUrl
-            if (!addr) return
-            try {
-              await navigator.clipboard.writeText(addr)
-              flash(t('remote.copied'))
-            } catch {
-              flash(t('remote.copyFailed'))
-            }
-          }
-
-          const statusState = data && data.running ? (data.healthy && qrUrl ? 'online' : 'starting') : 'off'
-          const statusText = statusState === 'online'
-            ? t('remote.healthy')
-            : (statusState === 'starting' ? t('remote.tunnelStarting') : t('remote.stopped'))
-
-          // 1) 未创建密码：强制先设密码才能使用远程模块
-          const passwordGatePane = h('div', { className: 'bm-remote-setup' },
-            h('div', { className: 'bm-remote-setup-title' }, t('remote.pwGateTitle')),
-            h('div', { className: 'bm-remote-setup-desc' }, t('remote.pwGateDesc')),
-            h('div', { className: 'bm-remote-pw-inline' },
-              h('input', {
-                type: 'password',
-                className: 'bm-remote-input',
-                value: passwordInput,
-                placeholder: t('remote.pwCreatePlaceholder'),
-                onInput: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
-                onChange: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
-                onKeyDown: (event) => { if (event.key === 'Enter') void savePassword({ initialCreate: true }) },
-                disabled: Boolean(busy),
-              }),
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-btn',
-                'data-primary': 'true',
-                disabled: Boolean(busy) || passwordInput.trim().length < 4,
-                onClick: () => { void savePassword({ initialCreate: true }) },
-              }, t('remote.pwCreateBtn'))))
-
-          // 2) 临时连接首次安装 cloudflared 引导
-          const quickSetupPane = h('div', { className: 'bm-remote-setup' },
-            h('div', { className: 'bm-remote-setup-title' }, t('remote.setupTitle')),
-            h('div', { className: 'bm-remote-setup-desc' }, t('remote.setupDesc')),
-            h('div', { className: 'bm-remote-source-grid' },
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-source-card',
-                'data-selected': downloadSource === 'mirror' ? 'true' : 'false',
-                disabled: Boolean(busy),
-                onClick: () => setDownloadSource('mirror'),
-              },
-                h('span', { className: 'bm-remote-source-name' }, t('remote.sourceMirror')),
-                h('span', { className: 'bm-remote-source-sub' }, t('remote.sourceMirrorDesc'))),
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-source-card',
-                'data-selected': downloadSource === 'official' ? 'true' : 'false',
-                disabled: Boolean(busy),
-                onClick: () => setDownloadSource('official'),
-              },
-                h('span', { className: 'bm-remote-source-name' }, t('remote.sourceOfficial')),
-                h('span', { className: 'bm-remote-source-sub' }, t('remote.sourceOfficialDesc')))),
-            h('div', { className: 'bm-remote-setup-actions' },
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-btn',
-                'data-primary': 'true',
-                disabled: Boolean(busy),
-                onClick: downloadAndStart,
-              }, t('remote.downloadAndStart'))))
-
-          // 3) 主隧道二维码区（两个模式二维码均直接展示，不隐藏、不含密码与 token）
-          const tunnelMainPane = (() => {
-            if (!data) return h('div', { className: 'bm-remote-empty' }, t('remote.starting'))
-            if (needsCloudflared) return quickSetupPane
-            if (!followEnabled && !data.running) {
-              return h('div', { className: 'bm-remote-empty' }, t('remote.closedNotice'))
-            }
-            if (qrImage && qrUrl) {
-              return h('div', { className: 'bm-remote-pane' },
-                h('div', { className: 'bm-remote-qr-wrap' },
-                  h('img', { className: 'bm-remote-qr', src: qrImage, alt: 'QR' })),
-                h('div', { className: 'bm-remote-addr-row' },
-                  h('div', { className: 'bm-remote-link' }, data.publicUrl || qrUrl),
-                  h('button', {
-                    type: 'button',
-                    className: 'bm-remote-btn',
-                    onClick: copyAddress,
-                    disabled: Boolean(busy),
-                  }, t('remote.copyAddr'))),
-                h('div', { className: 'bm-remote-hint' }, t('remote.qrPrompt')))
-            }
-            return h('div', { className: 'bm-remote-empty' }, busy || t('remote.tunnelStarting'))
-          })()
-
-          // 5) 两个模式共用的修改密码区（无需校验旧密码，直接修改）
-          const sharedPasswordPane = h('div', { className: 'bm-remote-password-box' },
-            h('div', { className: 'bm-remote-hint' }, t('remote.pwChangeTitle')),
-            h('div', { className: 'bm-remote-pw-inline' },
-              h('input', {
-                type: 'password',
-                className: 'bm-remote-input',
-                value: passwordInput,
-                placeholder: t('remote.pwChangePlaceholder'),
-                onInput: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
-                onChange: (event) => setPasswordInput(event.target.value ? event.target.value : ''),
-                onKeyDown: (event) => { if (event.key === 'Enter') void savePassword({ initialCreate: false }) },
-                disabled: Boolean(busy),
-              }),
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-btn',
-                onClick: () => { void savePassword({ initialCreate: false }) },
-                disabled: Boolean(busy) || passwordInput.trim().length < 4,
-              }, t('remote.pwChangeBtn'))))
-
-          const switchChecked = Boolean(hasPassword && !needsHubLogin && (followEnabled || (data && data.running)))
-
           const authProbe = (data && (data.hubAuthProbe || (data.gateway && data.gateway.authProbe))) || null
           const authBroken = Boolean(authProbe && authProbe.ok === false)
-          const manualField = (label, key, options = {}) => h('label', {
-            style: { display: 'block', marginBottom: '6px' },
-          },
-          h('span', { style: { display: 'block', fontSize: '11.5px', opacity: 0.72, marginBottom: '3px' } }, label),
-          h('input', {
-            type: options.password ? 'password' : 'text',
-            value: manual[key],
-            placeholder: options.placeholder || '',
-            autoComplete: 'off',
-            onChange: (event) => setManual({ ...manual, [key]: event.target.value }),
-            style: {
-              width: '100%', height: '30px', borderRadius: '7px', padding: '0 8px',
-              border: '1px solid rgba(127,127,127,.35)', background: 'transparent',
-              color: 'inherit', fontSize: '12.5px',
-            },
-          }))
 
-          const manualPane = h('div', {
-            style: { borderTop: '1px solid rgba(127,127,127,.22)', marginTop: '10px', paddingTop: '10px' },
-          },
-          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' } },
-            h('div', { style: { fontSize: '12px', opacity: 0.8 } }, '手动导入节点凭据（中继侧签发 hostId / 密钥）'),
-            h('button', {
+          const authTitle = authMode === 'login'
+            ? '登录 QuayRemote 账号'
+            : (authMode === 'register' ? '注册 QuayRemote 账号' : '找回中继账号密码')
+          const authDesc = authMode === 'login'
+            ? '登录后自动绑定本机。App 使用同一账号发现设备并建立 E2EE 持久连接。'
+            : (authMode === 'register'
+              ? '使用邮箱验证码创建账号，注册成功后自动登录并绑定本机。'
+              : '通过邮箱验证码重置密码，完成后自动登录并绑定本机。')
+          const passwordLabel = authMode === 'login' ? '中继账号密码' : (authMode === 'register' ? '设置账号密码' : '新密码')
+          const passwordPlaceholder = authMode === 'login'
+            ? '输入中继账号密码'
+            : (authMode === 'register' ? '至少 9 位，包含字母和数字' : '输入新密码')
+          const primaryLabel = authMode === 'login' ? '登录并绑定本机' : (authMode === 'register' ? '注册并绑定本机' : '重置密码并登录')
+          const primaryDisabled = Boolean(busy)
+            || !hubCredentials.email.trim()
+            || !hubCredentials.password
+            || (authMode !== 'login' && (!authCode.trim() || !confirmPassword))
+          const submitAuth = authMode === 'login' ? submitHubLogin : (authMode === 'register' ? submitRegister : submitReset)
+          const authTabs = h('div', { className: 'bm-remote-auth-tabs' },
+            [['login', '登录'], ['register', '注册'], ['reset', '找回密码']].map(([mode, label]) => h('button', {
               type: 'button',
-              className: 'bm-remote-btn',
-              onClick: () => setManualOpen((open) => !open),
-            }, manualOpen ? '收起' : '展开')),
-          manualOpen
-            ? h('div', { style: { marginTop: '8px' } },
-              manualField('账号邮箱', 'email', { placeholder: 'you@example.com' }),
-              manualField('节点 ID (hostId)', 'hostId', { placeholder: 'h0123456789abcdef' }),
-              manualField('节点密钥 (secret)', 'secret', { placeholder: '至少 16 位' }),
-              manualField('连接密码（可选）', 'password', { password: true, placeholder: '留空则保留本机现有密码' }),
-              h('button', {
-                type: 'button',
-                className: 'bm-remote-btn',
-                'data-primary': 'true',
-                disabled: Boolean(busy),
-                onClick: submitManualLogin,
-              }, busy || '导入并连接'))
-            : null,
-          h('div', {
-            style: { borderTop: '1px solid rgba(127,127,127,.22)', marginTop: '10px', paddingTop: '10px' },
-          },
-          h('div', { style: { fontSize: '12px', opacity: 0.8, marginBottom: '6px' } }, '自建中转地址（自带 /auth 登录页的中继服务）'),
-          h('div', { style: { display: 'flex', gap: '6px' } },
-            h('input', {
-              type: 'text',
-              value: gatewayInput,
-              placeholder: (data && data.gateway && data.gateway.gatewayUrl) || 'https://relay.example.com',
-              onChange: (event) => setGatewayInput(event.target.value),
-              style: {
-                flex: 1, minWidth: 0, height: '30px', borderRadius: '7px', padding: '0 8px',
-                border: '1px solid rgba(127,127,127,.35)', background: 'transparent',
-                color: 'inherit', fontSize: '12.5px',
-              },
-            }),
-            h('button', {
-              type: 'button',
-              className: 'bm-remote-btn',
+              className: 'bm-remote-auth-tab',
+              'data-active': authMode === mode ? 'true' : 'false',
               disabled: Boolean(busy),
-              onClick: applyGatewayUrl,
-            }, '切换')),
-          h('div', { style: { fontSize: '11px', opacity: 0.6, marginTop: '6px', lineHeight: 1.6 } },
-            '部署方式见仓库 server/README.md：node server/index.mjs，自带账号注册、登录页、反向 Agent 通道与公网透传。')))
+              onClick: () => switchAuthMode(mode),
+            }, label)))
 
           const hubAuthPane = h('div', { className: 'bm-remote-auth-wrap' },
             authBroken
-              ? h('div', {
-                style: {
-                  background: 'rgba(239,68,68,.12)', border: '1px solid rgba(239,68,68,.42)',
-                  borderRadius: '9px', padding: '9px 11px', marginBottom: '8px',
-                  fontSize: '12px', lineHeight: 1.65, color: 'inherit',
-                },
-              },
-              h('div', { style: { fontWeight: 600, marginBottom: '2px' } }, '中继账号门户不可用'),
-              h('div', null, `${authProbe && authProbe.url ? authProbe.url : hubAuthUrl} · ${authProbe && authProbe.status ? `HTTP ${authProbe.status}` : (authProbe && authProbe.error ? authProbe.error : '不可达')}`),
-              authProbe && authProbe.hint ? h('div', { style: { opacity: 0.78 } }, authProbe.hint) : null,
-              h('div', { style: { display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap' } },
+              ? h('div', { className: 'bm-remote-alert bm-remote-alert-error' },
+                h('div', { style: { fontWeight: 650, marginBottom: '2px' } }, '中继账号门户不可用'),
+                h('div', null, `${authProbe && authProbe.url ? authProbe.url : hubAuthUrl} · ${authProbe && authProbe.status ? `HTTP ${authProbe.status}` : (authProbe && authProbe.error ? authProbe.error : '不可达')}`),
+                authProbe && authProbe.hint ? h('div', { style: { opacity: 0.72, marginTop: '3px' } }, authProbe.hint) : null,
                 h('button', {
                   type: 'button',
                   className: 'bm-remote-btn',
-                  disabled: Boolean(busy),
-                  onClick: () => { void switchMode('quick') },
-                }, '改用临时连接'),
-                h('button', {
-                  type: 'button',
-                  className: 'bm-remote-btn',
+                  style: { marginTop: '9px' },
                   disabled: Boolean(busy),
                   onClick: () => { void load({ silent: true }) },
-                }, '重新探测')))
+                }, '重新探测'))
               : null,
-            h('div', {
-              style: { border: '1px solid rgba(127,127,127,.24)', borderRadius: '10px', padding: '12px', marginBottom: '10px' },
-            },
-              h('div', { style: { fontSize: '13px', fontWeight: 600, marginBottom: '4px' } }, '中继账号登录'),
-              h('div', { style: { fontSize: '11.5px', opacity: 0.68, marginBottom: '10px', lineHeight: 1.5 } }, '在插件内登录并绑定本机，账号密码只提交给中继服务器。'),
-              h('label', { style: { display: 'block', marginBottom: '8px' } },
-                h('span', { style: { display: 'block', fontSize: '11.5px', opacity: 0.72, marginBottom: '4px' } }, '账号邮箱'),
+            h('div', { className: 'bm-remote-auth-card' },
+              h('div', null,
+                h('div', { className: 'bm-remote-card-title' }, authTitle),
+                h('div', { className: 'bm-remote-card-desc' }, authDesc)),
+              authTabs,
+              h('label', { className: 'bm-remote-field' },
+                h('span', { className: 'bm-remote-label' }, '账号邮箱'),
                 h('input', {
                   type: 'email', className: 'bm-remote-input', autoComplete: 'username',
                   value: hubCredentials.email,
@@ -17722,32 +17623,76 @@ const DS_THEME_CSS = `
                   onChange: (event) => setHubCredentials((current) => ({ ...current, email: event.target.value })),
                   disabled: Boolean(busy),
                 })),
-              h('label', { style: { display: 'block', marginBottom: '10px' } },
-                h('span', { style: { display: 'block', fontSize: '11.5px', opacity: 0.72, marginBottom: '4px' } }, '中继账号密码'),
+              authMode !== 'login'
+                ? h('label', { className: 'bm-remote-field' },
+                  h('span', { className: 'bm-remote-label' }, '邮箱验证码'),
+                  h('div', { className: 'bm-remote-code-row' },
+                    h('input', {
+                      type: 'text', className: 'bm-remote-input', inputMode: 'numeric', maxLength: 6,
+                      autoComplete: 'one-time-code', value: authCode,
+                      placeholder: '6 位验证码',
+                      onInput: (event) => setAuthCode(event.target.value.replace(/\D/gu, '').slice(0, 6)),
+                      onChange: (event) => setAuthCode(event.target.value.replace(/\D/gu, '').slice(0, 6)),
+                      disabled: Boolean(busy),
+                    }),
+                    h('button', {
+                      type: 'button',
+                      className: 'bm-remote-btn bm-remote-code-btn',
+                      disabled: Boolean(busy) || codeCooldown > 0 || !hubCredentials.email.trim(),
+                      onClick: sendAuthCode,
+                    }, codeCooldown > 0 ? `${codeCooldown}s 后重发` : '发送验证码')))
+                : null,
+              h('label', { className: 'bm-remote-field' },
+                h('span', { className: 'bm-remote-label' }, passwordLabel),
                 h('input', {
-                  type: 'password', className: 'bm-remote-input', autoComplete: 'current-password',
+                  type: 'password', className: 'bm-remote-input',
+                  autoComplete: authMode === 'login' ? 'current-password' : 'new-password',
                   value: hubCredentials.password,
-                  placeholder: '输入中继账号密码',
+                  placeholder: passwordPlaceholder,
                   onInput: (event) => setHubCredentials((current) => ({ ...current, password: event.target.value })),
                   onChange: (event) => setHubCredentials((current) => ({ ...current, password: event.target.value })),
-                  onKeyDown: (event) => { if (event.key === 'Enter') void submitHubLogin() },
+                  onKeyDown: (event) => { if (event.key === 'Enter') void submitAuth() },
                   disabled: Boolean(busy),
                 })),
+              authMode !== 'login'
+                ? h('label', { className: 'bm-remote-field' },
+                  h('span', { className: 'bm-remote-label' }, '确认密码'),
+                  h('input', {
+                    type: 'password', className: 'bm-remote-input', autoComplete: 'new-password',
+                    value: confirmPassword,
+                    placeholder: '再次输入密码',
+                    onInput: (event) => setConfirmPassword(event.target.value),
+                    onChange: (event) => setConfirmPassword(event.target.value),
+                    onKeyDown: (event) => { if (event.key === 'Enter') void submitAuth() },
+                    disabled: Boolean(busy),
+                  }))
+                : null,
               h('button', {
-                type: 'button', className: 'bm-remote-btn', 'data-primary': 'true',
-                disabled: Boolean(busy) || !hubCredentials.email.trim() || !hubCredentials.password,
-                onClick: submitHubLogin,
-              }, busy || '登录并连接本机'),
-              h('div', { className: 'bm-remote-auth-foot', style: { marginTop: '9px' } },
-                h('a', { href: hubAuthUrl, target: '_blank', rel: 'noreferrer' }, '注册账号或找回密码'))),
-            manualPane,
-            null)
+                type: 'button', className: 'bm-remote-btn bm-remote-primary-btn',
+                disabled: primaryDisabled,
+                onClick: submitAuth,
+              }, busy || primaryLabel),
+              h('div', { className: 'bm-remote-auth-foot' },
+                authMode === 'login'
+                  ? h(React.Fragment, null,
+                    h('button', {
+                      type: 'button', className: 'bm-remote-link-btn',
+                      disabled: Boolean(busy), onClick: () => switchAuthMode('register'),
+                    }, '注册新账号'),
+                    h('button', {
+                      type: 'button', className: 'bm-remote-link-btn',
+                      disabled: Boolean(busy), onClick: () => switchAuthMode('reset'),
+                    }, '忘记密码？'))
+                  : h('button', {
+                    type: 'button', className: 'bm-remote-link-btn',
+                    disabled: Boolean(busy), onClick: () => switchAuthMode('login'),
+                  }, '返回登录'))))
 
           const hubAccountBar = hubAccount
             ? h('div', { className: 'bm-remote-hub-bar' },
               h('div', { className: 'bm-remote-hub-meta' },
                 h('div', { className: 'bm-remote-hub-email' }, `${t('remote.hubAccountBadge')} · ${hubAccount.email}`),
-                h('div', { className: 'bm-remote-hub-sub' }, t('remote.hubPwSyncedHint'))),
+                h('div', { className: 'bm-remote-hub-sub' }, '已绑定本机，客户端通过账号设备列表建立 E2EE 持久连接')),
               h('button', {
                 type: 'button',
                 className: 'bm-remote-btn',
@@ -17757,7 +17702,19 @@ const DS_THEME_CSS = `
               }, t('remote.hubLogout')))
             : null
 
-          const showTunnelControls = Boolean(!needsHubLogin && hasPassword && !needsCloudflared)
+          const connectedPane = h('div', { className: 'bm-remote-status-card' },
+            h('div', { className: 'bm-remote-status-icon' }, h(RemoteIcon, { size: 18 })),
+            h('div', { className: 'bm-remote-status-copy' },
+              h('div', { className: 'bm-remote-status-title' },
+                statusState === 'online' ? '持久连接在线' : '正在建立持久连接'),
+              h('div', { className: 'bm-remote-status-desc' },
+                '本机保持与中继账号的长连接。App 登录同一账号后自动发现设备并发起 E2EE 连接。')),
+            h('span', {
+              className: 'bm-remote-status-pill',
+              'data-state': statusState,
+            }, statusState === 'online' ? '已连接' : '连接中'))
+
+          const showTunnelControls = Boolean(hubAccount && !needsHubLogin)
 
           const dialog = h('div', {
             className: 'bm-modal-backdrop bm-remote-backdrop',
@@ -17765,18 +17722,18 @@ const DS_THEME_CSS = `
           },
             h('div', { className: 'bm-remote-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('remote.title') },
               h('div', { className: 'bm-remote-head' },
-                h('div', null,
-                  h('div', { className: 'bm-remote-title' },
-                    h('span', { className: 'bm-remote-status-dot', 'data-state': needsHubLogin ? 'off' : statusState }),
-                    t('remote.title')),
-                  h('div', { className: 'bm-remote-sub' },
-                    needsHubLogin
-                      ? t('remote.hubLoginRequired')
-                      : (hasPassword
-                        ? `${statusText} · ${switchChecked ? t('remote.followOnHint') : t('remote.followOffHint')}`
-                        : t('remote.pwGateTitle')))),
+                h('div', { className: 'bm-remote-head-main' },
+                  h('div', { className: 'bm-remote-head-icon' }, h(RemoteIcon, { size: 19 })),
+                  h('div', null,
+                    h('div', { className: 'bm-remote-title' },
+                      h('span', { className: 'bm-remote-status-dot', 'data-state': needsHubLogin ? 'off' : statusState }),
+                      t('remote.title')),
+                    h('div', { className: 'bm-remote-sub' },
+                      needsHubLogin
+                        ? t('remote.hubLoginRequired')
+                        : `${statusText} · ${switchChecked ? t('remote.followOnHint') : t('remote.followOffHint')}`))),
                 h('div', { className: 'bm-remote-head-right' },
-                  hasPassword && !needsHubLogin
+                  showTunnelControls
                     ? h('label', { className: 'bm-remote-switch-wrap', title: t('remote.followSwitch') },
                       h('span', null, t('remote.followSwitch')),
                       h('button', {
@@ -17795,58 +17752,10 @@ const DS_THEME_CSS = `
                 !data
                   ? h('div', { className: 'bm-remote-empty' }, t('remote.starting'))
                   : h(React.Fragment, null,
-                    h('div', { className: 'bm-remote-tabs' },
-                      h('button', {
-                        type: 'button',
-                        className: 'bm-remote-tab',
-                        'data-active': isQuick ? 'true' : 'false',
-                        disabled: Boolean(busy),
-                        onClick: () => { void switchMode('quick') },
-                      }, t('remote.modeQuickShort')),
-                      h('button', {
-                        type: 'button',
-                        className: 'bm-remote-tab',
-                        'data-active': isWorker ? 'true' : 'false',
-                        disabled: Boolean(busy),
-                        onClick: () => { void switchMode('worker') },
-                      }, t('remote.modeWorkerShort'))),
-                    h('div', { className: 'bm-remote-explain' },
-                      isQuick ? t('remote.modeQuickExplain') : t('remote.modeWorkerExplain')),
-                    isSelfChannel
-                      ? (needsHubLogin
-                        ? hubAuthPane
-                        : h(React.Fragment, null, hubAccountBar, tunnelMainPane))
-                      : (!hasPassword
-                        ? passwordGatePane
-                        : h(React.Fragment, null, tunnelMainPane, sharedPasswordPane))),
+                    needsHubLogin
+                      ? hubAuthPane
+                      : h(React.Fragment, null, hubAccountBar, connectedPane)),
                 busy ? h('div', { className: 'bm-remote-busy' }, busy) : null,
-                hostScreenState
-                  ? h('div', {
-                    style: {
-                      marginTop: '10px', padding: '10px 12px', borderRadius: '10px',
-                      border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(255,255,255,0.03)',
-                      display: 'flex', alignItems: 'center', gap: '10px', fontSize: '12px',
-                    },
-                  },
-                    h(HostScreenIcon, { size: 14 }),
-                    h('span', null, `物理主屏幕: ${hostScreenState.enabled ? (hostScreenState.stream?.activeCodec || '已开启') : '已关闭'}`),
-                    h('button', {
-                      type: 'button',
-                      role: 'switch',
-                      'aria-checked': hostScreenState.enabled ? 'true' : 'false',
-                      className: 'bm-remote-switch',
-                      'data-checked': hostScreenState.enabled ? 'true' : 'false',
-                      disabled: Boolean(busy),
-                      style: { marginLeft: 'auto' },
-                      onClick: () => { void toggleRemoteHostScreen(!hostScreenState.enabled) },
-                    }, h('span', { className: 'bm-remote-switch-thumb' })),
-                    h('button', {
-                      type: 'button',
-                      className: 'bm-remote-btn',
-                      style: { padding: '4px 10px', fontSize: '11.5px' },
-                      onClick: () => setHostScreenModalOpen(true),
-                    }, '打开主屏幕'))
-                  : null,
                 error ? h('div', { className: 'bm-remote-error' }, error) : null),
 
               showTunnelControls
@@ -17873,12 +17782,7 @@ const DS_THEME_CSS = `
 
           // 侧边栏存在 transform 祖先，fixed 定位会被拽回；挂到 body 才是真正的全屏浮层
           return typeof ReactDOM?.createPortal === 'function' && document?.body
-            ? ReactDOM.createPortal(
-              h(React.Fragment, null,
-                h('style', null, REMOTE_CSS),
-                dialog,
-                hostScreenModalOpen ? h(HostScreenDialog, { onClose: () => { setHostScreenModalOpen(false); void refreshHostScreenSummary() } }) : null),
-              document.body)
+            ? ReactDOM.createPortal(h(React.Fragment, null, h('style', null, REMOTE_CSS), dialog), document.body)
             : dialog
         }
 
@@ -17897,16 +17801,6 @@ const DS_THEME_CSS = `
               props.wide === false ? null : h('span', null, t('remote.button'))),
             open ? h(RemoteDialog, { onClose: () => setOpen(false) }) : null)
         }
-
-        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
-          name: 'sidebar.footer.action',
-          id: 'botmode.host-screen',
-          order: 12,
-          label: () => (typeof locale.getLocale === 'function'
-            ? (String((locale.getLocale() || {}).active || '').startsWith('zh') ? '主屏幕' : 'Host Screen')
-            : 'Host Screen'),
-          locale: NS,
-        }, HostScreenFooterButton))
 
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action',

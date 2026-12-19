@@ -2063,6 +2063,25 @@ export class BotApi {
         password: stringOr(payload?.password),
         gatewayUrl: stringOr(payload?.gatewayUrl) || undefined,
       })
+      case 'remote.hubSendCode': return this.remote.hubSendCode({
+        email: stringOr(payload?.email),
+        purpose: stringOr(payload?.purpose) || 'register',
+        gatewayUrl: stringOr(payload?.gatewayUrl) || undefined,
+      })
+      case 'remote.hubRegister': return this.remote.hubRegister({
+        email: stringOr(payload?.email),
+        code: stringOr(payload?.code),
+        password: stringOr(payload?.password),
+        confirmPassword: stringOr(payload?.confirmPassword),
+        gatewayUrl: stringOr(payload?.gatewayUrl) || undefined,
+      })
+      case 'remote.hubResetPassword': return this.remote.hubResetPassword({
+        email: stringOr(payload?.email),
+        code: stringOr(payload?.code),
+        password: stringOr(payload?.password),
+        confirmPassword: stringOr(payload?.confirmPassword),
+        gatewayUrl: stringOr(payload?.gatewayUrl) || undefined,
+      })
       case 'remote.hubLogout': return this.remote.hubLogout()
       case 'remote.pairCode': return this.remote.issuePairingCode({
         label: stringOr(payload?.label),

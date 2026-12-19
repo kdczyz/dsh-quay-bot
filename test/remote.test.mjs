@@ -140,16 +140,27 @@ test('默认内置 dsh-remote CLI 开箱即用，且 recordUpstreamHintFromReque
     })
     assert.equal(keepCookie, false)
 
-    // 新端口的免 cookie 内嵌桌面端网关应写入 authMode=none
-    const authlessSaved = await gateway.recordUpstreamHintFromRequest({
-      socket: { localAddress: '127.0.0.1', localPort: 3099 },
-      headers: {},
+    // 新端口的免 cookie 内嵌桌面端网关：只有 /botmode/api/state 确实免认证返回 200 才写入 authMode=none
+    const http = await import('node:http')
+    const authlessServer = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{}')
     })
-    assert.equal(authlessSaved, true)
-    const hint2 = JSON.parse(readFileSync(join(home.dir, 'state', 'upstream-hint.json'), 'utf8'))
-    assert.equal(hint2.port, 3099)
-    assert.equal(hint2.cookie, null)
-    assert.equal(hint2.authMode, 'none')
+    await new Promise((resolve) => authlessServer.listen(0, '127.0.0.1', resolve))
+    const authlessPort = authlessServer.address().port
+    try {
+      const authlessSaved = await gateway.recordUpstreamHintFromRequest({
+        socket: { localAddress: '127.0.0.1', localPort: authlessPort },
+        headers: {},
+      })
+      assert.equal(authlessSaved, true)
+      const hint2 = JSON.parse(readFileSync(join(home.dir, 'state', 'upstream-hint.json'), 'utf8'))
+      assert.equal(hint2.port, authlessPort)
+      assert.equal(hint2.cookie, null)
+      assert.equal(hint2.authMode, 'none')
+    } finally {
+      await new Promise((resolve) => authlessServer.close(resolve))
+    }
   } finally {
     home.cleanup()
   }

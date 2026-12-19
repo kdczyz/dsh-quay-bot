@@ -1250,6 +1250,19 @@ export class RemoteGateway {
           }
         } catch {}
       }
+      if (!cookie) {
+        const origin = `http://${host.includes(':') ? `[${host}]` : host}:${port}`
+        const authless = await probe(`${origin}/botmode/api/state`, 2000)
+        if (!authless) {
+          // 只清理错误的 authMode=none 提示；已有有效 Cookie 时不要因一次瞬时探测失败把好提示删掉。
+          const existing = await readJson(this.hintPath).catch(() => null)
+          if (!existing?.cookie) {
+            await rm(this.hintPath, { force: true }).catch(() => {})
+            this.#lastHintCacheKey = null
+          }
+          return false
+        }
+      }
       const cacheKey = `${host}:${port}:${cookie || ''}:${process.pid}`
       if (this.#lastHintCacheKey === cacheKey) return false
       const payload = {
@@ -1284,6 +1297,8 @@ export class RemoteGateway {
         if (existing && existing.port === port && existing.host === host && existing.cookie) {
           return false
         }
+        const origin = `http://${host.includes(':') ? `[${host}]` : host}:${port}`
+        if (!(await probe(`${origin}/botmode/api/state`, 2000))) return false
       }
       const payload = {
         host,

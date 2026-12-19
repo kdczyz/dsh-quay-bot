@@ -2287,17 +2287,29 @@ export function apply(ctx) {
         try {
           if (typeof scope.webServer?.getOrigin !== 'function') return
           const origin = scope.webServer.getOrigin()
-          const authUrl = typeof scope.connection?.authenticatedUrl === 'function'
-            ? scope.connection.authenticatedUrl(origin)
-            : null
+          let authUrl = null
+          try {
+            const entries = []
+            ctx.emit(scope.webServer, 'webserver/entry-url', origin, entries)
+            const entry = entries.find((item) => item && item.open && item.url)
+              || entries.find((item) => item && item.url)
+            authUrl = entry?.url || null
+          } catch {}
+          if (!authUrl && typeof scope.connection?.authenticatedUrl === 'function') {
+            authUrl = scope.connection.authenticatedUrl(origin)
+          }
           await api.remote?.recordUpstreamHintFromHost?.({ origin, authUrl })
         } catch {}
       }
       const t1 = setTimeout(() => { void syncHint() }, 300)
       const t2 = setTimeout(() => { void syncHint() }, 2500)
+      const t3 = setTimeout(() => { void syncHint() }, 8000)
+      const periodic = setInterval(() => { void syncHint() }, 30 * 60 * 1000)
       t1.unref?.()
       t2.unref?.()
-      return () => { clearTimeout(t1); clearTimeout(t2) }
+      t3.unref?.()
+      periodic.unref?.()
+      return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); clearInterval(periodic) }
     }, 'botmode: remote upstream host hint sync')
 
     scope.effect(() => scope.webServer.register({

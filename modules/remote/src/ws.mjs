@@ -14,6 +14,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { connect as netConnect } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
+import { openProxyConnectTunnel, resolveProxyForUrl } from './net-policy.mjs'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 export const OPCODE = { CONTINUATION: 0x0, TEXT: 0x1, BINARY: 0x2, CLOSE: 0x8, PING: 0x9, PONG: 0xa }
@@ -400,8 +401,8 @@ export function acceptUpgrade(req, socket, head = Buffer.alloc(0), options = {})
   return new WebSocketConnection(socket, { role: 'server', ...options, leftover: head })
 }
 
-/** 客户端：带自定义头（Cookie/Origin）连接上游 WS。 */
-export function connectWebSocket(target, { headers = {}, timeoutMs = 15_000, maxPayload } = {}) {
+/** 客户端：带自定义头（Cookie/Origin）连接上游 WS，自动支持 HTTPS_PROXY / HTTP_PROXY / ALL_PROXY / NO_PROXY。 */
+export function connectWebSocket(target, { headers = {}, timeoutMs = 15_000, maxPayload, env = process.env, proxyUrl = undefined } = {}) {
   return new Promise((resolve, reject) => {
     let url
     try {
@@ -414,17 +415,7 @@ export function connectWebSocket(target, { headers = {}, timeoutMs = 15_000, max
     const host = url.hostname.replace(/^\[|\]$/g, '')
     const port = Number(url.port || (secure ? 443 : 80))
     const key = randomBytes(16).toString('base64')
-    const options = { host, port, servername: secure ? host : undefined }
-    const socket = secure ? tlsConnect(options) : netConnect(options)
-    socket.setNoDelay?.(true)
-    socket.setKeepAlive?.(true, 15_000)
-    let settled = false
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      socket.destroy()
-      reject(new Error('WS 握手超时'))
-    }, timeoutMs)
+    const resolvedProxy = proxyUrl !== undefined ? proxyUrl : resolveProxyForUrl(url, env)
     const defaults = {
       Host: url.host,
       Upgrade: 'websocket',
@@ -449,13 +440,74 @@ export function connectWebSocket(target, { headers = {}, timeoutMs = 15_000, max
       merged.set(k, [name, value])
     }
     const headerLines = [...merged.values()].map(([name, value]) => `${name}: ${value}`)
-    socket.on(secure ? 'secureConnect' : 'connect', () => {
-      socket.setNoDelay?.(true)
-      socket.setKeepAlive?.(true, 15_000)
-      socket.write(`GET ${url.pathname}${url.search} HTTP/1.1\r\n${headerLines.join('\r\n')}\r\n\r\n`)
-    })
+
+    let settled = false
+    let socket = null
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      try { socket?.destroy?.() } catch {}
+      reject(new Error('WS 握手超时'))
+    }, timeoutMs)
+
+    const attachHandshake = (sock, alreadyConnected = false, requestPath = `${url.pathname}${url.search}`) => {
+      socket = sock
+      sock.setNoDelay?.(true)
+      sock.setKeepAlive?.(true, 15_000)
+      const sendUpgrade = () => {
+        sock.setNoDelay?.(true)
+        sock.setKeepAlive?.(true, 15_000)
+        sock.write(`GET ${requestPath} HTTP/1.1\r\n${headerLines.join('\r\n')}\r\n\r\n`)
+      }
+      if (alreadyConnected) sendUpgrade()
+      else sock.on(secure ? 'secureConnect' : 'connect', sendUpgrade)
+      sock.on('data', onData)
+      sock.on('end', () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        sock.destroy()
+        reject(new Error('WS 握手连接被对端提前关闭'))
+      })
+      sock.on('close', () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(new Error('WS 握手连接已断开'))
+      })
+      sock.on('error', (error) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(error)
+      })
+    }
+
+    if (resolvedProxy) {
+      openProxyConnectTunnel(resolvedProxy, host, port, { timeoutMs }).then((tunnelSock) => {
+        if (settled) {
+          try { tunnelSock.destroy() } catch {}
+          return
+        }
+        if (secure) {
+          const tlsSock = tlsConnect({ socket: tunnelSock, servername: host })
+          attachHandshake(tlsSock, false)
+        } else {
+          attachHandshake(tunnelSock, true)
+        }
+      }).catch((err) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(err)
+      })
+    } else {
+      const options = { host, port, servername: secure ? host : undefined }
+      const rawSock = secure ? tlsConnect(options) : netConnect(options)
+      attachHandshake(rawSock, false)
+    }
     let pending = Buffer.alloc(0)
-    const onData = (chunk) => {
+    function onData(chunk) {
       pending = pending.length === 0 ? Buffer.from(chunk) : Buffer.concat([pending, chunk])
       const split = pending.indexOf('\r\n\r\n')
       if (split === -1) {
@@ -491,25 +543,5 @@ export function connectWebSocket(target, { headers = {}, timeoutMs = 15_000, max
       clearTimeout(timer)
       resolve(new WebSocketConnection(socket, { role: 'client', maxPayload, leftover: rest }))
     }
-    socket.on('data', onData)
-    socket.on('end', () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      socket.destroy()
-      reject(new Error('WS 握手连接被对端提前关闭'))
-    })
-    socket.on('close', () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      reject(new Error('WS 握手连接已断开'))
-    })
-    socket.on('error', (error) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      reject(error)
-    })
   })
 }

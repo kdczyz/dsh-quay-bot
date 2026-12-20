@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>QuayRemote 助手</title>
+  <style>
+    body { width: 320px; margin: 0; padding: 12px; font-family: system-ui, -apple-system, sans-serif; background: #111318; color: #eceff4; }
+    h1 { font-size: 14px; margin: 0 0 8px; }
+    .sub { font-size: 11px; color: #9aa3b2; margin-bottom: 10px; }
+    .list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; max-height: 240px; overflow-y: auto; }
+    .row { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-radius: 8px; background: #1a1d24; border: 1px solid #2a2f3a; font-size: 12px; }
+    .ok { color: #34d399; }
+    .bad { color: #f87171; }
+    .pending { color: #9aa3b2; }
+    button { cursor: pointer; border: 1px solid #3b82f6; background: #2563eb; color: #fff; border-radius: 7px; padding: 6px 10px; font-size: 12px; }
+    button.ghost { background: transparent; border-color: #3a404d; color: #d8dee9; }
+    .actions { display: flex; gap: 8px; }
+    .actions button { flex: 1; }
+  </style>
+</head>
+<body>
+  <h1>QuayRemote 中继路由</h1>
+  <div class="sub" id="summary">点击探测以检查 9 个中继域名可达性与延迟</div>
+  <div class="list" id="list"></div>
+  <div class="actions">
+    <button id="probeBtn">探测全部域名</button>
+    <button id="openBtn" class="ghost">打开最优控制台</button>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -23,6 +23,17 @@ import { createServiceManager } from './src/service.mjs'
 import { ensureCloudflaredBinary, findInstalledCloudflared, probeCloudflaredReady } from './src/tunnel.mjs'
 import { createGatewayAgent } from './src/gateway-agent.mjs'
 import { createLogger as createRemoteLogger } from './src/util.mjs'
+import { fetchWithProxy, isHttpOriginAllowed, parseHttpAllowlist } from './src/net-policy.mjs'
+import { IdentityPinStore } from './src/identity-pin-store.mjs'
+import {
+  ALL_RELAY_URLS,
+  BACKUP_RELAY_URLS,
+  PRIMARY_RELAY_URL,
+  buildTransportPlan,
+  discoverHostGateway,
+  invalidateRoutingCache,
+  selectReachableRelay,
+} from './src/relay-router.mjs'
 
 const execFileAsync = promisify(execFile)
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -32,7 +43,18 @@ const BUNDLED_BIN = join(HERE, 'bin', 'dsh-remote.mjs')
  * 持久连接只保留中继连接（自建直连中转 quaybot.cc.cd）。
  * 原「通道 1 · Cloudflare 云中继」入口已整条下线，旧配置里的 Cloudflare 地址在读取时自动迁移到中继连接。
  */
-export const GATEWAY_RELAY_URL = 'https://quaybot.cc.cd'
+export const GATEWAY_RELAY_URL = PRIMARY_RELAY_URL
+export const GATEWAY_RELAY_FALLBACK_URLS = BACKUP_RELAY_URLS
+export const GATEWAY_RELAY_ALL_URLS = ALL_RELAY_URLS
+export {
+  IdentityPinStore,
+  buildTransportPlan,
+  discoverHostGateway,
+  invalidateRoutingCache,
+  isHttpOriginAllowed,
+  parseHttpAllowlist,
+  selectReachableRelay,
+}
 /** 已下线的 Cloudflare 云中继地址：仅用于识别并迁移旧偏好，不再作为可选入口。 */
 const RETIRED_CLOUDFLARE_GATEWAY_URL = 'https://mibaot.us.ci'
 /** 兼容旧调用方：默认中转地址即中继连接。 */
@@ -283,7 +305,7 @@ async function probe(url, timeoutMs = 1500) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const response = await fetch(url, { signal: controller.signal, redirect: 'manual' })
+    const response = await fetchWithProxy(url, { signal: controller.signal, redirect: 'manual' })
     return response.status === 200
   } catch {
     return false
@@ -382,7 +404,7 @@ export async function probeHubAuthUrl(url, { timeoutMs = 2500 } = {}) {
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     let res
     try {
-      res = await fetch(target, {
+      res = await fetchWithProxy(target, {
         method: 'GET',
         redirect: 'manual',
         signal: controller.signal,
@@ -897,7 +919,7 @@ export class RemoteGateway {
     const timer = setTimeout(() => controller.abort(), 8000)
     let pageResponse
     try {
-      pageResponse = await fetch(authUrl, {
+      pageResponse = await fetchWithProxy(authUrl, {
         headers: { accept: 'text/html,application/xhtml+xml' },
         signal: controller.signal,
       })
@@ -921,7 +943,7 @@ export class RemoteGateway {
     const loginTimer = setTimeout(() => loginController.abort(), 12_000)
     let loginResponse
     try {
-      loginResponse = await fetch(apiUrl, {
+      loginResponse = await fetchWithProxy(apiUrl, {
         method: 'POST',
         headers: {
           accept: 'application/json',
@@ -977,7 +999,7 @@ export class RemoteGateway {
     const timer = setTimeout(() => controller.abort(), 8000)
     let pageResponse
     try {
-      pageResponse = await fetch(authUrl, {
+      pageResponse = await fetchWithProxy(authUrl, {
         headers: { accept: 'text/html,application/xhtml+xml' },
         signal: controller.signal,
       })
@@ -999,7 +1021,7 @@ export class RemoteGateway {
     const requestTimer = setTimeout(() => requestController.abort(), 12_000)
     let response
     try {
-      response = await fetch(apiUrl, {
+      response = await fetchWithProxy(apiUrl, {
         method: 'POST',
         headers: {
           accept: 'application/json',
@@ -1304,7 +1326,7 @@ export class RemoteGateway {
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 12_000)
       try {
-        const ticketRes = await fetch(ticketApiUrl, {
+        const ticketRes = await fetchWithProxy(ticketApiUrl, {
           method: 'POST',
           headers: { accept: 'application/json', 'content-type': 'application/json' },
           body: JSON.stringify({ ticket }),
@@ -1527,7 +1549,7 @@ export class RemoteGateway {
       let cookie = null
       if (authUrl) {
         try {
-          const res = await fetch(String(authUrl), {
+          const res = await fetchWithProxy(String(authUrl), {
             method: 'GET',
             redirect: 'manual',
             signal: AbortSignal.timeout(4000),

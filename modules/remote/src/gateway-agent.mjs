@@ -166,6 +166,7 @@ export function createGatewayAgent({
   const incomingReqs = new Map() // id -> { method, path, headers, chunks, totalBytes }
 
   let stopped = false
+  let webrtcResponder = null
   let reconnects = 0
   let connectedAt = null
   let lastError = null
@@ -541,7 +542,7 @@ export function createGatewayAgent({
     const localUrl = `ws://${localHost}:${localPort}${pathAndQuery}`
 
     try {
-      const localWs = await connectWebSocket(localUrl, { headers: wsHeaders, timeoutMs: 15_000 })
+      const localWs = await connectWebSocket(localUrl, { headers: wsHeaders, timeoutMs: 15_000, proxyUrl: null })
       if (bridge.closed) {
         try { localWs.close(1000, 'closed before open') } catch {}
         return
@@ -786,6 +787,7 @@ export function createGatewayAgent({
       const ws = await connectWebSocket(wssUrl, {
         headers,
         timeoutMs: 15_000,
+        env: process.env,
       })
       if (stopped) {
         ws.close(1000, 'stopped')
@@ -955,9 +957,24 @@ export function createGatewayAgent({
       for (const lane of laneMap.values()) {
         void connectLane(lane)
       }
+      if (process.env.DSH_REMOTE_WEBRTC !== '0' && gatewayUrl && hostId && secret) {
+        import('./webrtc-peer.mjs').then(({ startHostWebRtcResponder }) => {
+          if (stopped) return
+          webrtcResponder = startHostWebRtcResponder({
+            baseUrl: gatewayUrl,
+            hostId,
+            agentSecret: secret,
+            onChannelOpen: (cid) => logger.info?.(`[agent:webrtc] DataChannel open cid=${cid}`),
+          })
+        }).catch((err) => {
+          logger.warn?.(`[agent:webrtc] disabled: ${String(err?.message || err)}`)
+        })
+      }
     },
     stop() {
       stopped = true
+      void webrtcResponder?.stop?.()
+      webrtcResponder = null
       lanReporter?.stop?.()
       lanReporter = null
       if (lanServer) {

@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "QuayRemote 助手",
+  "version": "1.0.0",
+  "description": "多域名中继健康探测、自动切换与设备快速访问扩展（QuayRemote Protocol v1）",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://quaybot.cc.cd/*",
+    "https://quay.us.ci/*",
+    "https://quay.bot.cd/*",
+    "https://quay.new.tg/*",
+    "https://quay.ccwu.cc/*",
+    "https://quay.kz.ci/*",
+    "https://quay.xyz.ci/*",
+    "https://quay.pc.ci/*",
+    "https://quay.nl0.net/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "QuayRemote 助手"
+  }
+}

@@ -224,7 +224,7 @@ export class HostScreenBridge {
     return {
       enabled: this.isEnabled(),
       fps: Number(hs.fps) || 30,
-      bitrateKbps: Number(hs.bitrateKbps) || 4500,
+      bitrateKbps: (Number(hs.bitrateKbps) > 0 && Number(hs.bitrateKbps) !== 4500) ? Number(hs.bitrateKbps) : 10_000,
       display: process.platform === 'linux' ? String(hs.display || detectX11Display()) : '',
       binaryAvailable: Boolean(binPath),
       binaryPath: binPath,
@@ -241,7 +241,7 @@ export class HostScreenBridge {
         ...prevHs,
         ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
         ...(patch.fps !== undefined ? { fps: Math.max(5, Math.min(60, Number(patch.fps) || 30)) } : {}),
-        ...(patch.bitrateKbps !== undefined ? { bitrateKbps: Math.max(500, Math.min(20000, Number(patch.bitrateKbps) || 4500)) } : {}),
+        ...(patch.bitrateKbps !== undefined ? { bitrateKbps: Math.max(500, Math.min(20000, Number(patch.bitrateKbps) || 10_000)) } : {}),
         ...(patch.display !== undefined ? { display: String(patch.display || ':0') } : {}),
       }
       await this.saveSettings({ hostScreen: nextHs })

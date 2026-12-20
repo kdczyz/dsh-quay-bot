@@ -15,12 +15,15 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, chmodSync } from 'n
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { connectWebSocket } from './ws.mjs'
+import { startLanDirectReporter, startLanDirectServer } from './lan-direct.mjs'
 
 const CHUNK_BYTES = 64 * 1024
 const HIGH_PRIO_MAX_RES = 32 * 1024
 const GZIP_MIN_BYTES = 1024
 const GZIP_LEVEL = 4
 const BULK_BACKPRESSURE_BYTES = 256 * 1024
+const MEDIA_BACKPRESSURE_BYTES = 256 * 1024
+const MEDIA_QUEUE_HIGH_BYTES = 2 * 1024 * 1024
 const HEARTBEAT_INTERVAL_MS = 15_000
 const HEARTBEAT_TIMEOUT_RT_MS = 45_000
 const HEARTBEAT_TIMEOUT_BULK_MS = 90_000
@@ -127,6 +130,17 @@ function isCompressibleResponse(status, headers, clientAcceptsGzip) {
   )
 }
 
+function isMediaWsPath(rawPath, headers = {}) {
+  const hint = String(headers?.['x-dsh-lane'] || headers?.['X-DSH-Lane'] || '').trim().toLowerCase()
+  if (hint === 'media') return true
+  const raw = String(rawPath || '/').split('?')[0]
+  return (
+    raw.startsWith('/botmode/api/host-screen/ws')
+    || raw.startsWith('/botmode/api/screen/ws')
+    || raw.startsWith('/ws/screens/')
+  )
+}
+
 export function createGatewayAgent({
   gatewayUrl,
   hostId,
@@ -134,7 +148,9 @@ export function createGatewayAgent({
   localHost = '127.0.0.1',
   localPort = 44691,
   e2eStrict = false,
-  lanes = ['rt', 'bulk'],
+  lanes = ['rt', 'media', 'bulk'],
+  lanDirect = process.env.DSH_REMOTE_LAN_DIRECT !== '0',
+  lanPort = Number(process.env.DSH_REMOTE_LAN_PORT || 0),
   configPath = null,
   statusPath = null,
   logger = console,
@@ -143,7 +159,7 @@ export function createGatewayAgent({
     throw new Error('gatewayUrl, hostId, secret are required')
   }
 
-  const laneNames = Array.isArray(lanes) && lanes.length > 0 ? [...new Set(lanes)] : ['rt', 'bulk']
+  const laneNames = Array.isArray(lanes) && lanes.length > 0 ? [...new Set(lanes)] : ['rt', 'media', 'bulk']
   const wssUrl = toWssAgentUrl(gatewayUrl, hostId)
   const localHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 64, keepAliveMsecs: 30_000 })
   const bridges = new Map() // id -> { ws, queue, open, closed }
@@ -157,6 +173,9 @@ export function createGatewayAgent({
   // 不能只丢一个含 "403" 的字符串让人去猜「密钥被轮换」。
   let authError = null
   let currentE2eStrict = Boolean(e2eStrict)
+  let lanServer = null
+  let lanReporter = null
+  let lanStartPromise = null
 
   // 每条泳道独立的连接状态与双优先级发送队列，避免跨境单 TCP 丢包时大块传输拖垮实时 WS
   const laneMap = new Map() // laneName -> laneObj
@@ -173,6 +192,8 @@ export function createGatewayAgent({
 
   const clearLaneQueues = (lane) => {
     lane.highQueue = []
+    lane.mediaQueue = []
+    lane.mediaBytes = 0
     lane.bulkQueue = []
     lane.draining = false
     if (lane.drainTimer) {
@@ -194,11 +215,50 @@ export function createGatewayAgent({
       clearLaneQueues(lane)
       return
     }
-    // 高优先级帧（ping、控制帧、实时 WS、小接口）始终优先下发
+    // 高优先级帧（ping、控制帧、RPC、键鼠输入）始终优先下发
     while (lane.highQueue.length > 0) {
       const item = lane.highQueue.shift()
       if (item.bin) ws.sendBinary(item.data)
       else ws.sendText(item.data)
+    }
+    // 媒体视频帧走独立背压队列（≤ 256KB），绝不饿死心跳与键鼠控制
+    let mediaSent = 0
+    while (lane.mediaQueue.length > 0 && mediaSent < 8) {
+      const bufferedBytes = Number(ws.socket?.writableLength || 0)
+      if (bufferedBytes > MEDIA_BACKPRESSURE_BYTES) {
+        if (!lane.drainTimer) {
+          const resume = () => {
+            if (lane.drainTimer) {
+              clearTimeout(lane.drainTimer)
+              lane.drainTimer = null
+            }
+            lane.lastDrainAt = Date.now()
+            scheduleLaneDrain(lane)
+          }
+          ws.socket?.once?.('drain', resume)
+          lane.drainTimer = setTimeout(() => {
+            lane.drainTimer = null
+            ws.socket?.removeListener?.('drain', resume)
+            scheduleLaneDrain(lane)
+          }, 25)
+          lane.drainTimer.unref?.()
+        }
+        return
+      }
+      const item = lane.mediaQueue.shift()
+      lane.mediaBytes = Math.max(0, lane.mediaBytes - (item.data?.length || 0))
+      if (item.bin) ws.sendBinary(item.data)
+      else ws.sendText(item.data)
+      lane.lastDrainAt = Date.now()
+      mediaSent += 1
+      if (item.bridgeId && lane.mediaBytes <= MEDIA_QUEUE_HIGH_BYTES / 2) {
+        const b = bridges.get(item.bridgeId)
+        if (b && b.localPaused && !b.remotePaused) {
+          b.localPaused = false
+          try { b.ws?.socket?.resume?.() } catch {}
+        }
+      }
+      if (lane.highQueue.length > 0) break
     }
     // 大包分片受内核 TCP 发送缓冲区背压控制（≤ 256KB），避免 4MB JS/CSS 把 ping 与高优帧堵死在发送队列尾部导致假心跳超时
     if (lane.bulkQueue.length > 0) {
@@ -228,7 +288,7 @@ export function createGatewayAgent({
       else ws.sendText(item.data)
       lane.lastDrainAt = Date.now()
     }
-    if (lane.highQueue.length > 0 || lane.bulkQueue.length > 0) {
+    if (lane.highQueue.length > 0 || lane.mediaQueue.length > 0 || lane.bulkQueue.length > 0) {
       scheduleLaneDrain(lane)
     }
   }
@@ -260,6 +320,19 @@ export function createGatewayAgent({
     if (!lane) return false
     if (high) lane.highQueue.push({ bin: true, data: buf })
     else lane.bulkQueue.push({ bin: true, data: buf })
+    scheduleLaneDrain(lane)
+    return true
+  }
+
+  const enqueueMediaBin = (ws, buf, bridge) => {
+    const lane = resolveOutboundLane(ws)
+    if (!lane) return false
+    lane.mediaQueue.push({ bin: true, data: buf, bridgeId: bridge?.id || null })
+    lane.mediaBytes += buf.length
+    if (bridge && !bridge.localPaused && lane.mediaBytes > MEDIA_QUEUE_HIGH_BYTES) {
+      bridge.localPaused = true
+      try { bridge.ws?.socket?.pause?.() } catch {}
+    }
     scheduleLaneDrain(lane)
     return true
   }
@@ -446,10 +519,10 @@ export function createGatewayAgent({
   const openLocalWs = async (ws, msg) => {
     const id = msg.id
     if (!id) return
-    const bridge = { ws: null, queue: [], open: false, closed: false }
-    bridges.set(id, bridge)
-
     const hs = msg.headers || {}
+    const isMedia = msg.lane === 'media' || isMediaWsPath(msg.path || '/', hs)
+    const bridge = { id, ws: null, queue: [], open: false, closed: false, isMedia, localPaused: false, remotePaused: false }
+    bridges.set(id, bridge)
     const wsHeaders = {}
     const cleanedCookie = stripGatewayRoutingCookie(hs.cookie)
     if (cleanedCookie) wsHeaders.Cookie = cleanedCookie
@@ -480,8 +553,11 @@ export function createGatewayAgent({
         if (bridge.closed) return
         if (isText) {
           sendJson(ws, { type: 'ws-frame', id, bin: false, data: payload.toString('utf8') }, true)
+        } else if (isMedia) {
+          // 媒体视频帧走独立背压队列，不挤占控制帧与键鼠输入 highQueue
+          enqueueMediaBin(ws, encodeBinFrame(BIN_TYPE.WS_BIN, { id }, payload), bridge)
         } else {
-          // v2 零 Base64 二进制直传（E2E / 虚拟屏画面流）
+          // v2 零 Base64 二进制直传（E2E 控制与 RPC）
           enqueueBin(ws, encodeBinFrame(BIN_TYPE.WS_BIN, { id }, payload), true)
         }
       })
@@ -635,6 +711,18 @@ export function createGatewayAgent({
     if (msg.type === 'ws-frame' && msg.id) {
       if (msg.bin) pushWsToBridge(msg.id, true, Buffer.from(msg.data || '', 'base64'))
       else pushWsToBridge(msg.id, false, msg.data)
+      return
+    }
+
+    if (msg.type === 'media-backpressure' && msg.id) {
+      const bridge = bridges.get(msg.id)
+      if (!bridge || bridge.closed) return
+      bridge.remotePaused = Boolean(msg.paused)
+      if (bridge.remotePaused) {
+        try { bridge.ws?.socket?.pause?.() } catch {}
+      } else if (!bridge.localPaused) {
+        try { bridge.ws?.socket?.resume?.() } catch {}
+      }
       return
     }
 
@@ -828,6 +916,8 @@ export function createGatewayAgent({
       reconnectTimer: null,
       drainTimer: null,
       highQueue: [],
+      mediaQueue: [],
+      mediaBytes: 0,
       bulkQueue: [],
       draining: false,
     })
@@ -836,12 +926,45 @@ export function createGatewayAgent({
   return {
     start() {
       stopped = false
+      if (lanDirect && !lanStartPromise) {
+        lanStartPromise = startLanDirectServer({
+          localHost,
+          localPort,
+          listenPort: Number.isInteger(lanPort) && lanPort >= 0 ? lanPort : 0,
+          hostId,
+          logger,
+        }).then((srv) => {
+          if (stopped) {
+            void srv.close()
+            return
+          }
+          lanServer = srv
+          lanReporter = startLanDirectReporter({
+            gatewayUrl,
+            hostId,
+            secret,
+            lanPort: srv.port,
+            localHost,
+            localPort,
+            logger,
+          })
+        }).catch((err) => {
+          logger.warn?.(`[agent:lan] disabled: ${String(err?.message || err)}`)
+        })
+      }
       for (const lane of laneMap.values()) {
         void connectLane(lane)
       }
     },
     stop() {
       stopped = true
+      lanReporter?.stop?.()
+      lanReporter = null
+      if (lanServer) {
+        void lanServer.close()
+        lanServer = null
+      }
+      lanStartPromise = null
       for (const lane of laneMap.values()) {
         clearLaneTimers(lane)
         clearLaneQueues(lane)

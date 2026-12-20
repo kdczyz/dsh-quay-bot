@@ -227,6 +227,22 @@
 .bm-remote-link-btn:hover:not(:disabled) { text-decoration: underline; }
 .bm-remote-link-btn:disabled { opacity: .5; cursor: default; }
 .bm-remote-auth-foot { justify-content: space-between; align-items: center; gap: 10px; margin-top: 0; }
+.bm-remote-divider { display: flex; align-items: center; gap: 10px; color: var(--dsw-alias-label-tertiary, #777b86);
+  font-size: 11.5px; margin: 2px 0; }
+.bm-remote-divider::before, .bm-remote-divider::after { content: ''; flex: 1; height: 1px;
+  background: var(--dsw-alias-border-l2, #2a2a31); }
+.bm-remote-github-btn { width: 100%; height: 42px; gap: 8px; border-radius: 10px; font-size: 13px; font-weight: 600;
+  color: var(--dsw-alias-label-primary, #e8e8ec);
+  background: var(--dsw-alias-bg-layer-1, #1d1d24);
+  border: 1px solid var(--dsw-alias-border-l2, #2a2a31); }
+.bm-remote-github-btn:hover:not(:disabled) {
+  border-color: var(--dsw-alias-label-secondary, #9b9ba4);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary, #e8e8ec) 6%, var(--dsw-alias-bg-layer-1, #1d1d24)); }
+.bm-remote-github-wait { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border-radius: 10px; font-size: 12px;
+  color: var(--dsw-alias-label-primary, #e8e8ec);
+  background: rgba(77,107,254,.08); border: 1px solid rgba(77,107,254,.24); }
+.bm-remote-github-wait-actions { display: inline-flex; align-items: center; gap: 10px; flex: none; }
     `
 
     const CSS = `

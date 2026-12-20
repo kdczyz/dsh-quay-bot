@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
   std::string display;
   std::string source = "x11";
   int targetFps = 30;
-  int bitrateKbps = 4500;
+  int bitrateKbps = 10000;
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];

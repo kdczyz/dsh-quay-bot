@@ -247,9 +247,9 @@ class X264SwEncoder final : public IVideoEncoder {
     param_.b_annexb = 1;
     param_.i_log_level = X264_LOG_NONE;
     param_.rc.i_rc_method = X264_RC_ABR;
-    param_.rc.i_bitrate = std::max(300, std::min(bitrateKbps, 3000));
-    param_.rc.i_vbv_max_bitrate = std::max(400, std::min(bitrateKbps * 3 / 2, 4000));
-    param_.rc.i_vbv_buffer_size = std::max(400, std::min(bitrateKbps / 2, 1500));
+    param_.rc.i_bitrate = std::max(300, bitrateKbps);
+    param_.rc.i_vbv_max_bitrate = std::max(400, bitrateKbps * 3 / 2);
+    param_.rc.i_vbv_buffer_size = std::max(400, bitrateKbps);
     param_.rc.i_qp_min = 20;
     x264_param_apply_profile(&param_, "baseline");
 

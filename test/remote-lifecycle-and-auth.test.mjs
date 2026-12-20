@@ -308,3 +308,105 @@ test('升级/重装插件保持持久连接偏好且跨进程绝不误杀宿主'
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('hubGithubStart/Poll/Cancel 完成回调兑换并持久化账号，且能正确处理错误与取消', async () => {
+  const { createServer } = await import('node:http')
+  const { readFile } = await import('node:fs/promises')
+  const root = mkdtempSync(join(tmpdir(), 'dsh-remote-github-'))
+  const remoteHome = join(root, 'remote')
+  const backupPrefsPath = join(root, 'botmode', 'remote-preferences.json')
+  mkdirSync(join(remoteHome, 'state'), { recursive: true })
+  mkdirSync(join(root, 'botmode'), { recursive: true })
+
+  let seenTicket = ''
+  const mockRelay = createServer(async (req, res) => {
+    const u = new URL(req.url || '/', 'http://127.0.0.1')
+    if (req.method === 'POST' && u.pathname === '/api/auth/github/plugin-ticket') {
+      const chunks = []
+      for await (const c of req) chunks.push(c)
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+      seenTicket = String(body.ticket || '')
+      res.writeHead(200, { 'content-type': 'application/json' })
+      if (seenTicket === 'valid-gh-ticket') {
+        res.end(JSON.stringify({
+          ok: true,
+          email: 'gh-user@example.com',
+          slug: 'gh-user',
+          hostId: 'gh-user/mac1',
+          secret: 'github-agent-secret-0123456789abcdef',
+          publicUrl: 'http://127.0.0.1/gh-user/mac1',
+        }))
+        return
+      }
+      res.statusCode = 401
+      res.end(JSON.stringify({ ok: false, error: 'plugin_ticket_invalid', message: '票据无效' }))
+      return
+    }
+    res.writeHead(404)
+    res.end('not found')
+  })
+
+  await new Promise((r) => mockRelay.listen(0, '127.0.0.1', r))
+  const relayPort = mockRelay.address().port
+  const relayBase = `http://127.0.0.1:${relayPort}`
+  const gw = new RemoteGateway({
+    home: remoteHome,
+    backupPrefsPath,
+    hostManaged: true,
+    requireHubLogin: true,
+    gatewayUrl: relayBase,
+    logger: silentLogger,
+  })
+  // 跳过拉起真实本地 relay/agent，只验证 OAuth 回调与凭据持久化链路
+  const origHubLogin = gw.hubLogin.bind(gw)
+  gw.hubLogin = (args) => origHubLogin({ ...args, autoStart: false })
+
+  try {
+    // 1) 正常流程：启动 → 回调带票据 → 兑换成功 → 轮询返回 success 且落盘
+    const started = await gw.hubGithubStart({ gatewayUrl: relayBase, openBrowser: false })
+    assert.equal(started.ok, true)
+    assert.equal(started.state, 'pending')
+    const startUrl = new URL(started.authUrl)
+    assert.equal(startUrl.origin, relayBase)
+    assert.equal(startUrl.pathname, '/api/auth/github/start')
+    assert.equal(startUrl.searchParams.get('purpose'), 'bind')
+    assert.ok(startUrl.searchParams.get('deviceKey'))
+    assert.ok(startUrl.searchParams.get('deviceLabel'))
+    const returnUrl = startUrl.searchParams.get('returnUrl')
+    assert.equal(returnUrl, started.returnUrl)
+    assert.match(returnUrl, /^http:\/\/127\.0\.0\.1:\d+\/callback$/u)
+
+    const cbRes = await fetch(`${returnUrl}?dsh_github_ticket=valid-gh-ticket`)
+    assert.equal(cbRes.status, 200)
+    const cbHtml = await cbRes.text()
+    assert.match(cbHtml, /GitHub 登录成功/u)
+    assert.equal(seenTicket, 'valid-gh-ticket')
+
+    const polled = await gw.hubGithubPoll({ flowId: started.flowId })
+    assert.equal(polled.state, 'success')
+    assert.equal(polled.hubAccount.email, 'gh-user@example.com')
+    assert.equal(polled.hubAccount.hostId, 'gh-user/mac1')
+
+    const saved = JSON.parse(await readFile(join(remoteHome, 'state', 'hub-account.json'), 'utf8'))
+    assert.equal(saved.email, 'gh-user@example.com')
+    assert.equal(saved.secret, 'github-agent-secret-0123456789abcdef')
+
+    // 2) 错误分支：回调缺少票据
+    const started2 = await gw.hubGithubStart({ gatewayUrl: relayBase, openBrowser: false })
+    const errCb = await fetch(`${started2.returnUrl}?error_description=denied`)
+    assert.equal(errCb.status, 400)
+    const polledErr = await gw.hubGithubPoll({ flowId: started2.flowId })
+    assert.equal(polledErr.state, 'error')
+    assert.match(polledErr.error, /denied/u)
+
+    // 3) 取消流程：立即返回 idle
+    const started3 = await gw.hubGithubStart({ gatewayUrl: relayBase, openBrowser: false })
+    await gw.hubGithubCancel({ flowId: started3.flowId })
+    const polledIdle = await gw.hubGithubPoll({ flowId: started3.flowId })
+    assert.equal(polledIdle.state, 'idle')
+  } finally {
+    await gw.dispose().catch(() => {})
+    mockRelay.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})

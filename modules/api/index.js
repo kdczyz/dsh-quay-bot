@@ -2082,6 +2082,16 @@ export class BotApi {
         confirmPassword: stringOr(payload?.confirmPassword),
         gatewayUrl: stringOr(payload?.gatewayUrl) || undefined,
       })
+      case 'remote.hubGithubStart': return this.remote.hubGithubStart({
+        gatewayUrl: stringOr(payload?.gatewayUrl) || undefined,
+        openBrowser: payload?.openBrowser !== false,
+      })
+      case 'remote.hubGithubPoll': return this.remote.hubGithubPoll({
+        flowId: stringOr(payload?.flowId),
+      })
+      case 'remote.hubGithubCancel': return this.remote.hubGithubCancel({
+        flowId: stringOr(payload?.flowId),
+      })
       case 'remote.hubLogout': return this.remote.hubLogout()
       case 'remote.pairCode': return this.remote.issuePairingCode({
         label: stringOr(payload?.label),

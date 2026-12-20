@@ -214,9 +214,11 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private var captureError: String = ""
     private var requestedTccOnce = false
     private var lastPixelBuffer: CVPixelBuffer?
+    private var lastSamplePts: CMTime?
     private var lastCursorPoint = CGPoint(x: -1, y: -1)
     private var lastCursorHash: UInt64 = 0
     private var pendingForceKf = true
+    private var keyframeRetryWork: DispatchWorkItem?
     private let startUptimeNs = DispatchTime.now().uptimeNanoseconds
     /// SCDisplay.width/height 是像素尺寸；CGEvent 使用全局显示坐标（Retina 下是点）。
     /// 必须用 display.frame（或 CGDisplayBounds）换算，否则 Retina 上鼠标坐标会整体放大 2 倍。
@@ -628,7 +630,9 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
             try await s.startCapture()
             queue.async {
                 self.stream = s
-                logMsg("SCStream capture started \(evenW)x\(evenH) codec=\(self.activeProfile)")
+                self.pendingForceKf = true
+                logMsg("SCStream capture started \(evenW)x\(evenH) codec=\(self.activeProfile) bitrate=\(self.bitrateKbps)kbps")
+                self.scheduleStaticKeyframeFallback()
             }
             return true
         } catch {
@@ -683,8 +687,11 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
         }
         VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
+        VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: targetFps))
         VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: targetFps * 4))
         VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrateKbps * 1000))
+        let maxBytesPerSec = Int(Double(bitrateKbps) * 1000.0 * 1.5 / 8.0)
+        VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_DataRateLimits, value: [maxBytesPerSec, 1] as CFArray)
         VTCompressionSessionPrepareToEncodeFrames(sess)
         vtSession = sess
     }
@@ -694,13 +701,47 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
         return UInt32(truncatingIfNeeded: elapsedMs)
     }
 
+    private func nextMonotonicPts() -> CMTime {
+        if let lp = lastSamplePts, lp.isValid {
+            let step = CMTime(value: 1, timescale: Int32(max(1, targetFps)))
+            let next = CMTimeAdd(lp, step)
+            lastSamplePts = next
+            return next
+        }
+        let fallback = CMTime(value: CMTimeValue(nowPtsMs()), timescale: 1000)
+        lastSamplePts = fallback
+        return fallback
+    }
+
+    private func scheduleStaticKeyframeFallback(delaySec: Double = 0.25) {
+        keyframeRetryWork?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let hasClients = self.clients.values.contains { $0.upgraded && !$0.paused }
+            guard hasClients else { return }
+            if let pb = self.lastPixelBuffer, let sess = self.vtSession {
+                let pts = self.nextMonotonicPts()
+                let props = [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary
+                self.pendingForceKf = false
+                VTCompressionSessionEncodeFrame(sess, imageBuffer: pb, presentationTimeStamp: pts, duration: .invalid, frameProperties: props, sourceFrameRefcon: nil, infoFlagsOut: nil)
+            } else {
+                self.pendingForceKf = true
+                self.scheduleStaticKeyframeFallback(delaySec: 0.35)
+            }
+        }
+        keyframeRetryWork = item
+        queue.asyncAfter(deadline: .now() + delaySec, execute: item)
+    }
+
     private func forceKeyframeNow() {
         pendingForceKf = true
         if let pb = lastPixelBuffer, let sess = vtSession {
-            let pts = CMTime(value: CMTimeValue(nowPtsMs()), timescale: 1000)
+            let pts = nextMonotonicPts()
             let props = [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary
             pendingForceKf = false
             VTCompressionSessionEncodeFrame(sess, imageBuffer: pb, presentationTimeStamp: pts, duration: .invalid, frameProperties: props, sourceFrameRefcon: nil, infoFlagsOut: nil)
+        } else {
+            scheduleStaticKeyframeFallback(delaySec: 0.2)
         }
     }
 
@@ -790,12 +831,22 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         lastPixelBuffer = pb
+        let rawPts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let pts: CMTime
+        if let lp = lastSamplePts, lp.isValid, rawPts.isValid, CMTimeCompare(rawPts, lp) <= 0 {
+            pts = nextMonotonicPts()
+        } else if rawPts.isValid {
+            pts = rawPts
+            lastSamplePts = rawPts
+        } else {
+            pts = nextMonotonicPts()
+        }
         let hasClients = clients.values.contains { $0.upgraded && !$0.paused }
         guard hasClients else { return }
 
+        keyframeRetryWork?.cancel()
         sendCursorNow(to: nil)
         guard let sess = vtSession else { return }
-        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let force = pendingForceKf
         pendingForceKf = false
         let props: CFDictionary? = force ? ([kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary) : nil
@@ -1082,7 +1133,7 @@ NSApplication.shared.setActivationPolicy(.prohibited)
 var port: UInt16 = 6210
 var token = ""
 var fps = 30
-var bitrateKbps = 4500
+var bitrateKbps = 10000
 let args = CommandLine.arguments
 var argIdx = 1
 while argIdx < args.count {
@@ -1097,7 +1148,7 @@ while argIdx < args.count {
         fps = Int(args[argIdx + 1]) ?? 30
         argIdx += 2
     } else if a == "--bitrate", argIdx + 1 < args.count {
-        bitrateKbps = Int(args[argIdx + 1]) ?? 4500
+        bitrateKbps = Int(args[argIdx + 1]) ?? 10000
         argIdx += 2
     } else if (a == "--host" || a == "--display" || a == "--source"), argIdx + 1 < args.count {
         argIdx += 2

@@ -9,6 +9,15 @@
             h('path', { d: 'M9.6 9.6h1.6v1.6H9.6zM12.6 12.6h1.2v1.2h-1.2zM12.6 9.6h1.2M9.6 12.9h1.6' }))
         }
 
+        function GithubIcon({ size = 16 }) {
+          return h('svg', {
+            width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': 'true', fill: 'currentColor',
+          },
+            h('path', {
+              d: 'M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z',
+            }))
+        }
+
         function RemoteDialog({ onClose }) {
           const t = useT()
           const [data, setData] = useState(null)
@@ -20,6 +29,9 @@
           const [authCode, setAuthCode] = useState('')
           const [confirmPassword, setConfirmPassword] = useState('')
           const [codeCooldown, setCodeCooldown] = useState(0)
+          const [githubFlow, setGithubFlow] = useState(null)
+          const githubFlowRef = useRef(null)
+          githubFlowRef.current = githubFlow
           const toastTimer = useRef(null)
 
           const flash = (message) => {
@@ -30,6 +42,10 @@
 
           useEffect(() => () => {
             if (toastTimer.current) window.clearTimeout(toastTimer.current)
+            const active = githubFlowRef.current
+            if (active && active.flowId) {
+              void hostCommand('remote.hubGithubCancel', { flowId: active.flowId }).catch(() => {})
+            }
           }, [])
 
           const syncRemoteError = (next) => {
@@ -164,6 +180,73 @@
           }
 
           const authGatewayUrl = (data && data.gateway && data.gateway.gatewayUrl) || undefined
+
+          useEffect(() => {
+            if (!githubFlow || !githubFlow.flowId) return undefined
+            let stopped = false
+            const timer = window.setInterval(async () => {
+              if (stopped) return
+              try {
+                const res = await hostCommand('remote.hubGithubPoll', { flowId: githubFlow.flowId })
+                if (stopped) return
+                if (!res || res.state === 'pending') return
+                if (res.state === 'success') {
+                  setGithubFlow(null)
+                  const next = res.status || (await hostRequest('remote'))
+                  setData(next)
+                  syncRemoteError(next)
+                  flash('GitHub 登录成功，已绑定本机')
+                  return
+                }
+                setGithubFlow(null)
+                if (res.state === 'error' || res.state === 'expired') {
+                  setError(String(res.error || 'GitHub 授权失败，请重试'))
+                }
+              } catch (failure) {
+                if (stopped) return
+                setGithubFlow(null)
+                setError(String(failure && failure.message ? failure.message : failure))
+              }
+            }, 1200)
+            return () => {
+              stopped = true
+              window.clearInterval(timer)
+            }
+          }, [githubFlow && githubFlow.flowId])
+
+          const startGithubLogin = async () => {
+            if (busy || githubFlow) return
+            setError('')
+            setBusy('正在启动 GitHub 授权…')
+            try {
+              const res = await hostCommand('remote.hubGithubStart', {
+                gatewayUrl: authGatewayUrl,
+                openBrowser: true,
+              })
+              if (!res || !res.flowId || !res.authUrl) {
+                throw new Error('未能生成 GitHub 授权链接，请重试')
+              }
+              setGithubFlow({ flowId: res.flowId, authUrl: res.authUrl })
+              if (res.browserOpened === false) {
+                try { window.open(res.authUrl, '_blank', 'noopener,noreferrer') } catch {}
+                flash('请点击「重新打开」在浏览器中完成 GitHub 授权')
+              } else {
+                flash('已在浏览器打开 GitHub 授权页')
+              }
+            } catch (failure) {
+              setError(String(failure && failure.message ? failure.message : failure))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const cancelGithubLogin = async () => {
+            const active = githubFlow
+            setGithubFlow(null)
+            if (active && active.flowId) {
+              try { await hostCommand('remote.hubGithubCancel', { flowId: active.flowId }) } catch {}
+            }
+          }
 
           const switchAuthMode = (mode) => {
             if (busy) return
@@ -418,6 +501,34 @@
                 disabled: primaryDisabled,
                 onClick: submitAuth,
               }, busy || primaryLabel),
+              authMode !== 'reset'
+                ? h(React.Fragment, null,
+                  h('div', { className: 'bm-remote-divider' }, '或'),
+                  githubFlow
+                    ? h('div', { className: 'bm-remote-github-wait' },
+                      h('span', null, '正在等待浏览器完成 GitHub 授权…'),
+                      h('span', { className: 'bm-remote-github-wait-actions' },
+                        h('a', {
+                          className: 'bm-remote-link-btn',
+                          href: githubFlow.authUrl,
+                          target: '_blank',
+                          rel: 'noopener noreferrer',
+                          style: { textDecoration: 'none' },
+                        }, '重新打开'),
+                        h('button', {
+                          type: 'button',
+                          className: 'bm-remote-link-btn',
+                          onClick: () => { void cancelGithubLogin() },
+                        }, '取消')))
+                    : h('button', {
+                      type: 'button',
+                      className: 'bm-remote-btn bm-remote-github-btn',
+                      disabled: Boolean(busy),
+                      onClick: () => { void startGithubLogin() },
+                    },
+                      h(GithubIcon, { size: 16 }),
+                      h('span', null, '使用 GitHub 授权登录')))
+                : null,
               h('div', { className: 'bm-remote-auth-foot' },
                 authMode === 'login'
                   ? h(React.Fragment, null,

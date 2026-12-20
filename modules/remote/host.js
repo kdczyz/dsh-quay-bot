@@ -6,6 +6,7 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, hostname as osHostname } from 'node:os'
@@ -505,6 +506,7 @@ export class RemoteGateway {
   #serviceInstalledAt = 0
   #lastHintCacheKey = ''
   #ownedExternalAgentPid = null
+  #hubGithubFlow = null
 
   constructor({
     home = DEFAULT_HOME,
@@ -1169,12 +1171,302 @@ export class RemoteGateway {
 
   /** 退出中继连接账号：清除凭据并立即断开中继连接。 */
   async hubLogout() {
+    await this.hubGithubCancel()
     await rm(this.hubAccountPath, { force: true }).catch(() => {})
     const currentUrl = await this.#effectiveGatewayUrl()
     if (this.#requiresHubLoginFor(currentUrl)) {
       await this.#stopGatewayAgent()
     }
     return { ok: true, status: await this.status() }
+  }
+
+  /** 启动插件 GitHub OAuth 登录流程：在本机 127.0.0.1 随机端口起一次性回调页，自动打开系统浏览器。 */
+  async hubGithubStart({ gatewayUrl, openBrowser = true } = {}) {
+    await this.hubGithubCancel()
+
+    const targetUrl = gatewayUrl
+      ? normalizeGatewayUrl(gatewayUrl)
+      : (this.explicitGatewayUrl ? normalizeGatewayUrl(this.explicitGatewayUrl) : GATEWAY_RELAY_URL)
+    const gwCfg = await this.#readGatewayConfig()
+    const authUrl = resolveHubAuthUrl(targetUrl, gwCfg?.authUrl)
+    const deviceKey = await this.#getHubDeviceKey()
+    const deviceLabel = await this.#deviceLabel()
+    const flowId = randomBytes(16).toString('hex')
+
+    const escapeHtml = (value) => String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+
+    const renderPage = ({ ok, title, detail }) => {
+      const accent = ok ? '#16a34a' : '#dc2626'
+      const badge = ok ? '✓' : '!'
+      return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", sans-serif;
+    background: #f5f7fb; color: #111827; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #101218; color: #f3f4f6; }
+    .card { background: #181c26 !important; border-color: #2a3040 !important; }
+    p { color: #9ca3af !important; }
+  }
+  .card { width: 100%; max-width: 420px; background: #fff; border: 1px solid #e5e7eb; border-radius: 18px;
+    padding: 32px 28px; text-align: center; box-shadow: 0 18px 48px rgba(15, 23, 42, .08); }
+  .badge { width: 48px; height: 48px; border-radius: 50%; margin: 0 auto 16px; display: flex; align-items: center;
+    justify-content: center; font-size: 24px; font-weight: 700; color: #fff; background: ${accent}; }
+  h1 { margin: 0 0 8px; font-size: 20px; font-weight: 700; }
+  p { margin: 0; font-size: 13.5px; line-height: 1.65; color: #4b5563; }
+</style></head><body><div class="card">
+  <div class="badge">${badge}</div>
+  <h1>${escapeHtml(title)}</h1>
+  <p>${escapeHtml(detail)}</p>
+</div></body></html>`
+    }
+
+    const flow = {
+      id: flowId,
+      state: 'pending',
+      authUrl: '',
+      error: '',
+      result: null,
+      server: null,
+      timer: null,
+      handled: false,
+    }
+
+    const closeFlowServer = () => {
+      if (flow.timer) {
+        clearTimeout(flow.timer)
+        flow.timer = null
+      }
+      if (flow.server) {
+        const srv = flow.server
+        flow.server = null
+        try { srv.close() } catch {}
+      }
+    }
+
+    const sendHtml = (res, status, html) => {
+      res.writeHead(status, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+        'x-content-type-options': 'nosniff',
+        connection: 'close',
+      })
+      res.end(html)
+    }
+
+    const server = createServer(async (req, res) => {
+      let reqUrl
+      try {
+        reqUrl = new URL(req.url || '/', 'http://127.0.0.1')
+      } catch {
+        sendHtml(res, 400, renderPage({ ok: false, title: '回调请求无效', detail: '请返回 DeepSeek Harness 重新发起 GitHub 登录。' }))
+        return
+      }
+      if (reqUrl.pathname === '/favicon.ico') {
+        res.writeHead(204, { connection: 'close' })
+        res.end()
+        return
+      }
+      if (reqUrl.pathname !== '/callback') {
+        sendHtml(res, 404, renderPage({ ok: false, title: '页面不存在', detail: '请返回 DeepSeek Harness 重新发起 GitHub 登录。' }))
+        return
+      }
+      if (flow.handled) {
+        sendHtml(res, 200, renderPage({
+          ok: flow.state === 'success',
+          title: flow.state === 'success' ? 'GitHub 登录已完成' : '授权已处理',
+          detail: flow.state === 'success'
+            ? '本机已成功绑定 QuayRemote 账号，你可以关闭此标签页返回 DeepSeek Harness。'
+            : (flow.error || '请返回 DeepSeek Harness 查看状态或重试。'),
+        }))
+        return
+      }
+      flow.handled = true
+
+      const ticket = String(reqUrl.searchParams.get('dsh_github_ticket') || '').trim()
+      if (!ticket) {
+        const errMsg = String(reqUrl.searchParams.get('error_description') || reqUrl.searchParams.get('message') || 'GitHub 授权未返回登录票据，请重试')
+        flow.state = 'error'
+        flow.error = errMsg
+        sendHtml(res, 400, renderPage({ ok: false, title: 'GitHub 登录失败', detail: errMsg }))
+        setTimeout(closeFlowServer, 150).unref?.()
+        return
+      }
+
+      const ticketApiUrl = new URL('/api/auth/github/plugin-ticket', authUrl).toString()
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 12_000)
+      try {
+        const ticketRes = await fetch(ticketApiUrl, {
+          method: 'POST',
+          headers: { accept: 'application/json', 'content-type': 'application/json' },
+          body: JSON.stringify({ ticket }),
+          signal: controller.signal,
+        })
+        const payload = await ticketRes.json().catch(() => ({}))
+        if (!ticketRes.ok || payload.ok === false) {
+          throw new Error(String(payload.message || payload.error || `GitHub 登录票据校验失败（HTTP ${ticketRes.status}）`))
+        }
+        const hostId = String(payload.hostId || '').trim()
+        const secret = String(payload.secret || payload.agentSecret || '').trim()
+        if (!payload.email || !hostId || !secret) {
+          throw new Error('GitHub 授权成功，但中继没有返回完整的本机节点凭据')
+        }
+        const loginResult = await this.hubLogin({
+          email: payload.email,
+          hostId,
+          slug: payload.slug || hostId.split('/')[0],
+          secret,
+          accountTicketSecret: String(payload.accountTicketSecret || '').trim(),
+          gatewayUrl: targetUrl,
+          publicUrl: payload.publicUrl,
+          autoStart: true,
+        })
+        if (this.#hubGithubFlow === flow) {
+          flow.state = 'success'
+          flow.result = loginResult
+        }
+        sendHtml(res, 200, renderPage({
+          ok: true,
+          title: 'GitHub 登录成功',
+          detail: `已绑定账号 ${loginResult.hubAccount.email}。现在可以关闭此标签页，返回 DeepSeek Harness。`,
+        }))
+      } catch (error) {
+        const msg = String(error?.message ?? error) || 'GitHub 登录失败，请重试'
+        if (this.#hubGithubFlow === flow) {
+          flow.state = 'error'
+          flow.error = msg
+        }
+        sendHtml(res, 500, renderPage({ ok: false, title: 'GitHub 登录失败', detail: msg }))
+      } finally {
+        clearTimeout(timeout)
+        setTimeout(closeFlowServer, 150).unref?.()
+      }
+    })
+
+    flow.server = server
+    await new Promise((resolveListen, rejectListen) => {
+      server.once('error', rejectListen)
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', rejectListen)
+        resolveListen()
+      })
+    })
+    server.unref?.()
+
+    const addr = server.address()
+    const port = addr && typeof addr === 'object' ? addr.port : 0
+    if (!port) {
+      closeFlowServer()
+      throw new Error('无法启动本机 GitHub 授权回调服务')
+    }
+
+    const returnUrl = `http://127.0.0.1:${port}/callback`
+    const githubStartUrl = new URL('/api/auth/github/start', authUrl)
+    githubStartUrl.searchParams.set('purpose', 'bind')
+    githubStartUrl.searchParams.set('deviceKey', deviceKey)
+    githubStartUrl.searchParams.set('deviceLabel', deviceLabel)
+    githubStartUrl.searchParams.set('returnUrl', returnUrl)
+    flow.authUrl = githubStartUrl.toString()
+
+    flow.timer = setTimeout(() => {
+      if (this.#hubGithubFlow === flow && flow.state === 'pending') {
+        flow.state = 'expired'
+        flow.error = 'GitHub 授权已超时，请重新点击登录'
+      }
+      closeFlowServer()
+    }, 5 * 60 * 1000)
+    flow.timer.unref?.()
+
+    this.#hubGithubFlow = flow
+
+    let browserOpened = false
+    if (openBrowser !== false) {
+      browserOpened = await this.#openExternalBrowser(flow.authUrl)
+    }
+
+    return {
+      ok: true,
+      flowId,
+      state: 'pending',
+      authUrl: flow.authUrl,
+      returnUrl,
+      expiresInSec: 300,
+      browserOpened,
+    }
+  }
+
+  /** 轮询当前 GitHub OAuth 授权流程状态。 */
+  async hubGithubPoll({ flowId } = {}) {
+    const flow = this.#hubGithubFlow
+    if (!flow || (flowId && flow.id !== flowId)) {
+      return { ok: true, state: 'idle' }
+    }
+    if (flow.state === 'pending') {
+      return { ok: true, flowId: flow.id, state: 'pending', authUrl: flow.authUrl }
+    }
+    if (flow.state === 'success') {
+      const result = flow.result
+      this.#hubGithubFlow = null
+      return {
+        ok: true,
+        flowId: flow.id,
+        state: 'success',
+        hubAccount: result?.hubAccount || null,
+        status: result?.status || null,
+      }
+    }
+    const errState = flow.state === 'expired' ? 'expired' : 'error'
+    const errMsg = flow.error || (errState === 'expired' ? 'GitHub 授权已超时，请重试' : 'GitHub 授权失败，请重试')
+    this.#hubGithubFlow = null
+    return { ok: true, flowId: flow.id, state: errState, error: errMsg }
+  }
+
+  /** 取消正在等待的 GitHub OAuth 登录流程并释放本机回调端口。 */
+  async hubGithubCancel({ flowId } = {}) {
+    const flow = this.#hubGithubFlow
+    if (!flow || (flowId && flow.id !== flowId)) return { ok: true }
+    this.#hubGithubFlow = null
+    if (flow.timer) {
+      clearTimeout(flow.timer)
+      flow.timer = null
+    }
+    if (flow.server) {
+      const srv = flow.server
+      flow.server = null
+      try { srv.close() } catch {}
+    }
+    return { ok: true }
+  }
+
+  async #openExternalBrowser(rawUrl) {
+    let parsed
+    try {
+      parsed = new URL(String(rawUrl || ''))
+    } catch {
+      return false
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+    const target = parsed.toString()
+    const cmd = process.platform === 'darwin'
+      ? { file: 'open', args: [target] }
+      : (process.platform === 'win32'
+        ? { file: 'cmd.exe', args: ['/c', 'start', '', target] }
+        : { file: 'xdg-open', args: [target] })
+    try {
+      await execFileAsync(cmd.file, cmd.args, { timeout: 5000, windowsHide: true })
+      return true
+    } catch (error) {
+      this.logger?.warn?.(`[remote] 自动打开系统浏览器失败：${String(error?.message ?? error)}`)
+      return false
+    }
   }
 
   /** 读取或生成本机持久中转身份（hostId + secret，0600 落盘）。中继连接严格使用已登录账号身份。 */
@@ -2686,6 +2978,7 @@ export class RemoteGateway {
 
   /** 插件卸载 / DSH 网关关闭时仅释放本实例/本进程托管的远程隧道与 relay，绝不误杀其他存活宿主进程的隧道。 */
   async dispose() {
+    await this.hubGithubCancel().catch(() => {})
     let changed = false
     let ownedRuntime = false
     if (this.#inProcessAgent) {

@@ -293,7 +293,7 @@ export class FallbackHostScreenDaemon {
     port = 0,
     token = '',
     fps = 24,
-    bitrateKbps = 3500,
+    bitrateKbps = 10000,
     display = '',
     source = '',
     platform = process.platform,
@@ -305,7 +305,7 @@ export class FallbackHostScreenDaemon {
     this.port = 0
     this.token = token
     this.fps = Math.max(5, Math.min(60, Number(fps) || 24))
-    this.bitrateKbps = Math.max(500, Math.min(20000, Number(bitrateKbps) || 3500))
+    this.bitrateKbps = Math.max(500, Math.min(20000, Number(bitrateKbps) || 10000))
     this.display = display
     this.source = source
     this.platform = platform

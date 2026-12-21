@@ -2054,6 +2054,7 @@ export class BotApi {
         hostId: stringOr(payload?.hostId),
         slug: stringOr(payload?.slug),
         secret: stringOr(payload?.secret || payload?.agentSecret),
+        accountTicketSecret: stringOr(payload?.accountTicketSecret) || undefined,
         password: stringOr(payload?.password),
         gatewayUrl: stringOr(payload?.gatewayUrl) || undefined,
         publicUrl: stringOr(payload?.publicUrl) || undefined,

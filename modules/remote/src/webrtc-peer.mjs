@@ -215,6 +215,7 @@ export function createWebRtcSession({
  */
 export function startHostWebRtcResponder({
   baseUrl,
+  getBaseUrl = null,
   hostId,
   agentSecret,
   onChannelOpen = () => {},
@@ -222,6 +223,7 @@ export function startHostWebRtcResponder({
   pollIntervalMs = 2_000,
   env = process.env,
 } = {}) {
+  const resolveBaseUrl = () => String((typeof getBaseUrl === 'function' ? getBaseUrl() : baseUrl) || baseUrl || '').trim()
   const headers = {
     'x-agent-host-id': String(hostId || ''),
     'x-agent-secret': String(agentSecret || ''),
@@ -231,21 +233,26 @@ export function startHostWebRtcResponder({
 
   const loop = async () => {
     while (!stopped) {
+      const currentBaseUrl = resolveBaseUrl()
+      if (!currentBaseUrl) {
+        await new Promise((r) => setTimeout(r, pollIntervalMs))
+        continue
+      }
       try {
-        const signals = await pollWebrtcSignals({ baseUrl, hostId, headers, env })
+        const signals = await pollWebrtcSignals({ baseUrl: currentBaseUrl, hostId, headers, env })
         for (const sig of signals) {
           const cid = String(sig.connectionId || '')
           if (!cid) continue
           if (sig.type === 'offer' && sig.sdp) {
             const old = sessions.get(cid)
             if (old) await old.close()
-            const iceServers = await fetchTurnIceServers({ baseUrl, hostId, headers, env })
+            const iceServers = await fetchTurnIceServers({ baseUrl: currentBaseUrl, hostId, headers, env })
             const sess = createWebRtcSession({
               role: 'host',
               iceServers,
               onIceCandidate: (candidate) => {
                 void postWebrtcSignal({
-                  baseUrl,
+                  baseUrl: resolveBaseUrl(),
                   headers,
                   env,
                   signal: { type: 'ice', hostId, connectionId: cid, targetRole: 'client', candidate },
@@ -258,7 +265,7 @@ export function startHostWebRtcResponder({
             sessions.set(cid, sess)
             const answerSdp = await sess.acceptOfferAndCreateAnswer(sig.sdp)
             await postWebrtcSignal({
-              baseUrl,
+              baseUrl: resolveBaseUrl(),
               headers,
               env,
               signal: { type: 'answer', hostId, connectionId: cid, targetRole: 'client', sdp: answerSdp },

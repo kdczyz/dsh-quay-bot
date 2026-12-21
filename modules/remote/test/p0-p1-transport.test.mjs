@@ -16,11 +16,15 @@ import {
   ALL_RELAY_URLS,
   BACKUP_RELAY_URLS,
   PRIMARY_RELAY_URL,
+  buildRelayCandidateList,
   buildTransportPlan,
+  createRelayCircuitBreaker,
   discoverHostGateway,
+  fetchRelayWithFailover,
   invalidateRoutingCache,
   selectReachableRelay,
 } from '../src/relay-router.mjs'
+import { createGatewayAgent } from '../src/gateway-agent.mjs'
 import { acceptUpgrade, connectWebSocket } from '../src/ws.mjs'
 
 test('httpServerAllowlist：默认放行回环与 HTTPS，支持 Tailscale CIDR / IPv6 / 主机名且非法规则失败关闭', () => {
@@ -239,5 +243,182 @@ test('relay-router：包含全部 9 个中继域名、支持故障转移/动态�
   } finally {
     await new Promise((r) => dead.close(r))
     await new Promise((r) => alive.close(r))
+  }
+})
+
+test('多域名熔断与故障转移：自定义域隔离、503/超时熔断切域、401 不误熔断', async () => {
+  // 1) 官方域自动展开全部 9 域；私有自定义域严格隔离
+  const officialList = buildRelayCandidateList('https://quay.us.ci')
+  assert.equal(officialList[0], 'https://quay.us.ci')
+  assert.equal(officialList.length, 9)
+  const customList = buildRelayCandidateList('https://my-private-relay.example.com')
+  assert.deepEqual(customList, ['https://my-private-relay.example.com'])
+
+  // 2) 熔断器：并发已熔断时不重复翻倍冷却时间，健康域置顶，全熔断按最早到期半开探测
+  let now = 1_000_000
+  const cb = createRelayCircuitBreaker({ failureThreshold: 2, baseCooldownMs: 60_000, maxCooldownMs: 300_000, now: () => now })
+  assert.equal(cb.recordFailure('https://a.test', 'err1').opened, false)
+  const open1 = cb.recordFailure('https://a.test', 'err2')
+  assert.equal(open1.opened, true)
+  assert.equal(cb.isOpen('https://a.test'), true)
+  const concurrent = cb.recordFailure('https://a.test', 'err3-same-window', { immediateOpen: true })
+  assert.equal(concurrent.openUntil, open1.openUntil)
+  cb.recordSuccess('https://b.test')
+  assert.deepEqual(cb.orderCandidates(['https://a.test', 'https://c.test', 'https://b.test']), [
+    'https://b.test',
+    'https://c.test',
+    'https://a.test',
+  ])
+  now += 61_000
+  assert.equal(cb.isOpen('https://a.test'), false)
+
+  // 3) fetchRelayWithFailover：503 切备用域成功；401 不熔断且不切域
+  let hitsA = 0
+  let hitsB = 0
+  const srvA = http.createServer((req, res) => {
+    hitsA += 1
+    if (req.url === '/fail') { res.writeHead(503); res.end('down'); return }
+    if (req.url === '/slow') { setTimeout(() => { if (!res.writableEnded) { res.writeHead(200); res.end('late') } }, 500); return }
+    res.writeHead(401, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: false, error: 'unauthorized' }))
+  })
+  const srvB = http.createServer((req, res) => {
+    hitsB += 1
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: true, from: 'B' }))
+  })
+  await new Promise((r) => srvA.listen(0, '127.0.0.1', r))
+  await new Promise((r) => srvB.listen(0, '127.0.0.1', r))
+  const urlA = `http://127.0.0.1:${srvA.address().port}`
+  const urlB = `http://127.0.0.1:${srvB.address().port}`
+  try {
+    const httpCb = createRelayCircuitBreaker({ failureThreshold: 2, baseCooldownMs: 60_000 })
+    const r401 = await fetchRelayWithFailover({
+      preferred: urlA,
+      candidates: [urlA, urlB],
+      path: '/auth-check',
+      circuit: httpCb,
+      env: {},
+    })
+    assert.equal(r401.response.status, 401)
+    assert.equal(r401.baseUrl, urlA)
+    assert.equal(httpCb.isOpen(urlA), false)
+    assert.equal(hitsB, 0)
+
+    const r503 = await fetchRelayWithFailover({
+      preferred: urlA,
+      candidates: [urlA, urlB],
+      path: '/fail',
+      circuit: httpCb,
+      env: {},
+    })
+    assert.equal(r503.response.status, 200)
+    assert.equal(r503.baseUrl, urlB)
+    assert.equal(r503.fallbackUsed, true)
+    assert.equal(httpCb.isOpen(urlA), true)
+    assert.equal(hitsA, 2)
+    assert.equal(hitsB, 1)
+
+    // 主域已熔断后，后续请求直接命中健康域 B（不再打 A）
+    const rNext = await fetchRelayWithFailover({
+      preferred: urlA,
+      candidates: [urlA, urlB],
+      path: '/fail',
+      circuit: httpCb,
+      env: {},
+    })
+    assert.equal(rNext.baseUrl, urlB)
+    assert.equal(hitsA, 2)
+    assert.equal(hitsB, 2)
+
+    // 超时熔断切换
+    const timeoutCb = createRelayCircuitBreaker({ failureThreshold: 2, baseCooldownMs: 60_000 })
+    const rSlow = await fetchRelayWithFailover({
+      preferred: urlA,
+      candidates: [urlA, urlB],
+      path: '/slow',
+      timeoutMs: 120,
+      circuit: timeoutCb,
+      env: {},
+    })
+    assert.equal(rSlow.baseUrl, urlB)
+    assert.equal(rSlow.fallbackUsed, true)
+    assert.equal(timeoutCb.isOpen(urlA), true)
+  } finally {
+    srvA.closeAllConnections?.()
+    srvB.closeAllConnections?.()
+    await new Promise((r) => srvA.close(r))
+    await new Promise((r) => srvB.close(r))
+  }
+})
+
+test('gateway-agent：主域名连接拒绝/超时后自动熔断切到备用域名并更新状态', async () => {
+  const { readFileSync } = await import('node:fs')
+  const tmp = mkdtempSync(join(tmpdir(), 'dsh-agent-failover-'))
+  const statusPath = join(tmp, 'gateway-agent-status.json')
+  // 获取一个肯定未监听的本地端口模拟连接失败
+  const closedSrv = net.createServer()
+  await new Promise((r) => closedSrv.listen(0, '127.0.0.1', r))
+  const deadPort = closedSrv.address().port
+  await new Promise((r) => closedSrv.close(r))
+
+  const wsConns = []
+  const backupSrv = http.createServer()
+  backupSrv.on('upgrade', (req, socket) => {
+    const conn = acceptUpgrade(req, socket)
+    if (!conn) return
+    wsConns.push(conn)
+    conn.on('message', (payload, isText) => {
+      if (isText && String(payload) === 'ping') {
+        try { conn.sendText('pong') } catch {}
+      }
+    })
+  })
+  await new Promise((r) => backupSrv.listen(0, '127.0.0.1', r))
+  const deadUrl = `http://127.0.0.1:${deadPort}`
+  const backupUrl = `http://127.0.0.1:${backupSrv.address().port}`
+
+  const agent = createGatewayAgent({
+    gatewayUrl: deadUrl,
+    candidateUrls: [deadUrl, backupUrl],
+    hostId: 'h0123456789abcdef/mac1',
+    secret: 'test-agent-secret-0123456789abcdef',
+    lanes: ['rt'],
+    lanDirect: false,
+    connectTimeoutMs: 1_500,
+    failoverDelayMs: 60,
+    circuitFailureThreshold: 1,
+    circuitCooldownMs: 30_000,
+    statusPath,
+    logger: { info() {}, warn() {}, error() {}, log() {} },
+  })
+  const prevWebRtc = process.env.DSH_REMOTE_WEBRTC
+  process.env.DSH_REMOTE_WEBRTC = '0'
+  try {
+    agent.start()
+    const deadline = Date.now() + 4_000
+    let st = null
+    while (Date.now() < deadline) {
+      try {
+        st = JSON.parse(readFileSync(statusPath, 'utf8'))
+        if (st.connected && st.gatewayUrl === backupUrl) break
+      } catch {}
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    assert.ok(st, 'status file should exist')
+    assert.equal(st.connected, true)
+    assert.equal(st.configuredGatewayUrl, deadUrl)
+    assert.equal(st.gatewayUrl, backupUrl)
+    assert.ok(st.failoverCount >= 1)
+    assert.equal(st.circuit?.domains?.[deadUrl]?.state, 'open')
+    assert.equal(st.circuit?.domains?.[backupUrl]?.state, 'closed')
+  } finally {
+    if (prevWebRtc === undefined) delete process.env.DSH_REMOTE_WEBRTC
+    else process.env.DSH_REMOTE_WEBRTC = prevWebRtc
+    agent.stop()
+    for (const c of wsConns) { try { c.socket?.destroy() } catch {} }
+    backupSrv.closeAllConnections?.()
+    await new Promise((r) => backupSrv.close(r))
+    rmSync(tmp, { recursive: true, force: true })
   }
 })

@@ -28,9 +28,304 @@ export const TRANSPORT_TIERS = Object.freeze(['lan', 'p2p', 'turn', 'relay'])
 
 const ROUTING_CACHE_TTL_MS = 5 * 60 * 1000
 const routingCache = new Map()
+const BUILT_IN_RELAY_SET = new Set(ALL_RELAY_URLS.map((u) => cleanBaseUrl(u).toLowerCase()))
+
+export const DEFAULT_CIRCUIT_FAILURE_THRESHOLD = 2
+export const DEFAULT_CIRCUIT_BASE_COOLDOWN_MS = 60_000
+export const DEFAULT_CIRCUIT_MAX_COOLDOWN_MS = 5 * 60_000
 
 function cleanBaseUrl(raw) {
   return String(raw || '').trim().replace(/\/+$/u, '')
+}
+
+export function isBuiltInRelayUrl(rawUrl) {
+  const cleaned = cleanBaseUrl(rawUrl).toLowerCase()
+  return Boolean(cleaned && BUILT_IN_RELAY_SET.has(cleaned))
+}
+
+/**
+ * 构造某个配置域名对应的候选域名列表：
+ * - 若首选属于内置官方 9 域名之一（或为空），自动展开其余 8 个官方备用域名用于容灾切换；
+ * - 若首选为自定义私有域名，默认只保留该私有域名（除非显式传入 extraCandidates），防止凭据误发至官方域名。
+ */
+export function buildRelayCandidateList(preferredUrl = PRIMARY_RELAY_URL, extraCandidates = []) {
+  const preferred = cleanBaseUrl(preferredUrl || PRIMARY_RELAY_URL)
+  const extras = Array.isArray(extraCandidates) ? extraCandidates.map(cleanBaseUrl).filter(Boolean) : []
+  const pool = isBuiltInRelayUrl(preferred)
+    ? [preferred, ...extras, ...ALL_RELAY_URLS]
+    : [preferred, ...extras]
+  return [...new Set(pool.filter(Boolean))]
+}
+
+/** 判断 HTTP 响应状态码是否属于中继节点/边缘网关故障（应熔断并切换域名）。 */
+export function shouldFailoverStatus(status) {
+  const code = Number(status || 0)
+  return code === 429 || code === 500 || code === 502 || code === 503 || code === 504
+    || (code >= 520 && code <= 526)
+}
+
+/**
+ * 判断错误是否为典型的 DNS/超时/连接拒绝等域级故障（可立即触发熔断切换备用域）。
+ */
+export function isImmediateTripError(error) {
+  const msg = String(error?.cause?.code || error?.code || error?.message || error || '')
+  return /\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|ECONNRESET|ERR_TLS|CERT_|SSL_|TimeoutError|AbortError)\b|timed?\s*out|timeout|aborted|Could not resolve/iu.test(msg)
+}
+
+/**
+ * 中继多域名熔断器：
+ * - 连续失败达到阈值（或命中 DNS/超时/连接拒绝）即进入冷却熔断窗口；
+ * - 冷却窗口随连续熔断指数退避（60s -> 120s -> 240s -> 上限 300s）；
+ * - 任意成功立即清零并记住最近健康域名；
+ * - 全部候选都处于熔断期时，按冷却到期最早的顺序允许半开探测，避免彻底死锁。
+ */
+export function createRelayCircuitBreaker({
+  failureThreshold = DEFAULT_CIRCUIT_FAILURE_THRESHOLD,
+  baseCooldownMs = DEFAULT_CIRCUIT_BASE_COOLDOWN_MS,
+  maxCooldownMs = DEFAULT_CIRCUIT_MAX_COOLDOWN_MS,
+  now = () => Date.now(),
+} = {}) {
+  const states = new Map()
+  let lastHealthyUrl = null
+
+  const getOrCreate = (rawUrl) => {
+    const key = cleanBaseUrl(rawUrl)
+    let st = states.get(key)
+    if (!st) {
+      st = {
+        failures: 0,
+        openUntil: 0,
+        cooldownMs: 0,
+        lastFailureAt: 0,
+        lastSuccessAt: 0,
+        lastError: null,
+        totalFailures: 0,
+        totalSuccesses: 0,
+      }
+      states.set(key, st)
+    }
+    return { key, st }
+  }
+
+  const recordSuccess = (rawUrl) => {
+    const { key, st } = getOrCreate(rawUrl)
+    if (!key) return
+    st.failures = 0
+    st.openUntil = 0
+    st.cooldownMs = 0
+    st.lastSuccessAt = now()
+    st.lastError = null
+    st.totalSuccesses += 1
+    lastHealthyUrl = key
+  }
+
+  const recordFailure = (rawUrl, error = null, { immediateOpen = false } = {}) => {
+    const { key, st } = getOrCreate(rawUrl)
+    if (!key) return { opened: false, openUntil: 0, failures: 0 }
+    const ts = now()
+    st.failures += 1
+    st.totalFailures += 1
+    st.lastFailureAt = ts
+    st.lastError = error ? String(error?.message ?? error).slice(0, 200) : st.lastError
+    let opened = false
+    if (st.openUntil > ts) {
+      // 已经处于熔断期（如多泳道并发失败），不重复翻倍冷却时间，只刷新错误摘要
+      return { opened: false, openUntil: st.openUntil, failures: st.failures }
+    }
+    if (immediateOpen || st.failures >= failureThreshold) {
+      st.cooldownMs = st.cooldownMs > 0
+        ? Math.min(st.cooldownMs * 2, maxCooldownMs)
+        : baseCooldownMs
+      st.openUntil = ts + st.cooldownMs
+      opened = true
+      if (lastHealthyUrl === key) lastHealthyUrl = null
+    }
+    return { opened, openUntil: st.openUntil, failures: st.failures }
+  }
+
+  const isOpen = (rawUrl) => {
+    const key = cleanBaseUrl(rawUrl)
+    const st = states.get(key)
+    return Boolean(st && st.openUntil > now())
+  }
+
+  const orderCandidates = (candidates, { preferLastHealthy = true } = {}) => {
+    const unique = [...new Set((candidates || []).map(cleanBaseUrl).filter(Boolean))]
+    const ts = now()
+    const closed = []
+    const open = []
+    for (const url of unique) {
+      const st = states.get(url)
+      if (st && st.openUntil > ts) {
+        open.push({ url, openUntil: st.openUntil })
+      } else {
+        closed.push(url)
+      }
+    }
+    if (preferLastHealthy && lastHealthyUrl) {
+      const idx = closed.indexOf(lastHealthyUrl)
+      if (idx > 0) {
+        closed.splice(idx, 1)
+        closed.unshift(lastHealthyUrl)
+      }
+    }
+    open.sort((a, b) => a.openUntil - b.openUntil)
+    return [...closed, ...open.map((x) => x.url)]
+  }
+
+  const snapshot = (candidates = null) => {
+    const ts = now()
+    const keys = Array.isArray(candidates) && candidates.length > 0
+      ? [...new Set(candidates.map(cleanBaseUrl).filter(Boolean))]
+      : [...states.keys()]
+    const domains = {}
+    for (const key of keys) {
+      const st = states.get(key)
+      if (!st) {
+        domains[key] = { state: 'closed', failures: 0, retryAfterMs: 0, lastError: null }
+      } else {
+        const retryAfterMs = Math.max(0, st.openUntil - ts)
+        domains[key] = {
+          state: retryAfterMs > 0 ? 'open' : (st.failures > 0 ? 'half_open' : 'closed'),
+          failures: st.failures,
+          retryAfterMs,
+          lastError: st.lastError,
+        }
+      }
+    }
+    return { lastHealthyUrl, domains }
+  }
+
+  const reset = () => {
+    states.clear()
+    lastHealthyUrl = null
+  }
+
+  return {
+    recordSuccess,
+    recordFailure,
+    isOpen,
+    orderCandidates,
+    snapshot,
+    reset,
+    getLastHealthyUrl: () => lastHealthyUrl,
+  }
+}
+
+export const defaultRelayCircuitBreaker = createRelayCircuitBreaker()
+
+/**
+ * 带超时熔断与自动切域名的中继 HTTP 请求器。
+ * - 网络错误/超时/DNS 失败立即记录熔断并切换下一候选域；
+ * - HTTP 429/500/502/503/504/52x 视为节点故障，记录失败并切域重试；
+ * - 其余 2xx/3xx/4xx 立即返回并标记该域名健康（避免把鉴权/参数错误误判为域名宕机）。
+ */
+export async function fetchRelayWithFailover({
+  candidates = null,
+  preferred = PRIMARY_RELAY_URL,
+  path = '/',
+  init = {},
+  timeoutMs = 5_000,
+  env = process.env,
+  allowlist = undefined,
+  circuit = defaultRelayCircuitBreaker,
+  fetchImpl = fetchWithProxy,
+} = {}) {
+  const initialList = Array.isArray(candidates) && candidates.length > 0
+    ? [...new Set(candidates.map(cleanBaseUrl).filter(Boolean))]
+    : buildRelayCandidateList(preferred)
+  const allowed = initialList.filter((u) => {
+    try {
+      return isHttpOriginAllowed(u, allowlist, env)
+    } catch {
+      return false
+    }
+  })
+  if (allowed.length === 0) {
+    throw new Error('无可用的中继候选地址')
+  }
+  const primary = cleanBaseUrl(preferred || allowed[0])
+  const ordered = circuit ? circuit.orderCandidates(allowed) : allowed
+  const normalizedPath = String(path || '/').startsWith('/') ? String(path || '/') : `/${path}`
+
+  let lastError = null
+  let lastRes = null
+  let lastBase = ordered[0]
+  let attempts = 0
+  const errors = []
+
+  for (let i = 0; i < ordered.length; i += 1) {
+    const base = ordered[i]
+    const targetUrl = `${base}${normalizedPath}`
+    attempts += 1
+    lastBase = base
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new Error(`timeout after ${timeoutMs}ms`)), timeoutMs)
+    const onOuterAbort = () => controller.abort(init.signal?.reason)
+    if (init.signal) {
+      if (init.signal.aborted) {
+        clearTimeout(timer)
+        throw init.signal.reason || new Error('aborted')
+      }
+      init.signal.addEventListener('abort', onOuterAbort, { once: true })
+    }
+    try {
+      const res = await fetchImpl(targetUrl, {
+        ...init,
+        signal: controller.signal,
+      }, { env, timeoutMs })
+      if (shouldFailoverStatus(res.status) && i < ordered.length - 1) {
+        circuit?.recordFailure(base, `HTTP ${res.status}`, { immediateOpen: res.status >= 502 })
+        lastRes = res
+        errors.push(`${base}: HTTP ${res.status}`)
+        await res.text().catch(() => {})
+        continue
+      }
+      if (shouldFailoverStatus(res.status)) {
+        circuit?.recordFailure(base, `HTTP ${res.status}`, { immediateOpen: false })
+        lastRes = res
+        return {
+          response: res,
+          baseUrl: base,
+          url: targetUrl,
+          fallbackUsed: base !== primary,
+          attempts,
+        }
+      }
+      circuit?.recordSuccess(base)
+      return {
+        response: res,
+        baseUrl: base,
+        url: targetUrl,
+        fallbackUsed: base !== primary,
+        attempts,
+      }
+    } catch (error) {
+      if (init.signal?.aborted) throw error
+      const msg = String(error?.cause?.code || error?.code || error?.message || error)
+      circuit?.recordFailure(base, msg, { immediateOpen: isImmediateTripError(error) })
+      lastError = error
+      errors.push(`${base}: ${msg}`)
+    } finally {
+      clearTimeout(timer)
+      if (init.signal) init.signal.removeEventListener('abort', onOuterAbort)
+    }
+  }
+
+  if (lastRes) {
+    return {
+      response: lastRes,
+      baseUrl: lastBase,
+      url: `${lastBase}${normalizedPath}`,
+      fallbackUsed: lastBase !== primary,
+      attempts,
+    }
+  }
+  const summary = errors.slice(0, 3).join('; ') + (errors.length > 3 ? ` 等共 ${errors.length} 个域名` : '')
+  const err = new Error(`所有 ${ordered.length} 个中继域名均不可达（${summary}）`)
+  err.cause = lastError
+  err.attempts = attempts
+  throw err
 }
 
 export function invalidateRoutingCache(hostId = null) {

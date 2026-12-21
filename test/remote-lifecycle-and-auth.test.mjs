@@ -334,6 +334,7 @@ test('hubGithubStart/Poll/Cancel 完成回调兑换并持久化账号，且能�
           slug: 'gh-user',
           hostId: 'gh-user/mac1',
           secret: 'github-agent-secret-0123456789abcdef',
+          accountTicketSecret: 'gh-ticket-secret-0123456789abcdef',
           publicUrl: 'http://127.0.0.1/gh-user/mac1',
         }))
         return
@@ -390,6 +391,8 @@ test('hubGithubStart/Poll/Cancel 完成回调兑换并持久化账号，且能�
     const saved = JSON.parse(await readFile(join(remoteHome, 'state', 'hub-account.json'), 'utf8'))
     assert.equal(saved.email, 'gh-user@example.com')
     assert.equal(saved.secret, 'github-agent-secret-0123456789abcdef')
+    const savedCfg = JSON.parse(await readFile(join(remoteHome, 'config.json'), 'utf8'))
+    assert.equal(savedCfg.e2e.accountTicketSecret, 'gh-ticket-secret-0123456789abcdef')
 
     // 2) 错误分支：回调缺少票据
     const started2 = await gw.hubGithubStart({ gatewayUrl: relayBase, openBrowser: false })
@@ -404,6 +407,79 @@ test('hubGithubStart/Poll/Cancel 完成回调兑换并持久化账号，且能�
     await gw.hubGithubCancel({ flowId: started3.flowId })
     const polledIdle = await gw.hubGithubPoll({ flowId: started3.flowId })
     assert.equal(polledIdle.state, 'idle')
+  } finally {
+    await gw.dispose().catch(() => {})
+    mockRelay.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('hubLogin 缺失 accountTicketSecret 时兜底拉取并写入 config，且运行中会重启本地 relay', async () => {
+  const { createServer } = await import('node:http')
+  const { readFile } = await import('node:fs/promises')
+  const root = mkdtempSync(join(tmpdir(), 'dsh-ticket-fallback-'))
+  const remoteHome = join(root, 'remote')
+  const backupPrefsPath = join(root, 'botmode', 'remote-preferences.json')
+  mkdirSync(join(remoteHome, 'state'), { recursive: true })
+  mkdirSync(join(root, 'botmode'), { recursive: true })
+
+  let seenHostId = ''
+  let seenSecret = ''
+  const mockRelay = createServer((req, res) => {
+    const u = new URL(req.url || '/', 'http://127.0.0.1')
+    if (req.method === 'GET' && u.pathname === '/api/account/host/ticket-secret') {
+      seenHostId = String(req.headers['x-agent-host-id'] || '')
+      seenSecret = String(req.headers['x-agent-secret'] || '')
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({
+        ok: true,
+        hostId: seenHostId,
+        accountTicketSecret: 'recovered-ticket-secret-0123456789abcdef',
+      }))
+      return
+    }
+    res.writeHead(404)
+    res.end('not found')
+  })
+
+  await new Promise((r) => mockRelay.listen(0, '127.0.0.1', r))
+  const relayBase = `http://127.0.0.1:${mockRelay.address().port}`
+  const gw = new RemoteGateway({
+    home: remoteHome,
+    backupPrefsPath,
+    hostManaged: true,
+    requireHubLogin: true,
+    gatewayUrl: relayBase,
+    logger: silentLogger,
+  })
+
+  const events = []
+  gw.down = async (opts) => { events.push(['down', opts]); return { ok: true } }
+  gw.up = async (opts) => { events.push(['up', opts]); return { ok: true } }
+  writeFileSync(join(remoteHome, 'state', 'runtime.json'), JSON.stringify({
+    pid: process.pid,
+    inProcess: true,
+    listen: { host: '127.0.0.1', port: 44691 },
+  }))
+
+  try {
+    const res = await gw.hubLogin({
+      email: 'recover@example.com',
+      hostId: 'recover/mac1',
+      slug: 'recover',
+      secret: 'agent-secret-0123456789abcdef',
+      gatewayUrl: relayBase,
+      autoStart: true,
+    })
+    assert.equal(res.ok, true)
+    assert.equal(seenHostId, 'recover/mac1')
+    assert.equal(seenSecret, 'agent-secret-0123456789abcdef')
+    const savedCfg = JSON.parse(await readFile(join(remoteHome, 'config.json'), 'utf8'))
+    assert.equal(savedCfg.e2e.accountTicketSecret, 'recovered-ticket-secret-0123456789abcdef')
+    assert.deepEqual(events, [
+      ['down', { keepFollowState: true }],
+      ['up', { restart: false }],
+    ])
   } finally {
     await gw.dispose().catch(() => {})
     mockRelay.close()

@@ -16,6 +16,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { connectWebSocket } from './ws.mjs'
 import { startLanDirectReporter, startLanDirectServer } from './lan-direct.mjs'
+import {
+  buildRelayCandidateList,
+  createRelayCircuitBreaker,
+  isImmediateTripError,
+} from './relay-router.mjs'
 
 const CHUNK_BYTES = 64 * 1024
 const HIGH_PRIO_MAX_RES = 32 * 1024
@@ -143,6 +148,7 @@ function isMediaWsPath(rawPath, headers = {}) {
 
 export function createGatewayAgent({
   gatewayUrl,
+  candidateUrls = null,
   hostId,
   secret,
   localHost = '127.0.0.1',
@@ -151,6 +157,10 @@ export function createGatewayAgent({
   lanes = ['rt', 'media', 'bulk'],
   lanDirect = process.env.DSH_REMOTE_LAN_DIRECT !== '0',
   lanPort = Number(process.env.DSH_REMOTE_LAN_PORT || 0),
+  connectTimeoutMs = Number(process.env.DSH_REMOTE_CONNECT_TIMEOUT_MS || 8_000),
+  failoverDelayMs = 250,
+  circuitFailureThreshold = 2,
+  circuitCooldownMs = 60_000,
   configPath = null,
   statusPath = null,
   logger = console,
@@ -160,7 +170,36 @@ export function createGatewayAgent({
   }
 
   const laneNames = Array.isArray(lanes) && lanes.length > 0 ? [...new Set(lanes)] : ['rt', 'media', 'bulk']
-  const wssUrl = toWssAgentUrl(gatewayUrl, hostId)
+  const configuredGatewayUrl = String(gatewayUrl).trim().replace(/\/+$/u, '')
+  const resolvedCandidateUrls = Array.isArray(candidateUrls) && candidateUrls.length > 0
+    ? [...new Set(candidateUrls.map((u) => String(u || '').trim().replace(/\/+$/u, '')).filter(Boolean))]
+    : buildRelayCandidateList(configuredGatewayUrl)
+  if (!resolvedCandidateUrls.includes(configuredGatewayUrl)) {
+    resolvedCandidateUrls.unshift(configuredGatewayUrl)
+  }
+  const circuit = createRelayCircuitBreaker({
+    failureThreshold: Math.max(1, Number(circuitFailureThreshold) || 2),
+    baseCooldownMs: Math.max(1_000, Number(circuitCooldownMs) || 60_000),
+  })
+  let activeGatewayUrl = resolvedCandidateUrls[0]
+  let wssUrl = toWssAgentUrl(activeGatewayUrl, hostId)
+  let failoverCount = 0
+  let lastFailoverAt = null
+  const switchActiveGateway = (nextUrl, reason = '') => {
+    const clean = String(nextUrl || '').trim().replace(/\/+$/u, '')
+    if (!clean || clean === activeGatewayUrl) return false
+    const prev = activeGatewayUrl
+    activeGatewayUrl = clean
+    wssUrl = toWssAgentUrl(activeGatewayUrl, hostId)
+    failoverCount += 1
+    lastFailoverAt = new Date().toISOString()
+    logger.warn?.(`[agent] relay failover ${prev} -> ${clean}${reason ? ` (${reason})` : ''}`)
+    return true
+  }
+  const pickNextGatewayUrl = () => {
+    const ordered = circuit.orderCandidates(resolvedCandidateUrls)
+    return ordered[0] || activeGatewayUrl
+  }
   const localHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 64, keepAliveMsecs: 30_000 })
   const bridges = new Map() // id -> { ws, queue, open, closed }
   const incomingReqs = new Map() // id -> { method, path, headers, chunks, totalBytes }
@@ -359,8 +398,13 @@ export function createGatewayAgent({
     writeJsonAtomicSync(statusPath, {
       pid: process.pid,
       hostId,
-      gatewayUrl,
+      gatewayUrl: activeGatewayUrl,
+      configuredGatewayUrl,
       wssUrl,
+      candidateUrls: resolvedCandidateUrls,
+      failoverCount,
+      lastFailoverAt,
+      circuit: circuit.snapshot(resolvedCandidateUrls),
       localPort,
       state: aggState,
       connected: aggState === 'connected',
@@ -776,6 +820,11 @@ export function createGatewayAgent({
     lane.state = lane.attempts === 0 ? 'connecting' : 'reconnecting'
     lane.attempts += 1
     writeStatus()
+    const attemptGatewayUrl = pickNextGatewayUrl()
+    const attemptWssUrl = toWssAgentUrl(attemptGatewayUrl, hostId)
+    if (attemptGatewayUrl !== activeGatewayUrl && !circuit.isOpen(attemptGatewayUrl)) {
+      switchActiveGateway(attemptGatewayUrl, `lane:${lane.name}`)
+    }
     try {
       currentE2eStrict = readLatestE2eStrict()
       const headers = {
@@ -784,15 +833,21 @@ export function createGatewayAgent({
         'X-Agent-E2E': currentE2eStrict ? 'strict' : 'optional',
         'X-Agent-Lane': lane.name,
       }
-      const ws = await connectWebSocket(wssUrl, {
+      const ws = await connectWebSocket(attemptWssUrl, {
         headers,
-        timeoutMs: 15_000,
+        timeoutMs: Math.max(1_000, Number(connectTimeoutMs) || 8_000),
         env: process.env,
       })
       if (stopped) {
         ws.close(1000, 'stopped')
         return
       }
+      circuit.recordSuccess(attemptGatewayUrl)
+      if (attemptGatewayUrl !== activeGatewayUrl) {
+        activeGatewayUrl = attemptGatewayUrl
+        wssUrl = attemptWssUrl
+      }
+      lane.gatewayUrl = attemptGatewayUrl
       lane.ws = ws
       wsToLane.set(ws, lane)
       lane.backoffMs = INITIAL_BACKOFF_MS
@@ -803,7 +858,7 @@ export function createGatewayAgent({
       authError = null
       connectedAt = connectedAt || new Date().toISOString()
       writeStatus()
-      logger.log?.(`[agent:${lane.name}] connected v2 ${wssUrl} -> ${localHost}:${localPort} (e2e=${currentE2eStrict ? 'strict' : 'optional'})`)
+      logger.log?.(`[agent:${lane.name}] connected v2 ${attemptWssUrl} -> ${localHost}:${localPort} (e2e=${currentE2eStrict ? 'strict' : 'optional'})`)
 
       ws.on('message', (payload, isText) => handleTunnelMessage(lane, ws, payload, isText))
       ws.on('pong', () => { lane.lastPongAt = Date.now() })
@@ -875,6 +930,16 @@ export function createGatewayAgent({
           return
         }
         lastError = `${lane.name}: closed (${code}${reason ? `: ${reason}` : ''})`
+        if (code === 4001 || code === 1006 || code === 1011 || code === 1012 || code === 1013) {
+          circuit.recordFailure(attemptGatewayUrl, lastError, { immediateOpen: code === 4001 || code === 1013 })
+        }
+        const nextCandidate = pickNextGatewayUrl()
+        const switched = nextCandidate !== attemptGatewayUrl && !circuit.isOpen(nextCandidate)
+        if (switched) {
+          switchActiveGateway(nextCandidate, lastError)
+          scheduleLaneReconnect(lane, Math.max(50, Number(failoverDelayMs) || 250))
+          return
+        }
         const delay = lane.backoffMs
         lane.backoffMs = Math.min(lane.backoffMs * 2, MAX_BACKOFF_MS)
         scheduleLaneReconnect(lane, delay)
@@ -886,7 +951,7 @@ export function createGatewayAgent({
       })
     } catch (err) {
       lastError = `${lane.name}: ${String(err?.message || err)}`
-      logger.error?.(`[agent:${lane.name}] connect failed: ${lastError}`)
+      logger.error?.(`[agent:${lane.name}] connect failed (${attemptGatewayUrl}): ${lastError}`)
       if (stopped) return
       const authStatus = /\b403\b/u.test(lastError) ? 403 : (/\b401\b/u.test(lastError) ? 401 : 0)
       const isAuthRejected = authStatus !== 0
@@ -898,8 +963,21 @@ export function createGatewayAgent({
           at: new Date().toISOString(),
         }
         writeStatus()
+        const delay = 30_000
+        lane.backoffMs = Math.min(lane.backoffMs * 2, MAX_BACKOFF_MS)
+        scheduleLaneReconnect(lane, delay)
+        return
       }
-      const delay = isAuthRejected ? 30_000 : lane.backoffMs
+      const tripResult = circuit.recordFailure(attemptGatewayUrl, lastError, { immediateOpen: isImmediateTripError(err) })
+      const nextCandidate = pickNextGatewayUrl()
+      const switched = nextCandidate !== attemptGatewayUrl && !circuit.isOpen(nextCandidate)
+      if (switched) {
+        switchActiveGateway(nextCandidate, tripResult.opened ? 'circuit_open' : 'failover')
+        writeStatus()
+        scheduleLaneReconnect(lane, Math.max(50, Number(failoverDelayMs) || 250))
+        return
+      }
+      const delay = lane.backoffMs
       lane.backoffMs = Math.min(lane.backoffMs * 2, MAX_BACKOFF_MS)
       scheduleLaneReconnect(lane, delay)
     }
@@ -942,7 +1020,8 @@ export function createGatewayAgent({
           }
           lanServer = srv
           lanReporter = startLanDirectReporter({
-            gatewayUrl,
+            gatewayUrl: activeGatewayUrl,
+            getGatewayUrl: () => activeGatewayUrl,
             hostId,
             secret,
             lanPort: srv.port,
@@ -961,7 +1040,8 @@ export function createGatewayAgent({
         import('./webrtc-peer.mjs').then(({ startHostWebRtcResponder }) => {
           if (stopped) return
           webrtcResponder = startHostWebRtcResponder({
-            baseUrl: gatewayUrl,
+            baseUrl: activeGatewayUrl,
+            getBaseUrl: () => activeGatewayUrl,
             hostId,
             agentSecret: secret,
             onChannelOpen: (cid) => logger.info?.(`[agent:webrtc] DataChannel open cid=${cid}`),

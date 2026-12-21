@@ -29,9 +29,14 @@ import {
   ALL_RELAY_URLS,
   BACKUP_RELAY_URLS,
   PRIMARY_RELAY_URL,
+  buildRelayCandidateList,
   buildTransportPlan,
+  createRelayCircuitBreaker,
+  defaultRelayCircuitBreaker,
   discoverHostGateway,
+  fetchRelayWithFailover,
   invalidateRoutingCache,
+  isBuiltInRelayUrl,
   selectReachableRelay,
 } from './src/relay-router.mjs'
 
@@ -48,9 +53,14 @@ export const GATEWAY_RELAY_FALLBACK_URLS = BACKUP_RELAY_URLS
 export const GATEWAY_RELAY_ALL_URLS = ALL_RELAY_URLS
 export {
   IdentityPinStore,
+  buildRelayCandidateList,
   buildTransportPlan,
+  createRelayCircuitBreaker,
+  defaultRelayCircuitBreaker,
   discoverHostGateway,
+  fetchRelayWithFailover,
   invalidateRoutingCache,
+  isBuiltInRelayUrl,
   isHttpOriginAllowed,
   parseHttpAllowlist,
   selectReachableRelay,
@@ -400,19 +410,19 @@ export async function probeHubAuthUrl(url, { timeoutMs = 2500 } = {}) {
   if (cached && Date.now() - cached.at < HUB_AUTH_PROBE_TTL_MS) return cached.value
   let value
   try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
-    let res
-    try {
-      res = await fetchWithProxy(target, {
+    const parsed = new URL(target)
+    const pathWithQuery = `${parsed.pathname || '/'}${parsed.search || ''}`
+    const { response: res, url: hitUrl, baseUrl: hitBaseUrl, fallbackUsed } = await fetchRelayWithFailover({
+      preferred: parsed.origin,
+      candidates: buildRelayCandidateList(parsed.origin),
+      path: pathWithQuery,
+      timeoutMs,
+      init: {
         method: 'GET',
         redirect: 'manual',
-        signal: controller.signal,
         headers: { accept: 'text/html,application/xhtml+xml' },
-      })
-    } finally {
-      clearTimeout(timer)
-    }
+      },
+    })
     const contentType = String(res.headers.get('content-type') || '')
     let looksLikeAuthPage = false
     const responseText = (await res.text().catch(() => '')).slice(0, 6000)
@@ -422,7 +432,9 @@ export async function probeHubAuthUrl(url, { timeoutMs = 2500 } = {}) {
     let responseCode = null
     try { responseCode = JSON.parse(responseText)?.error || null } catch {}
     value = {
-      url: target,
+      url: hitUrl || target,
+      baseUrl: hitBaseUrl,
+      fallbackUsed: Boolean(fallbackUsed),
       status: res.status,
       contentType,
       ok: Boolean(res.ok && looksLikeAuthPage),
@@ -861,6 +873,36 @@ export class RemoteGateway {
   }
 
   /**
+   * 宿主机兜底拉取账号票据验签密钥（仅使用 X-Agent-Host-Id + X-Agent-Secret 认证）。
+   * 用于 GitHub/UI 绑定漏传或服务端密钥轮换后的自动恢复；绝不打印密钥。
+   */
+  async #fetchAccountTicketSecretFromHub({ gatewayUrl, hostId, secret } = {}) {
+    const base = String(gatewayUrl || '').trim().replace(/\/+$/u, '')
+    if (!base || !hostId || !secret || secret.length < 16) return ''
+    try {
+      const { response: res } = await fetchRelayWithFailover({
+        preferred: base,
+        candidates: buildRelayCandidateList(base),
+        path: '/api/account/host/ticket-secret',
+        timeoutMs: 5_000,
+        init: {
+          method: 'GET',
+          headers: {
+            accept: 'application/json',
+            'x-agent-host-id': hostId,
+            'x-agent-secret': secret,
+          },
+        },
+      })
+      if (!res.ok) return ''
+      const data = await res.json().catch(() => ({}))
+      return String(data?.accountTicketSecret || '').trim()
+    } catch {
+      return ''
+    }
+  }
+
+  /**
    * 设备身份的唯一来源。
    *
    * 历史坑：早期版本把设备标识写在 state/device-id.json，登录路径却另用 state/hub-device-key，
@@ -915,18 +957,23 @@ export class RemoteGateway {
       : (this.explicitGatewayUrl ? normalizeGatewayUrl(this.explicitGatewayUrl) : GATEWAY_RELAY_URL)
     const gwCfg = await this.#readGatewayConfig()
     const authUrl = resolveHubAuthUrl(targetUrl, gwCfg?.authUrl)
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 8000)
+    const parsedAuth = new URL(authUrl)
+    const authPath = `${parsedAuth.pathname || '/auth'}${parsedAuth.search || ''}`
+    const authCandidates = buildRelayCandidateList(parsedAuth.origin)
     let pageResponse
+    let activeAuthBase = parsedAuth.origin
     try {
-      pageResponse = await fetchWithProxy(authUrl, {
-        headers: { accept: 'text/html,application/xhtml+xml' },
-        signal: controller.signal,
+      const res = await fetchRelayWithFailover({
+        preferred: parsedAuth.origin,
+        candidates: authCandidates,
+        path: authPath,
+        timeoutMs: 8_000,
+        init: { headers: { accept: 'text/html,application/xhtml+xml' } },
       })
+      pageResponse = res.response
+      activeAuthBase = res.baseUrl
     } catch (error) {
       throw new Error(`无法连接中继账号门户：${String(error?.message ?? error)}`)
-    } finally {
-      clearTimeout(timer)
     }
     if (!pageResponse.ok) throw new Error(`中继账号门户返回 HTTP ${pageResponse.status}`)
     const page = (await pageResponse.text()).slice(0, 256_000)
@@ -937,32 +984,33 @@ export class RemoteGateway {
       throw new Error('中继服务器未开放原生账号登录通道，请管理员检查 DSH_APP_LOGIN_KEY 配置')
     }
 
-    const apiUrl = new URL('/api/auth/app-login', authUrl).toString()
     const deviceKey = await this.#getHubDeviceKey()
-    const loginController = new AbortController()
-    const loginTimer = setTimeout(() => loginController.abort(), 12_000)
     let loginResponse
     try {
-      loginResponse = await fetchWithProxy(apiUrl, {
-        method: 'POST',
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/json',
-          'x-quaybot-app-gate': appGate,
+      const res = await fetchRelayWithFailover({
+        preferred: activeAuthBase,
+        candidates: buildRelayCandidateList(activeAuthBase, authCandidates),
+        path: '/api/auth/app-login',
+        timeoutMs: 12_000,
+        init: {
+          method: 'POST',
+          headers: {
+            accept: 'application/json',
+            'content-type': 'application/json',
+            'x-quaybot-app-gate': appGate,
+          },
+          body: JSON.stringify({
+            email: cleanEmail,
+            password: cleanPassword,
+            registerDevice: true,
+            deviceKey,
+            deviceLabel: await this.#deviceLabel(),
+          }),
         },
-        body: JSON.stringify({
-          email: cleanEmail,
-          password: cleanPassword,
-          registerDevice: true,
-          deviceKey,
-          deviceLabel: await this.#deviceLabel(),
-        }),
-        signal: loginController.signal,
       })
+      loginResponse = res.response
     } catch (error) {
       throw new Error(`中继账号登录请求失败：${String(error?.message ?? error)}`)
-    } finally {
-      clearTimeout(loginTimer)
     }
     const result = await loginResponse.json().catch(() => ({}))
     if (!loginResponse.ok || result.ok === false) {
@@ -995,18 +1043,23 @@ export class RemoteGateway {
       : (this.explicitGatewayUrl ? normalizeGatewayUrl(this.explicitGatewayUrl) : GATEWAY_RELAY_URL)
     const gwCfg = await this.#readGatewayConfig()
     const authUrl = resolveHubAuthUrl(targetUrl, gwCfg?.authUrl)
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 8000)
+    const parsedAuth = new URL(authUrl)
+    const authPath = `${parsedAuth.pathname || '/auth'}${parsedAuth.search || ''}`
+    const authCandidates = buildRelayCandidateList(parsedAuth.origin)
     let pageResponse
+    let activeAuthBase = parsedAuth.origin
     try {
-      pageResponse = await fetchWithProxy(authUrl, {
-        headers: { accept: 'text/html,application/xhtml+xml' },
-        signal: controller.signal,
+      const res = await fetchRelayWithFailover({
+        preferred: parsedAuth.origin,
+        candidates: authCandidates,
+        path: authPath,
+        timeoutMs: 8_000,
+        init: { headers: { accept: 'text/html,application/xhtml+xml' } },
       })
+      pageResponse = res.response
+      activeAuthBase = res.baseUrl
     } catch (error) {
       throw new Error(`无法连接中继账号门户：${String(error?.message ?? error)}`)
-    } finally {
-      clearTimeout(timer)
     }
     if (!pageResponse.ok) throw new Error(`中继账号门户返回 HTTP ${pageResponse.status}`)
     const page = (await pageResponse.text()).slice(0, 256_000)
@@ -1016,25 +1069,26 @@ export class RemoteGateway {
     if (!appGate) {
       throw new Error('中继服务器未开放原生账号通道，请管理员检查 DSH_APP_LOGIN_KEY 配置')
     }
-    const apiUrl = new URL(path, authUrl).toString()
-    const requestController = new AbortController()
-    const requestTimer = setTimeout(() => requestController.abort(), 12_000)
     let response
     try {
-      response = await fetchWithProxy(apiUrl, {
-        method: 'POST',
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/json',
-          'x-quaybot-app-gate': appGate,
+      const res = await fetchRelayWithFailover({
+        preferred: activeAuthBase,
+        candidates: buildRelayCandidateList(activeAuthBase, authCandidates),
+        path,
+        timeoutMs: 12_000,
+        init: {
+          method: 'POST',
+          headers: {
+            accept: 'application/json',
+            'content-type': 'application/json',
+            'x-quaybot-app-gate': appGate,
+          },
+          body: JSON.stringify(body),
         },
-        body: JSON.stringify(body),
-        signal: requestController.signal,
       })
+      response = res.response
     } catch (error) {
       throw new Error(`中继账号请求失败：${String(error?.message ?? error)}`)
-    } finally {
-      clearTimeout(requestTimer)
     }
     const result = await response.json().catch(() => ({}))
     if (!response.ok || result.ok === false) {
@@ -1151,10 +1205,19 @@ export class RemoteGateway {
     }
 
     // 账号票据信任根由网关登录响应下发，必须在拉起 relay 前写入 config，否则握手缺少 account 能力。
-    const accountTicketChanged = cleanAccountTicketSecret
-      ? await this.#writeAccountTicketSecret(cleanAccountTicketSecret)
+    // 兜底：若本次调用未携带密钥且本地也未保存（如旧版响应/漏存/密钥轮换），凭已验证的 agentSecret 自动拉取一次。
+    let effectiveAccountTicketSecret = cleanAccountTicketSecret
+    if (!effectiveAccountTicketSecret && !this.#loadRemoteConfig().e2e?.accountTicketSecret) {
+      effectiveAccountTicketSecret = await this.#fetchAccountTicketSecretFromHub({
+        gatewayUrl: targetUrl,
+        hostId: cleanHostId,
+        secret: cleanSecret,
+      })
+    }
+    const accountTicketChanged = effectiveAccountTicketSecret
+      ? await this.#writeAccountTicketSecret(effectiveAccountTicketSecret)
       : false
-    if (!cleanAccountTicketSecret && !this.#loadRemoteConfig().e2e?.accountTicketSecret) {
+    if (!effectiveAccountTicketSecret && !this.#loadRemoteConfig().e2e?.accountTicketSecret) {
       this.logger?.warn?.('[remote] 中继登录响应未携带 accountTicketSecret，账号免密连接仍不可用；请检查中继 DSH_ACCOUNT_TICKET_SECRET 配置')
     }
 
@@ -1210,7 +1273,21 @@ export class RemoteGateway {
       ? normalizeGatewayUrl(gatewayUrl)
       : (this.explicitGatewayUrl ? normalizeGatewayUrl(this.explicitGatewayUrl) : GATEWAY_RELAY_URL)
     const gwCfg = await this.#readGatewayConfig()
-    const authUrl = resolveHubAuthUrl(targetUrl, gwCfg?.authUrl)
+    const rawAuthUrl = resolveHubAuthUrl(targetUrl, gwCfg?.authUrl)
+    let authUrl = rawAuthUrl
+    try {
+      const parsedRaw = new URL(rawAuthUrl)
+      if (!gwCfg?.authUrl && isBuiltInRelayUrl(parsedRaw.origin)) {
+        const picked = await selectReachableRelay({
+          preferred: parsedRaw.origin,
+          candidates: defaultRelayCircuitBreaker.orderCandidates(buildRelayCandidateList(parsedRaw.origin)),
+          timeoutMs: 2_500,
+        }).catch(() => null)
+        if (picked?.url) {
+          authUrl = new URL(`${parsedRaw.pathname || '/auth'}${parsedRaw.search || ''}`, picked.url).toString()
+        }
+      }
+    } catch {}
     const deviceKey = await this.#getHubDeviceKey()
     const deviceLabel = await this.#deviceLabel()
     const flowId = randomBytes(16).toString('hex')
@@ -1322,15 +1399,18 @@ export class RemoteGateway {
         return
       }
 
-      const ticketApiUrl = new URL('/api/auth/github/plugin-ticket', authUrl).toString()
-      const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 12_000)
+      const parsedTicketOrigin = new URL(authUrl).origin
       try {
-        const ticketRes = await fetchWithProxy(ticketApiUrl, {
-          method: 'POST',
-          headers: { accept: 'application/json', 'content-type': 'application/json' },
-          body: JSON.stringify({ ticket }),
-          signal: controller.signal,
+        const { response: ticketRes } = await fetchRelayWithFailover({
+          preferred: parsedTicketOrigin,
+          candidates: buildRelayCandidateList(parsedTicketOrigin),
+          path: '/api/auth/github/plugin-ticket',
+          timeoutMs: 12_000,
+          init: {
+            method: 'POST',
+            headers: { accept: 'application/json', 'content-type': 'application/json' },
+            body: JSON.stringify({ ticket }),
+          },
         })
         const payload = await ticketRes.json().catch(() => ({}))
         if (!ticketRes.ok || payload.ok === false) {
@@ -1368,7 +1448,6 @@ export class RemoteGateway {
         }
         sendHtml(res, 500, renderPage({ ok: false, title: 'GitHub 登录失败', detail: msg }))
       } finally {
-        clearTimeout(timeout)
         setTimeout(closeFlowServer, 150).unref?.()
       }
     })
@@ -1965,8 +2044,10 @@ export class RemoteGateway {
     const runtime = this.hostManaged ? { runnable: false } : (await this.#resolveRuntime())
     if (this.hostManaged || runtime.runnable === false) {
       const cfg = this.#loadRemoteConfig()
+      const candidateUrls = buildRelayCandidateList(identity.gatewayUrl)
       const agent = createGatewayAgent({
         gatewayUrl: identity.gatewayUrl,
+        candidateUrls,
         hostId: identity.hostId,
         secret: identity.secret,
         localPort,
@@ -2422,11 +2503,24 @@ export class RemoteGateway {
       const parsed = parseGatewayLink(activeLink)
 
       const effectiveUrl = hasGatewayIdentity ? identity.gatewayUrl : configuredGatewayUrl
+      const candidateUrls = agentAlive && Array.isArray(agentStatus?.candidateUrls)
+        ? agentStatus.candidateUrls
+        : buildRelayCandidateList(effectiveUrl)
+      const activeGatewayUrl = agentAlive && agentStatus?.gatewayUrl
+        ? agentStatus.gatewayUrl
+        : effectiveUrl
       const gateway = {
         mode: 'worker-relay',
         channel: resolveGatewayChannel(effectiveUrl),
         channels: GATEWAY_CHANNELS,
         gatewayUrl: effectiveUrl,
+        activeGatewayUrl,
+        candidateUrls,
+        failoverCount: agentAlive ? (agentStatus?.failoverCount ?? 0) : 0,
+        lastFailoverAt: agentAlive ? (agentStatus?.lastFailoverAt ?? null) : null,
+        relayCircuit: agentAlive && agentStatus?.circuit
+          ? agentStatus.circuit
+          : defaultRelayCircuitBreaker.snapshot(candidateUrls),
         defaultGatewayUrl: GATEWAY_RELAY_URL,
         relayGatewayUrl: GATEWAY_RELAY_URL,
         hostId: hasGatewayIdentity ? identity.hostId : null,

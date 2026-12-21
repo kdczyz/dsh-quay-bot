@@ -313,6 +313,7 @@ async function fetchLocalHealth(localHost, localPort) {
 
 export async function reportHostLink({
   gatewayUrl,
+  getGatewayUrl = null,
   hostId,
   secret,
   lanPort,
@@ -322,7 +323,8 @@ export async function reportHostLink({
   interfaces,
   logger = console,
 } = {}) {
-  if (!gatewayUrl || !hostId || !secret || !fetchImpl) return { ok: false, skipped: true }
+  const effectiveGatewayUrl = String((typeof getGatewayUrl === 'function' ? getGatewayUrl() : gatewayUrl) || gatewayUrl || '').trim()
+  if (!effectiveGatewayUrl || !hostId || !secret || !fetchImpl) return { ok: false, skipped: true }
   const health = await fetchLocalHealth(localHost, localPort)
   const lanEndpoints = collectLanEndpoints(lanPort, interfaces ? { interfaces } : {})
   const body = {
@@ -335,7 +337,7 @@ export async function reportHostLink({
     lanEndpoints,
     lanUpdatedAt: Date.now(),
   }
-  const url = `${String(gatewayUrl).replace(/\/+$/, '')}/api/account/host/link`
+  const url = `${effectiveGatewayUrl.replace(/\/+$/, '')}/api/account/host/link`
   try {
     const res = await fetchImpl(url, {
       method: 'POST',

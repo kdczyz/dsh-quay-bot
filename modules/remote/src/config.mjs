@@ -46,7 +46,8 @@ export const DEFAULTS = Object.freeze({
     strict: false,
     /** 账号免密绑定票据签名密钥：与中转网关的 accountTicketSecret 相同才能验签（App 无需持有任何共享密钥） */
     accountTicketSecret: '',
-    relayKeyRotateHours: 24,
+    /** 长期身份密钥自动轮换周期（小时）；0 表示默认不自动轮换，避免触发客户端 TOFU 指纹突变拒连。 */
+    relayKeyRotateHours: 0,
     sessionTtlHours: 12,
     handshakeTtlSeconds: 120,
     maxFrameBytes: 262144,

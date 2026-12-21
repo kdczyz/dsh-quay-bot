@@ -92,6 +92,25 @@ test('legacy token：签发、校验与过期', () => {
   }
 })
 
+test('relay 身份默认不自动轮换以保持指纹稳定，手动重置仍可轮换', () => {
+  const home = tempHome()
+  try {
+    const ring = makeRing(home.dir)
+    const firstKid = ring.identity.kid
+    const firstFp = ring.fingerprint()
+    // 即使经过 48 小时，默认配置也不会自动轮换长期身份或改变指纹
+    assert.equal(ring.rotateRelayIdentityIfDue(Date.now() + 48 * 3_600_000), false)
+    assert.equal(ring.identity.kid, firstKid)
+    assert.equal(ring.fingerprint(), firstFp)
+    // 显式手动重置隧道身份仍可正常轮换
+    ring.rotateIdentityAndTunnel()
+    assert.notEqual(ring.identity.kid, firstKid)
+    assert.notEqual(ring.fingerprint(), firstFp)
+  } finally {
+    home.cleanup()
+  }
+})
+
 test('relay 身份轮换保留上一代用于兼容', () => {
   const home = tempHome()
   try {

@@ -15,7 +15,7 @@ const ROTATE_HOURS = 12
 const GRACE_MINUTES = 60
 
 export class KeyRing {
-  constructor({ statePath, logger, rotateHours = ROTATE_HOURS, graceMinutes = GRACE_MINUTES, relayRotateHours = 24 }) {
+  constructor({ statePath, logger, rotateHours = ROTATE_HOURS, graceMinutes = GRACE_MINUTES, relayRotateHours = 0 }) {
     this.statePath = statePath
     this.logger = logger
     this.rotateHours = rotateHours
@@ -164,8 +164,12 @@ export class KeyRing {
   }
 
   rotateRelayIdentityIfDue(now = Date.now()) {
+    const hours = Number(this.relayRotateHours)
+    // 默认 0 表示长期静态身份密钥不自动轮换，避免破坏客户端指纹固定（TOFU Pinning）；
+    // 仅显式配置正数或调用 rotateIdentityAndTunnel() 重置身份时才轮换。
+    if (!Number.isFinite(hours) || hours <= 0) return false
     const current = this.identity
-    if (now - current.createdAt < this.relayRotateHours * 3_600_000) return false
+    if (now - current.createdAt < hours * 3_600_000) return false
     const next = generateRelayIdentity()
     this.state.identities = [...this.state.identities.slice(-1), next]
     this.save()

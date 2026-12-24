@@ -262,11 +262,13 @@ try {
   })
   assert.match(desktopPersona, /1280×720 Linux virtual desktop/)
   assert.match(desktopPersona, /browser-desktop-automation/)
+  assert.match(desktopPersona, /cua-driver/)
   assert.doesNotMatch(desktopPersona, /QuayBot Android on-device DSH/)
   assert.doesNotMatch(desktopPersona, /android-browser-automation/)
 
   const desktopSkills = await discoverBotSkills(store, bot, { includeNormalSkills: false, androidMobile: false })
   assert.equal(desktopSkills.some(s => s.name === 'browser-desktop-automation'), true)
+  assert.equal(desktopSkills.some(s => s.name === 'cua-driver'), true)
   assert.equal(desktopSkills.some(s => s.name === 'android-browser-automation'), false)
 
   // 2) Mobile Android DSH mode gets tailored prompt engineering, MCP pointers, and android-browser-automation skill
@@ -289,6 +291,7 @@ try {
   const mobileSkills = await discoverBotSkills(store, bot, { includeNormalSkills: false, androidMobile: true })
   assert.equal(mobileSkills.some(s => s.name === 'android-browser-automation'), true)
   assert.equal(mobileSkills.some(s => s.name === 'browser-desktop-automation'), false)
+  assert.equal(mobileSkills.some(s => s.name === 'cua-driver'), false)
 
   const loadedMobileSkill = await loadBotSkill(store, bot, 'android-browser-automation', {
     includeNormalSkills: false,

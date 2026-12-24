@@ -287,8 +287,9 @@ export const defaultSettingsState = () => ({
     defaultDailyTokenLimit: 0,
     protectExternalWrites: false,
   },
-  notifications: defaultNotificationsSettings(),
-})
+      notifications: defaultNotificationsSettings(),
+      builtinChiefDismissed: false,
+    })
 
 export const emptyState = () => ({
   version: STATE_VERSION,
@@ -430,13 +431,18 @@ export class BotStore {
   #normalize(stored, { coldBoot = false } = {}) {
     const base = emptyState()
     const bots = Array.isArray(stored.bots) ? stored.bots.filter(bot => bot && typeof bot.id === 'string') : []
+    const sections = this.#normalizeSections(stored.sections)
+    const sectionIds = new Set(sections.map(section => section.id))
     return {
       ...base,
       ...stored,
       version: STATE_VERSION,
-      // All Bots belong to the single "general" (常规) list; only General & Groups exist.
-      sections: [{ id: 'general', name: 'General', nameZh: '常规', order: 0 }],
-      bots: bots.map(bot => this.#normalizeBot(bot)),
+      sections,
+      bots: bots.map((bot) => {
+        const next = this.#normalizeBot(bot)
+        if (!sectionIds.has(next.sectionId)) next.sectionId = 'general'
+        return next
+      }),
       rooms: Array.isArray(stored.rooms) ? stored.rooms.map(room => this.#normalizeRoom(room, { coldBoot })).filter(Boolean) : [],
       routines: Array.isArray(stored.routines) ? stored.routines.map(routine => this.#normalizeRoutine(routine)).filter(Boolean) : [],
       routineNotices: Array.isArray(stored.routineNotices) ? stored.routineNotices.slice(-100) : [],
@@ -508,6 +514,7 @@ export class BotStore {
         protectExternalWrites: settings.governance?.protectExternalWrites === true,
       },
       notifications: normalizeNotificationsSettings(settings.notifications, defaults.notifications),
+      builtinChiefDismissed: settings.builtinChiefDismissed === true,
     }
   }
 
@@ -601,6 +608,28 @@ export class BotStore {
     return [primary, ...children]
   }
 
+  #normalizeSections(stored) {
+    const general = { id: 'general', name: 'General', nameZh: '常规', order: 0 }
+    const list = Array.isArray(stored) ? stored : []
+    const out = [general]
+    const seen = new Set(['general'])
+    for (const item of list) {
+      if (!item || typeof item.id !== 'string') continue
+      const id = item.id.trim()
+      if (id === '' || seen.has(id)) continue
+      const name = typeof item.name === 'string' && item.name.trim() !== '' ? item.name.trim() : id
+      const nameZh = typeof item.nameZh === 'string' && item.nameZh.trim() !== '' ? item.nameZh.trim() : name
+      out.push({
+        id,
+        name,
+        nameZh,
+        order: Number.isFinite(item.order) ? item.order : out.length,
+      })
+      seen.add(id)
+    }
+    return out
+  }
+
   #normalizeBot(bot) {
     const baseColor = typeof bot.color === 'string' && bot.color !== '' ? bot.color : '#4d6bfe'
     const fallbackAvatar = deterministicAvatar(bot.id, baseColor)
@@ -610,6 +639,7 @@ export class BotStore {
     return {
       id: bot.id,
       name: typeof bot.name === 'string' && bot.name !== '' ? bot.name : bot.id,
+      builtin: bot.builtin === 'chief' ? 'chief' : '',
       role: typeof bot.role === 'string' ? bot.role : '',
       instructions: typeof bot.instructions === 'string' ? bot.instructions : '',
       // Structured prompt fields (prompts.chat component model): audience, answer shape,
@@ -620,9 +650,10 @@ export class BotStore {
       handoff: typeof bot.handoff === 'string' ? bot.handoff : '',
       color: baseColor,
       avatar,
-      sectionId: 'general',
+      sectionId: typeof bot.sectionId === 'string' && bot.sectionId.trim() !== '' ? bot.sectionId.trim() : 'general',
       hidden: bot.hidden === true,
       pinned: bot.pinned === true,
+      unread: bot.unread === true,
       order: Number.isFinite(bot.order) ? bot.order : 0,
       dir: typeof bot.dir === 'string' ? bot.dir : '',
       sessionId: typeof bot.sessionId === 'string' ? bot.sessionId : '',
@@ -773,6 +804,9 @@ export class BotStore {
       memberIds: Array.isArray(room.memberIds) ? room.memberIds.filter(id => typeof id === 'string').slice(0, 6) : [],
       mode: room.mode === 'everyone' || room.mode === 'lead' || room.mode === 'auto' ? room.mode : 'auto',
       leadBotId: typeof room.leadBotId === 'string' ? room.leadBotId : '',
+      pinned: room.pinned === true,
+      hidden: room.hidden === true,
+      unread: room.unread === true,
       status,
       ownerPid,
       settledReason: typeof room.settledReason === 'string' ? room.settledReason : '',

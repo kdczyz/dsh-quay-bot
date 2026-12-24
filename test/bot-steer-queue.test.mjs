@@ -108,9 +108,13 @@ try {
   const fakeAgent = createFakeAgent('sess-1')
   const agentsMap = new Map([['sess-1', fakeAgent]])
   let flushCount = 0
+  const sessions = {
+    async flush() { flushCount += 1 },
+  }
   const ctx = {
     get(key) {
       if (key === 'agents') return agentsMap
+      if (key === 'sessions') return sessions
       if (key === 'sessionController') {
         return {
           async resolveAgent(id) {
@@ -121,9 +125,6 @@ try {
         }
       }
       return undefined
-    },
-    sessions: {
-      async flush() { flushCount += 1 },
     },
     on() { return () => {} },
   }
@@ -168,6 +169,10 @@ try {
     assert.equal(fakeAgent.inbox.nextTurn[0].source?.rpcId, 'req-queue-1')
     assert.equal(fakeAgent.inbox.nextTurn[0].content[0].text, '顺便跑下单测')
     assert.equal(dispatcher.queueDepth('bot1'), 2, 'queueDepth should reflect native inbox nextStep + nextTurn')
+    assert.deepEqual(dispatcher.queueItems('bot1').map(item => [item.mode, item.text, item.chatId]), [
+      ['steer', '先看日志再改代码', ''],
+      ['queue', '顺便跑下单测', ''],
+    ])
     assert.ok(flushCount >= 2, 'deliverLive should best-effort flush session')
 
     fakeAgent.finishAllTurns('已按插话和排队完成')
@@ -207,6 +212,7 @@ try {
     assert.equal(earlySteer.ok, true)
     assert.equal(earlySteer.delivered, 'steer')
     assert.equal(dispatcher.queueDepth('bot1'), 1, 'pending live delivery should count toward queueDepth')
+    assert.deepEqual(dispatcher.queueItems('bot1').map(item => [item.mode, item.text]), [['steer', '中途插话']])
 
     // Unblock prefetch -> turn1 starts and flushes earlySteer into agent.steer!
     prefetchGate.resolve()

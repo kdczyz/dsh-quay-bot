@@ -30,6 +30,7 @@
           const [confirmPassword, setConfirmPassword] = useState('')
           const [codeCooldown, setCodeCooldown] = useState(0)
           const [githubFlow, setGithubFlow] = useState(null)
+          const [latencyProbe, setLatencyProbe] = useState(null)
           const githubFlowRef = useRef(null)
           githubFlowRef.current = githubFlow
           const toastTimer = useRef(null)
@@ -559,13 +560,38 @@
               }, t('remote.hubLogout')))
             : null
 
+          const runLatencyProbe = async () => {
+            setBusy(t('remote.latencyProbeBusy'))
+            try {
+              const result = await hostCommand('remote.probeLatency', {})
+              setLatencyProbe(result || null)
+              if (result && result.ok) flash(t('remote.latencyProbeOk').replace('{ms}', String(result.rttMs || 0)))
+              else setError(t('remote.latencyProbeFail'))
+            } catch (err) {
+              setLatencyProbe({ ok: false, error: err && err.message ? err.message : String(err) })
+              setError(t('remote.latencyProbeFail'))
+            } finally {
+              setBusy('')
+            }
+          }
+
           const connectedPane = h('div', { className: 'bm-remote-status-card' },
             h('div', { className: 'bm-remote-status-icon' }, h(RemoteIcon, { size: 18 })),
             h('div', { className: 'bm-remote-status-copy' },
               h('div', { className: 'bm-remote-status-title' },
                 statusState === 'online' ? '持久连接在线' : '正在建立持久连接'),
               h('div', { className: 'bm-remote-status-desc' },
-                '本机保持与中继账号的长连接。App 登录同一账号后自动发现设备并发起 E2EE 连接。')),
+                '本机保持与中继账号的长连接。App 登录同一账号后自动发现设备并发起 E2EE 连接。'),
+              h('div', { className: 'bm-remote-status-desc', style: { marginTop: '8px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+                h('button', {
+                  type: 'button',
+                  className: 'bm-remote-btn',
+                  disabled: Boolean(busy),
+                  onClick: () => { void runLatencyProbe() },
+                }, t('remote.latencyProbe')),
+                h('span', null, latencyProbe && latencyProbe.ok
+                  ? t('remote.latencyProbeOk').replace('{ms}', String(latencyProbe.rttMs || 0))
+                  : (latencyProbe ? t('remote.latencyProbeFail') : '')))),
             h('span', {
               className: 'bm-remote-status-pill',
               'data-state': statusState,
@@ -658,6 +684,16 @@
               props.wide === false ? null : h('span', null, t('remote.button'))),
             open ? h(RemoteDialog, { onClose: () => setOpen(false) }) : null)
         }
+
+        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+          name: 'sidebar.footer.action',
+          id: 'botmode.host-screen',
+          order: 12,
+          label: () => (typeof locale.getLocale === 'function'
+            ? (String((locale.getLocale() || {}).active || '').startsWith('zh') ? '主屏幕' : 'Host Screen')
+            : 'Host Screen'),
+          locale: NS,
+        }, HostScreenFooterButton))
 
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action',

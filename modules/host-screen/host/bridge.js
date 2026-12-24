@@ -207,6 +207,8 @@ export class HostScreenBridge {
       backend: '',
     }
     this._seq = 1
+    this._abrTimer = null
+    this._liveBitrateKbps = 0
   }
 
   isEnabled() {
@@ -356,45 +358,49 @@ export class HostScreenBridge {
       const swiftSrc = join(MODULE_ROOT, 'native', 'src', 'macos', 'Sources', 'dsh-hostscreen', 'main.swift')
       if (!existsSync(swiftSrc)) return ''
       const swiftcCandidates = ['/usr/bin/swiftc', 'swiftc']
-      let swiftc = ''
+      const available = []
       for (const cand of swiftcCandidates) {
         try {
           await execFileAsync(cand, ['--version'], { timeout: 3000 })
-          swiftc = cand
-          break
+          if (!available.includes(cand)) available.push(cand)
         } catch {}
       }
-      if (!swiftc) return ''
+      if (available.length === 0) return ''
 
       this._provisioning = { phase: 'compiling', message: '首次运行：正在编译 macOS 原生主屏幕引擎 (ScreenCaptureKit)…', error: '' }
-      this.logger?.info?.(`[host-screen] compiling macOS native daemon via ${swiftc}`)
-      const tmpBin = `${targetBin}.tmp-${process.pid}-${Date.now()}`
-      try {
-        await execFileAsync(swiftc, [
-          '-O',
-          swiftSrc,
-          '-framework', 'ScreenCaptureKit',
-          '-framework', 'VideoToolbox',
-          '-framework', 'CoreMedia',
-          '-framework', 'CoreVideo',
-          '-framework', 'AppKit',
-          '-framework', 'Network',
-          '-framework', 'Foundation',
-          '-framework', 'ApplicationServices',
-          '-o', tmpBin,
-        ], { timeout: 120_000 })
-        chmodSync(tmpBin, 0o755)
+      let lastError = null
+      for (const swiftc of available) {
+        this.logger?.info?.(`[host-screen] compiling macOS native daemon via ${swiftc}`)
+        const tmpBin = `${targetBin}.tmp-${process.pid}-${Date.now()}`
         try {
-          await execFileAsync('/usr/bin/codesign', ['--force', '--sign', '-', tmpBin], { timeout: 15_000 })
-        } catch {}
-        renameSync(tmpBin, targetBin)
-        this.#writeBinaryMeta(targetBin, 'swiftc')
-        this.logger?.info?.(`[host-screen] compiled macOS native daemon -> ${targetBin}`)
-        return targetBin
-      } catch (err) {
-        try { rmSync(tmpBin, { force: true }) } catch {}
-        throw err
+          await execFileAsync(swiftc, [
+            '-O',
+            swiftSrc,
+            '-framework', 'ScreenCaptureKit',
+            '-framework', 'VideoToolbox',
+            '-framework', 'CoreMedia',
+            '-framework', 'CoreVideo',
+            '-framework', 'AppKit',
+            '-framework', 'Network',
+            '-framework', 'Foundation',
+            '-framework', 'ApplicationServices',
+            '-o', tmpBin,
+          ], { timeout: 120_000 })
+          chmodSync(tmpBin, 0o755)
+          try {
+            await execFileAsync('/usr/bin/codesign', ['--force', '--sign', '-', tmpBin], { timeout: 15_000 })
+          } catch {}
+          renameSync(tmpBin, targetBin)
+          this.#writeBinaryMeta(targetBin, 'swiftc')
+          this.logger?.info?.(`[host-screen] compiled macOS native daemon -> ${targetBin}`)
+          return targetBin
+        } catch (err) {
+          lastError = err
+          try { rmSync(tmpBin, { force: true }) } catch {}
+          this.logger?.warn?.(`[host-screen] ${swiftc} compile failed: ${err instanceof Error ? err.message : String(err)}`)
+        }
       }
+      throw lastError || new Error('macOS native compile failed')
     }
 
     const cmakeLists = join(MODULE_ROOT, 'native', 'CMakeLists.txt')
@@ -712,14 +718,16 @@ export class HostScreenBridge {
       return
     }
 
+    socket.setNoDelay?.(true)
     const clientWs = acceptUpgrade(req, socket, head, { maxPayload: 16 * 1024 * 1024 })
     if (!clientWs) {
       try { upstream.close(1000, 'upgrade failed') } catch {}
       return
     }
 
-    const entry = { id: clientId, label: clientLabel, ws: clientWs, upstream }
+    const entry = { id: clientId, label: clientLabel, ws: clientWs, upstream, rttMs: 0, decodeQueue: 0 }
     this._clients.set(clientId, entry)
+    this.#ensureAbrLoop()
 
     // Send initial takeover_state & clientId assignment
     clientWs.sendBinary(buildCtrlJsonPacket(this._seq++, {
@@ -766,6 +774,20 @@ export class HostScreenBridge {
         }
       }
       if (!msg || typeof msg !== 'object') return
+
+      if (msg.type === 'ping') {
+        clientWs.sendBinary(buildCtrlJsonPacket(this._seq++, {
+          type: 'pong',
+          t: msg.t,
+          ts: Date.now(),
+        }))
+        return
+      }
+      if (msg.type === 'ack_stats') {
+        entry.rttMs = Number(msg.rttMs) || entry.rttMs || 0
+        entry.decodeQueue = Number(msg.decodeQueue) || 0
+        return
+      }
 
       if (msg.type === 'takeover') {
         const res = this.acquireTakeover({
@@ -816,6 +838,9 @@ export class HostScreenBridge {
 
     clientWs.on('close', cleanup)
     clientWs.on('error', cleanup)
+    upstream.on('error', () => {
+      try { clientWs.close(1000, 'upstream error') } catch {}
+    })
     upstream.on('close', () => {
       try { clientWs.close(1000, 'upstream closed') } catch {}
     })
@@ -841,6 +866,36 @@ export class HostScreenBridge {
     this._takeoverTimer.unref?.()
   }
 
+  #ensureAbrLoop() {
+    if (this._abrTimer) return
+    this._liveBitrateKbps = this.getConfig().bitrateKbps
+    this._abrTimer = setInterval(() => {
+      if (this._clients.size === 0) return
+      const cap = this.getConfig().bitrateKbps
+      let maxBuffered = 0
+      let maxRtt = 0
+      let maxDecode = 0
+      for (const client of this._clients.values()) {
+        maxBuffered = Math.max(maxBuffered, Number(client.ws?.bufferedAmount || 0))
+        maxRtt = Math.max(maxRtt, Number(client.rttMs || 0))
+        maxDecode = Math.max(maxDecode, Number(client.decodeQueue || 0))
+      }
+      let next = this._liveBitrateKbps || cap
+      if (maxBuffered > 192 * 1024 || maxRtt > 280 || maxDecode > 3) {
+        next = Math.max(800, Math.round(next * 0.8))
+      } else if (maxBuffered < 48 * 1024 && maxRtt < 120 && maxDecode <= 1) {
+        next = Math.min(cap, Math.round(next * 1.08) + 50)
+      }
+      if (next === this._liveBitrateKbps) return
+      this._liveBitrateKbps = next
+      const payload = JSON.stringify({ type: 'set_bitrate', kbps: next })
+      for (const client of this._clients.values()) {
+        try { client.upstream?.sendText(payload) } catch {}
+      }
+    }, 1000)
+    this._abrTimer.unref?.()
+  }
+
   #scheduleIdleSleep() {
     if (this._idleTimer) clearTimeout(this._idleTimer)
     this._idleTimer = setTimeout(() => {
@@ -852,6 +907,10 @@ export class HostScreenBridge {
   }
 
   async shutdown() {
+    if (this._abrTimer) {
+      clearInterval(this._abrTimer)
+      this._abrTimer = null
+    }
     if (this._idleTimer) {
       clearTimeout(this._idleTimer)
       this._idleTimer = null

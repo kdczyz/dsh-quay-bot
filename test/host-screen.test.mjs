@@ -128,8 +128,13 @@ async function main() {
     }))
   })
 
-  assert.equal(received.codecSwitches[0], 'h264_sw')
-  assert.equal(received.codecSwitches[1], 'vp8_sw')
+  if (process.platform === 'darwin') {
+    assert.equal(['h264_hw', 'h264_sw'].includes(received.codecSwitches[0]), true)
+    assert.equal(received.codecSwitches[1], 'h264_sw')
+  } else {
+    assert.equal(received.codecSwitches[0], 'h264_sw')
+    assert.equal(received.codecSwitches[1], 'vp8_sw')
+  }
 
   ws.close(1000, 'done')
 
@@ -163,7 +168,7 @@ async function main() {
       codecs: ['h264_sw', 'vp8_sw', 'vp9_sw', 'h265_sw'],
     }))
   })
-  assert.equal(rec2.codecSwitch, 'vp8_sw')
+  assert.equal(rec2.codecSwitch, process.platform === 'darwin' ? 'h264_sw' : 'vp8_sw')
   // Test stream_pause -> resume emits keyframe without dropping connection
   ws2.sendText(JSON.stringify({ type: 'stream_pause', paused: true }))
   await new Promise((r) => setTimeout(r, 150))
@@ -181,6 +186,26 @@ async function main() {
       }
     }, 15)
   })
+  const pingAt = Date.now()
+  const pong = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Timed out waiting for host-screen pong')), 2000)
+    const onMsg = (buf, isText) => {
+      if (isText) return
+      const pkt = parseDshvPacket(buf)
+      if (!pkt || pkt.msgType !== MSG_TYPE.CTRL_JSON) return
+      let msg = null
+      try { msg = JSON.parse(pkt.payload.toString('utf8')) } catch {}
+      if (msg?.type !== 'pong') return
+      clearTimeout(timer)
+      ws2.off?.('message', onMsg)
+      resolve(msg)
+    }
+    ws2.on('message', onMsg)
+    ws2.sendText(JSON.stringify({ type: 'ping', t: pingAt }))
+  })
+  assert.equal(pong.t, pingAt)
+  assert.equal(Number.isFinite(Number(pong.ts)), true)
+  ws2.sendText(JSON.stringify({ type: 'ack_stats', rttMs: 12, decodeQueue: 0 }))
   ws2.close(1000, 'done2')
 
   await new Promise((r) => setTimeout(r, 450))

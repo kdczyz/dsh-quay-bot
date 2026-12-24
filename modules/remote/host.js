@@ -2418,6 +2418,52 @@ export class RemoteGateway {
     return { link, appLink, pskKid, connectLink, connectEnabled }
   }
 
+  /** 对当前绑定中继做延迟测速：优先 /healthz，失败再试 /auth；取多次采样的中位数。 */
+  async probeLatency({ timeoutMs = 2500, samples = 3 } = {}) {
+    const gatewayUrl = await this.#effectiveGatewayUrl()
+    const base = String(gatewayUrl || '').replace(/\/+$/u, '')
+    if (!base) return { ok: false, error: 'missing_gateway', rttMs: 0, gatewayUrl: '', samples: [] }
+    const timeout = Math.max(500, Number(timeoutMs) || 2500)
+    const sampleCount = Math.max(1, Math.min(5, Number(samples) || 3))
+    const targets = [`${base}/healthz`, `${base}/auth`]
+    let lastError = ''
+    const measure = async (url) => {
+      const t0 = Date.now()
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), timeout)
+      try {
+        const res = await fetchWithProxy(url, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: { accept: '*/*' },
+        })
+        const rttMs = Date.now() - t0
+        if (res && res.status > 0 && res.status < 500) return { ok: true, rttMs, status: res.status, url }
+        lastError = `HTTP ${res?.status || 0}`
+        return { ok: false, rttMs, status: res?.status || 0, url }
+      } catch (error) {
+        lastError = String(error?.message || error)
+        return { ok: false, rttMs: 0, url }
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    for (const url of targets) {
+      const first = await measure(url)
+      if (!first.ok) continue
+      const rtts = [first.rttMs]
+      for (let i = 1; i < sampleCount; i += 1) {
+        const next = await measure(url)
+        if (next.ok) rtts.push(next.rttMs)
+      }
+      rtts.sort((a, b) => a - b)
+      const rttMs = rtts[Math.floor(rtts.length / 2)]
+      return { ok: true, rttMs, status: first.status, url, gatewayUrl: base, samples: rtts }
+    }
+    return { ok: false, rttMs: 0, error: lastError || 'unreachable', gatewayUrl: base, samples: [] }
+  }
+
   /** 运行态 + 中心中转状态 + 链接 + 二维码。 */
   async status({ qr = true } = {}) {
     const [runtime, savedTunnel, fileIdentity, hubAccount, agentMeta, agentStatus, cloudflared] = await Promise.all([

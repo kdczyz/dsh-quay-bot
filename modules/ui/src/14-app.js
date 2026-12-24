@@ -20,6 +20,7 @@
           const screenGateway = (hostSnapshot.state && hostSnapshot.state.screenGateway) || { available: false }
           const memoryHub = (hostSnapshot.state && hostSnapshot.state.memory) || null
           const mcpInfo = (hostSnapshot.state && hostSnapshot.state.mcp) || null
+          const connectorsInfo = (hostSnapshot.state && hostSnapshot.state.connectors) || null
           const webhooksList = (hostSnapshot.state && hostSnapshot.state.webhooks) || []
           const notificationLogs = (hostSnapshot.state && hostSnapshot.state.notificationLogs) || []
           const appSettings = (hostSnapshot.state && hostSnapshot.state.settings) || null
@@ -28,6 +29,13 @@
           const hostTools = (hostSnapshot.state && hostSnapshot.state.tools) || []
           const runtimeInfo = (hostSnapshot.state && hostSnapshot.state.runtime) || {}
           const bots = stored.filter(bot => bot.hidden !== true)
+          const hiddenBots = stored.filter(bot => bot.hidden === true)
+          const [botMenu, setBotMenu] = useState(null)
+          const [menuNote, setMenuNote] = useState('')
+          const [deleteArmed, setDeleteArmed] = useState(false)
+          const [groupFly, setGroupFly] = useState(false)
+          const [sectionDraft, setSectionDraft] = useState('')
+          const [groupMenu, setGroupMenu] = useState(null)
           const seenAlertIdsRef = useRef(null)
           useEffect(() => {
             const desktopOn = !appSettings || !appSettings.notifications || appSettings.notifications.desktopNotifications !== false
@@ -76,6 +84,8 @@
             } catch (_error) { /* host older than chat slots */ }
           }, [])
           const [query, setQuery] = useState('')
+          const [searchOpen, setSearchOpen] = useState(false)
+          const searchInputRef = useRef(null)
           const [railOpen, setRailOpen] = useState(true)
           const [remoteOpen, setRemoteOpen] = useState(false)
           const [chatViewTab, setChatViewTab] = useState('chat')
@@ -137,7 +147,7 @@
           })
           // 三栏可拖拽宽度：左侧 Bot 列表 / 右侧个人资料与电脑栏。
           const [paneWidth, setPaneWidth] = useState(() => {
-            try { const v = Number(window.localStorage.getItem('botmode.paneWidth')); return Number.isFinite(v) && v >= 200 ? v : 256 } catch (_err) { return 256 }
+            try { const v = Number(window.localStorage.getItem('botmode.paneWidth')); return Number.isFinite(v) && v >= 280 ? v : 288 } catch (_err) { return 288 }
           })
           const [railWidth, setRailWidth] = useState(() => {
             try { const v = Number(window.localStorage.getItem('botmode.railWidth')); return Number.isFinite(v) && v >= 260 ? v : 328 } catch (_err) { return 328 }
@@ -147,7 +157,7 @@
             event.preventDefault()
             const startX = event.clientX
             const startW = which === 'pane' ? paneWidth : railWidth
-            const minW = which === 'pane' ? 210 : 260
+            const minW = which === 'pane' ? 248 : 260
             const maxW = which === 'pane' ? Math.min(440, Math.round(window.innerWidth * 0.42)) : Math.min(480, Math.round(window.innerWidth * 0.46))
             try { event.currentTarget.setPointerCapture(event.pointerId) } catch (_e) { /* ignore */ }
             const onMove = (ev) => {
@@ -396,8 +406,22 @@
           }
 
           const q = query.trim().toLowerCase()
-          const visibleBots = bots.filter(bot => q === '' || `${bot.name} ${bot.role || ''}`.toLowerCase().includes(q))
-          const visibleGroups = groups.filter(group => q === '' || `${group.name} ${(group.messages || []).slice(-1).map(m => m.text).join(' ')}`.toLowerCase().includes(q))
+          const visibleBots = bots
+            .filter(bot => q === '' || `${bot.name} ${bot.role || ''} ${bot.lastReply || ''}`.toLowerCase().includes(q))
+            .slice()
+            .sort((a, b) => {
+              const pin = (bot) => (bot.builtin === 'chief' || bot.pinned ? 1 : 0)
+              if (pin(b) !== pin(a)) return pin(b) - pin(a)
+              const ta = Date.parse(a.lastTurnAt || '') || 0
+              const tb = Date.parse(b.lastTurnAt || '') || 0
+              return tb - ta
+            })
+          const groupMatches = (group) => q === '' || `${group.name} ${(group.messages || []).slice(-1).map(m => m.text).join(' ')}`.toLowerCase().includes(q)
+          const visibleGroups = groups
+            .filter(group => group.hidden !== true && groupMatches(group))
+            .slice()
+            .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0))
+          const hiddenGroups = groups.filter(group => group.hidden === true && groupMatches(group))
 
           const activeTab = tabs.find(tb => tb.id === activeTabId) || null
           const activeChatId = activeTab && activeTab.kind === 'bot' ? (activeTab.chatId || 'primary') : 'primary'
@@ -408,7 +432,7 @@
                   : activeTab.kind === 'group' ? { kind: 'group', id: activeTab.refId }
                     : { kind: 'settings', module: activeTab.module || 'soul', botId: activeTab.botId || '' }
           const selectedBot = selection && selection.kind === 'bot'
-            ? bots.find(bot => bot.id === selection.id)
+            ? stored.find(bot => bot.id === selection.id)
             : undefined
           const isSettingsView = selection && (selection.kind === 'settings' || selection.kind === 'memory')
           const activeBot = selectedBot
@@ -453,10 +477,12 @@
           const tabKeyOf = (page) => page.kind === 'settings'
             ? `settings:${page.botId || 'all'}:${page.module || 'soul'}`
             : page.kind === 'bot'
-              ? `bot:${page.refId}:${page.chatId || 'primary'}`
+              ? `bot:${page.refId}:${page.chatId || 'primary'}${page.nonce ? `:${page.nonce}` : ''}`
               : page.kind === 'terminal'
                 ? `terminal:${page.refId}:${page.nonce || ''}`  // 每次打开终端都是全新窗口/会话
-                : `${page.kind}:${page.refId}`
+                : page.kind === 'group'
+                  ? `group:${page.refId}${page.nonce ? `:${page.nonce}` : ''}`
+                  : `${page.kind}:${page.refId}`
           const openPage = (page, opts = {}) => {
             setForm(null)
             setChatViewTab('chat')
@@ -507,7 +533,7 @@
           const tabTitleOf = (tab) => {
             if (!tab) return ''
             if (tab.kind === 'bot') {
-              const b = bots.find(x => x.id === tab.refId)
+              const b = stored.find(x => x.id === tab.refId)
               const base = b ? b.name : tab.refId
               if (!tab.chatId || tab.chatId === 'primary') return base
               const chats = chatsByBot[tab.refId] || []
@@ -526,8 +552,20 @@
             }
             return t('pane.settings')
           }
-          const openBotEntry = (bot, chatId = 'primary', opts = {}) => openPage({ kind: 'bot', refId: bot.id, chatId }, opts)
-          const openGroupEntry = (group, opts = {}) => openPage({ kind: 'group', refId: group.id }, opts)
+          const openBotEntry = (bot, chatId = 'primary', opts = {}) => {
+            if (bot && bot.unread) void updateBot(bot, { unread: false }).catch(() => undefined)
+            return openPage({ kind: 'bot', refId: bot.id, chatId }, opts)
+          }
+          useEffect(() => {
+            if (didInitTabRef.current || bots.length === 0) return
+            didInitTabRef.current = true
+            const chief = bots.find(bot => bot.builtin === 'chief') || bots.find(bot => bot.pinned) || bots[0]
+            if (chief) openBotEntry(chief)
+          }, [bots])
+          const openGroupEntry = (group, opts = {}) => {
+            if (group && group.unread) void hostCommand('room.save', { roomId: group.id, draft: { unread: false } }).catch(() => undefined)
+            return openPage({ kind: 'group', refId: group.id }, opts)
+          }
           const openSettingsView = (moduleKey = 'soul', targetBotId = '') => openPage({ kind: 'settings', module: moduleKey, botId: targetBotId || (activeBot && activeBot.id) || '' })
           const createGroup = async (draft) => {
             const room = await hostCommand('room.save', { draft: {
@@ -569,25 +607,64 @@
             setSelection(null)
           }
 
+          const openBotMenu = (bot, event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            setDeleteArmed(false)
+            setGroupFly(false)
+            setMenuNote('')
+            setGroupMenu(null)
+            setBotMenu({ botId: bot.id, x: event.clientX, y: event.clientY })
+          }
+          const openGroupMenu = (group, event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            setDeleteArmed(false)
+            setGroupFly(false)
+            setMenuNote('')
+            setBotMenu(null)
+            setGroupMenu({ groupId: group.id, x: event.clientX, y: event.clientY })
+          }
+          useEffect(() => {
+            if (!botMenu && !groupMenu) return undefined
+            const close = () => { setBotMenu(null); setGroupMenu(null); setGroupFly(false); setDeleteArmed(false) }
+            const onKey = (event) => { if (event.key === 'Escape') close() }
+            window.addEventListener('click', close)
+            window.addEventListener('contextmenu', close)
+            window.addEventListener('keydown', onKey)
+            window.addEventListener('resize', close)
+            return () => {
+              window.removeEventListener('click', close)
+              window.removeEventListener('contextmenu', close)
+              window.removeEventListener('keydown', onKey)
+              window.removeEventListener('resize', close)
+            }
+          }, [botMenu, groupMenu])
           const botRow = (bot) => {
             const summary = sessionOf(list, bot)
             const active = activeBot && activeBot.id === bot.id
             const time = bot.lastTurnAt ? Date.parse(bot.lastTurnAt) : (summary && summary.updatedAt)
-            const preview = bot.lastReply || bot.role || t('card.noPreview')
+            const preview = bot.lastReply || t('card.noPreview')
             const scr = screensMap[bot.id]
             const scrState = scr && scr.healthy && scr.state !== 'STOPPED' ? scr.state : ''
+            const unread = bot.unread === true || bot.running === true
             return h('button', {
               key: bot.id, type: 'button', className: 'bm-frow', 'data-active': active,
+              'data-unread': bot.unread === true ? 'true' : undefined,
               onClick: () => openBotEntry(bot),
+              onContextMenu: (event) => openBotMenu(bot, event),
             },
-              h(BotAvatarBadge, { bot, size: 'sm' }),
+              h(BotAvatarBadge, { bot, px: 40 }),
               h('span', { className: 'bm-frow-text' },
                 h('span', { className: 'bm-frow-top' },
+                  bot.pinned ? h('span', { className: 'bm-frow-pin', 'aria-hidden': true },
+                    h('svg', { viewBox: '0 0 24 24', fill: 'none' },
+                      h('path', { d: 'M12 17v5M8 3h8l-1 7 3 3H6l3-3-1-7z', stroke: 'currentColor', strokeWidth: 1.7, strokeLinejoin: 'round' }))) : null,
                   h('span', { className: 'bm-frow-name' }, bot.name),
                   time ? h('span', { className: 'bm-frow-time' }, new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : null),
                 h('span', { className: 'bm-frow-preview' }, preview)),
               scrState ? h('span', { className: 'bm-bot-screen-dot', 'data-state': scrState, title: scrState }) : null,
-              bot.running ? h('span', { className: 'bm-srow-dot', 'data-running': true }) : null)
+              unread ? h('span', { className: 'bm-unread' }) : null)
           }
 
           const groupRow = (group) => {
@@ -596,15 +673,20 @@
             const preview = last ? `${last.name}: ${last.text}` : t('group.emptyPreview')
             return h('button', {
               key: group.id, type: 'button', className: 'bm-frow', 'data-active': active,
+              'data-unread': group.unread === true ? 'true' : undefined,
               onClick: () => openGroupEntry(group),
+              onContextMenu: (event) => openGroupMenu(group, event),
             },
-              h(GroupAvatar, { group, bots, px: 30 }),
+              h(GroupAvatar, { group, bots, px: 40 }),
               h('span', { className: 'bm-frow-text' },
                 h('span', { className: 'bm-frow-top' },
+                  group.pinned ? h('span', { className: 'bm-frow-pin', 'aria-hidden': true },
+                    h('svg', { viewBox: '0 0 24 24', fill: 'none' },
+                      h('path', { d: 'M12 17v5M8 3h8l-1 7 3 3H6l3-3-1-7z', stroke: 'currentColor', strokeWidth: 1.7, strokeLinejoin: 'round' }))) : null,
                   h('span', { className: 'bm-frow-name' }, group.name),
                   last ? h('span', { className: 'bm-frow-time' }, new Date(last.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : null),
                 h('span', { className: 'bm-frow-preview' }, preview)),
-              group.needsYou ? h('span', { className: 'bm-unread' }) : null)
+              (group.needsYou || group.unread) ? h('span', { className: 'bm-unread' }) : null)
           }
 
           const hostNotice = hostSnapshot.status === 'ready'
@@ -619,12 +701,42 @@
           const paneToggleLabel = t(paneCollapsed ? 'pane.expand' : 'pane.collapse')
           const paneCollapseButton = h('button', {
             type: 'button',
-            className: 'bm-pane-collapse',
+            className: 'bm-pane-tool bm-pane-collapse',
             title: paneToggleLabel,
             'aria-label': paneToggleLabel,
             'aria-expanded': paneCollapsed ? 'false' : 'true',
             onClick: () => setPaneCollapsed(value => !value),
-          }, h(SidebarToggleIcon, { size: 16 }))
+          }, h(SidebarToggleIcon, { size: 18 }))
+          const searchIcon = h('svg', { width: 18, height: 18, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+            h('circle', { cx: 7, cy: 7, r: 4.25, stroke: 'currentColor', strokeWidth: '1.3' }),
+            h('path', { d: 'M10.2 10.2 13.4 13.4', stroke: 'currentColor', strokeWidth: '1.3', strokeLinecap: 'round' }))
+          const plusIcon = h('svg', { width: 18, height: 18, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+            h('path', { d: 'M8 3.2v9.6M3.2 8h9.6', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round' }))
+          const gridIcon = h('svg', { width: 18, height: 18, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+            h('rect', { x: 2.4, y: 2.4, width: 4.4, height: 4.4, rx: 1, stroke: 'currentColor', strokeWidth: '1.25' }),
+            h('rect', { x: 9.2, y: 2.4, width: 4.4, height: 4.4, rx: 1, stroke: 'currentColor', strokeWidth: '1.25' }),
+            h('rect', { x: 2.4, y: 9.2, width: 4.4, height: 4.4, rx: 1, stroke: 'currentColor', strokeWidth: '1.25' }),
+            h('rect', { x: 9.2, y: 9.2, width: 4.4, height: 4.4, rx: 1, stroke: 'currentColor', strokeWidth: '1.25' }))
+          const openSearch = () => {
+            if (paneCollapsed) setPaneCollapsed(false)
+            setSearchOpen(true)
+            window.setTimeout(() => { if (searchInputRef.current) searchInputRef.current.focus() }, 0)
+          }
+          const heroBot = activeBot
+            || bots.find(bot => bot.builtin === 'chief')
+            || bots.find(bot => bot.pinned)
+            || bots[0]
+            || null
+          const paneHero = heroBot
+            ? h('button', {
+              type: 'button',
+              className: 'bm-pane-hero',
+              onClick: () => openBotEntry(heroBot),
+              onContextMenu: (event) => openBotMenu(heroBot, event),
+            },
+              h(BotAvatarBadge, { bot: heroBot, px: 68, animated: true }),
+              h('span', { className: 'bm-pane-hero-name' }, heroBot.name))
+            : null
           const paneRail = h('div', { className: 'bm-pane-rail' },
             visibleBots.length === 0
               ? h('span', { className: 'bm-pane-rail-empty' }, t('pane.empty'))
@@ -636,9 +748,10 @@
                 'aria-label': bot.name,
                 'data-active': Boolean(activeBot && activeBot.id === bot.id) || undefined,
                 onClick: () => openBotEntry(bot, 'primary', { replacePrimary: true }),
+                onContextMenu: (event) => openBotMenu(bot, event),
               },
-                h(BotAvatarBadge, { bot, px: 34 }),
-                bot.running ? h('span', { className: 'bm-pane-rail-dot' }) : null)),
+                h(BotAvatarBadge, { bot, px: 44 }),
+                (bot.running || bot.unread) ? h('span', { className: 'bm-pane-rail-dot' }) : null)),
             visibleGroups.length > 0 ? h('span', { className: 'bm-pane-rail-sep' }) : null,
             visibleGroups.map(group => h('button', {
               key: `rail-group-${group.id}`,
@@ -648,111 +761,143 @@
               'aria-label': group.name,
               'data-active': Boolean(activeGroup && activeGroup.id === group.id) || undefined,
               onClick: () => openGroupEntry(group, { replacePrimary: true }),
+              onContextMenu: (event) => openGroupMenu(group, event),
             },
-              h(GroupAvatar, { group, bots, px: 34 }),
-              group.needsYou ? h('span', { className: 'bm-pane-rail-dot' }) : null)))
+              h(GroupAvatar, { group, bots, px: 44 }),
+              (group.needsYou || group.unread) ? h('span', { className: 'bm-pane-rail-dot' }) : null)))
           const paneRailFoot = h('div', { className: 'bm-pane-rail-foot' },
             h('button', {
               type: 'button',
               className: 'bm-pane-rail-btn bm-rail-tool-btn',
-              title: t('profile.newGroup'),
-              'aria-label': t('profile.newGroup'),
-              onClick: () => setForm({ mode: 'group' }),
-            }, h('svg', { width: 17, height: 17, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': true },
-              h('circle', { cx: 7.5, cy: 7.5, r: 2.6, stroke: 'currentColor', strokeWidth: '1.45' }),
-              h('path', { d: 'M3.2 15.2c.6-2.2 2.2-3.3 4.3-3.3s3.7 1.1 4.3 3.3', stroke: 'currentColor', strokeWidth: '1.45', strokeLinecap: 'round' }),
-              h('circle', { cx: 13.8, cy: 8.2, r: 2, stroke: 'currentColor', strokeWidth: '1.35' }),
-              h('path', { d: 'M13.8 12.2c1.5.2 2.6 1.1 3.1 2.8', stroke: 'currentColor', strokeWidth: '1.35', strokeLinecap: 'round' }))),
+              title: paneToggleLabel,
+              'aria-label': paneToggleLabel,
+              onClick: () => setPaneCollapsed(false),
+            }, h(SidebarToggleIcon, { size: 18 })),
             h('button', {
               type: 'button',
               className: 'bm-pane-rail-btn bm-rail-tool-btn',
-              title: t('profile.toggleList'),
-              'aria-label': t('profile.toggleList'),
-              onClick: () => setPaneCollapsed(value => !value),
-            }, h(SidebarToggleIcon, { size: 17 })),
+              title: t('page.new'),
+              'aria-label': t('page.new'),
+              onClick: () => setForm({ mode: 'create' }),
+            }, plusIcon),
             h('button', {
               type: 'button',
               className: 'bm-pane-rail-btn bm-rail-tool-btn',
-              title: t('remote.button'),
-              'aria-label': t('remote.button'),
-              onClick: () => setRemoteOpen(true),
-            }, h(RemoteIcon, { size: 17 })),
+              title: t('pane.search'),
+              'aria-label': t('pane.search'),
+              onClick: openSearch,
+            }, searchIcon),
             h('button', {
               type: 'button',
               className: 'bm-pane-rail-btn bm-rail-tool-btn',
+              title: t('foot.back'),
+              'aria-label': t('foot.back'),
+              onClick: toHarness,
+            }, gridIcon),
+            h('button', {
+              type: 'button',
+              className: 'bm-pane-rail-btn bm-rail-avatar-tile bm-rail-harness-btn',
               'data-active': isSettingsView ? 'true' : undefined,
               title: t('pane.settings'),
               'aria-label': t('pane.settings'),
               onClick: () => openSettingsView('soul'),
-            }, h(SettingsIcon, { kind: 'gear' })),
-            h('button', {
-              type: 'button',
-              className: 'bm-pane-rail-btn bm-rail-tool-btn bm-rail-harness-btn',
-              title: t('foot.back'),
-              'aria-label': t('foot.back'),
-              onClick: toHarness,
-            }, h(PanelIcon, { size: 17 })))
-          const brandHeader = h('div', { className: 'bm-ds-brand' },
-            h('span', { className: 'bm-ds-brand-name' },
-              h('span', { className: 'bm-ds-brand-word' }, 'quay'),
-              h('span', { className: 'bm-ds-brand-tag' }, 'BOT')))
+            }, heroBot ? h(BotAvatarBadge, { bot: heroBot, px: 36 }) : h(SettingsIcon, { kind: 'gear' })))
           const pane = h('aside', {
             className: 'bm-pane',
             'data-collapsed': paneCollapsed ? 'true' : undefined,
             style: paneCollapsed ? undefined : { width: `${Math.round(paneWidth)}px`, transition: 'none' },
           },
-            paneCollapsed ? null : brandHeader,
             paneCollapsed
-              ? h('div', { className: 'bm-pane-head bm-pane-head-rail' },
-                h('button', {
-                  type: 'button',
-                  className: 'bm-pane-rail-btn bm-rail-plus-btn',
-                  title: t('page.new'),
-                  'aria-label': t('page.new'),
-                  onClick: () => setForm({ mode: 'create' }),
-                }, h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true },
-                  h('path', { d: 'M12 5v14M5 12h14', stroke: 'currentColor', strokeWidth: 1.9, strokeLinecap: 'round' }))))
-              : h('div', { className: 'bm-pane-head' },
-                h('span', { className: 'bm-pane-title' }, h(PanelIcon, { size: 16 }), t('pane.title')),
-                h('div', { className: 'bm-pane-actions' }, paneCollapseButton)),
+              ? h('div', { className: 'bm-pane-head bm-pane-head-rail' }, paneCollapseButton)
+              : h('div', { className: 'bm-pane-toolbar' },
+                paneCollapseButton,
+                h('div', { className: 'bm-pane-toolbar-end' },
+                  h('button', {
+                    type: 'button',
+                    className: 'bm-pane-tool',
+                    title: t('pane.search'),
+                    'aria-label': t('pane.search'),
+                    'aria-pressed': searchOpen ? 'true' : 'false',
+                    onClick: () => {
+                      setSearchOpen(value => {
+                        const next = !value
+                        if (next) window.setTimeout(() => { if (searchInputRef.current) searchInputRef.current.focus() }, 0)
+                        else setQuery('')
+                        return next
+                      })
+                    },
+                  }, searchIcon),
+                  h('button', {
+                    type: 'button',
+                    className: 'bm-pane-tool',
+                    title: t('page.new'),
+                    'aria-label': t('page.new'),
+                    onClick: () => setForm({ mode: 'create' }),
+                  }, plusIcon))),
             paneCollapsed
               ? paneRail
               : h(React.Fragment, null,
-                h('button', {
-                  type: 'button',
-                  className: 'bm-new-bot-btn',
-                  onClick: () => setForm({ mode: 'create' }),
-                }, h(PlusCircleIcon, { size: 15 }), t('page.new')),
-                h('input', {
-                  className: 'bm-search', value: query, placeholder: t('pane.search'),
-                  onChange: event => setQuery(event.target.value),
-                }),
+                paneHero,
+                searchOpen
+                  ? h('input', {
+                    ref: searchInputRef,
+                    className: 'bm-search',
+                    value: query,
+                    placeholder: t('pane.search'),
+                    onChange: event => setQuery(event.target.value),
+                  })
+                  : null,
                 h('div', { className: 'bm-groups' },
-                  h('div', { className: 'bm-section' },
-                    h('span', null, t('pane.general'))),
-                  visibleBots.length === 0
+                  visibleBots.length === 0 && hiddenBots.length === 0
                     ? h('p', { className: 'bm-muted bm-pane-empty' }, t('pane.empty'))
-                    : h('div', { className: 'bm-bot-group' }, visibleBots.map(botRow)),
-                  h('div', { className: 'bm-section' },
-                    h('span', null, t('pane.groups')),
-                    h('button', { className: 'bm-section-add', onClick: () => setForm({ mode: 'group' }) }, t('pane.newGroup'))),
-                  visibleGroups.length === 0
-                    ? h('p', { className: 'bm-muted bm-pane-empty' }, t('group.none'))
-                    : visibleGroups.map(groupRow))),
+                    : h('div', { className: 'bm-bot-group' },
+                      (sections.length > 1 ? sections : [{ id: 'general' }]).map((section) => {
+                        const rows = visibleBots.filter(bot => (bot.sectionId || 'general') === section.id)
+                        if (sections.length > 1 && rows.length === 0) return null
+                        const label = activeLang === 'zh' ? (section.nameZh || section.name) : (section.name || section.nameZh)
+                        return h(React.Fragment, { key: section.id },
+                          sections.length > 1 ? h('div', { className: 'bm-section' }, label || t('pane.general')) : null,
+                          rows.map(botRow))
+                      }),
+                      hiddenBots.length > 0
+                        ? h(React.Fragment, null,
+                          h('div', { className: 'bm-section' }, t('pane.hidden')),
+                          hiddenBots
+                            .filter(bot => q === '' || `${bot.name} ${bot.role || ''}`.toLowerCase().includes(q))
+                            .map(botRow),
+                          hiddenGroups.map(groupRow))
+                        : (hiddenGroups.length > 0
+                          ? h(React.Fragment, null,
+                            h('div', { className: 'bm-section' }, t('pane.hidden')),
+                            hiddenGroups.map(groupRow))
+                          : null)),
+                  visibleGroups.length > 0
+                    ? h(React.Fragment, null,
+                      h('div', { className: 'bm-section' },
+                        h('span', null, t('pane.groups')),
+                        h('button', { className: 'bm-section-add', onClick: () => setForm({ mode: 'group' }) }, t('pane.newGroup'))),
+                      visibleGroups.map(groupRow))
+                    : h('div', { className: 'bm-section' },
+                      h('span', null, t('pane.groups')),
+                      h('button', { className: 'bm-section-add', onClick: () => setForm({ mode: 'group' }) }, t('pane.newGroup'))))),
             paneCollapsed
               ? paneRailFoot
               : h('div', { className: 'bm-pane-foot' },
                 h('button', {
                   type: 'button',
-                  className: 'bm-pane-foot-btn',
+                  className: 'bm-pane-foot-user',
                   'data-active': isSettingsView ? 'true' : undefined,
                   onClick: () => openSettingsView('soul'),
-                }, h(SettingsIcon, { kind: 'gear' }), t('pane.settings')),
+                },
+                  heroBot ? h(BotAvatarBadge, { bot: heroBot, px: 36 }) : h(SettingsIcon, { kind: 'gear' }),
+                  h('span', { className: 'bm-pane-foot-user-name' }, heroBot ? heroBot.name : t('pane.settings'))),
                 h('button', {
                   type: 'button',
-                  className: 'bm-pane-foot-btn',
+                  className: 'bm-pane-tool bm-pane-foot-grid',
+                  title: t('foot.back'),
+                  'aria-label': t('foot.back'),
                   onClick: toHarness,
-                }, t('foot.back'))))
+                }, gridIcon)))
 
           const newChat = async (bot) => {
             if (chatBusy) return
@@ -948,6 +1093,7 @@
                 models,
                 memory: memoryHub,
                 mcp: mcpInfo,
+                connectors: connectorsInfo,
                 webhooks: webhooksList,
                 notificationLogs,
                 settings: appSettings,
@@ -1034,6 +1180,157 @@
                     }))
 
           const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || Boolean(terminalTab) || activeGroup || Boolean(activeBot) || !activeTab)
+          const menuBot = botMenu ? stored.find(bot => bot.id === botMenu.botId) : null
+          const menuIcon = (d) => h('svg', { viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true },
+            h('path', { d, stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+          const menuItem = (key, label, icon, onPick, extra) => h('button', {
+            key,
+            type: 'button',
+            className: 'bm-ctx-item',
+            role: 'menuitem',
+            ...(extra || {}),
+            onClick: (event) => { event.stopPropagation(); onPick() },
+          }, icon, h('span', null, label))
+          const closeBotMenu = () => { setBotMenu(null); setGroupFly(false); setDeleteArmed(false); setSectionDraft('') }
+          const botMenuNode = menuBot ? (() => {
+            const width = 208
+            const left = Math.max(8, Math.min(botMenu.x, (window.innerWidth || 800) - width - 8))
+            const top = Math.max(8, Math.min(botMenu.y, (window.innerHeight || 600) - 300))
+            const flyLeft = left + width + 168 > (window.innerWidth || 800)
+            const conversationId = menuBot.sessionId || menuBot.id
+            const moveTo = (sectionId) => { void updateBot(menuBot, { sectionId }).then(closeBotMenu).catch(error => setMenuNote(String(error && error.message || error))) }
+            const createSection = () => {
+              const name = sectionDraft.trim()
+              if (name === '') return
+              void hostCommand('section.save', { name, nameZh: name })
+                .then(section => updateBot(menuBot, { sectionId: section.id }))
+                .then(closeBotMenu)
+                .catch(error => setMenuNote(String(error && error.message || error)))
+            }
+            return h('div', {
+              className: 'bm-ctx',
+              role: 'menu',
+              'aria-label': t('pane.menu'),
+              style: { left: `${left}px`, top: `${top}px` },
+              onClick: (event) => event.stopPropagation(),
+              onContextMenu: (event) => { event.preventDefault(); event.stopPropagation() },
+            },
+              menuItem('pin', t(menuBot.pinned || menuBot.builtin === 'chief' ? 'pane.unpin' : 'pane.pin'),
+                menuIcon('M12 17v5M8 3h8l-1 7 3 3H6l3-3-1-7z'),
+                () => {
+                  if (menuBot.builtin === 'chief') { closeBotMenu(); return }
+                  void updateBot(menuBot, { pinned: !menuBot.pinned }).then(closeBotMenu).catch(error => setMenuNote(String(error && error.message || error)))
+                }),
+              h('div', {
+                className: 'bm-ctx-wrap',
+                onMouseEnter: () => setGroupFly(true),
+              },
+                menuItem('group', t('pane.moveGroup'), menuIcon('M3 7h6l2 2h10v10H3V7zM16 12v4M14 14h4'), () => setGroupFly(true), { 'data-open': groupFly ? 'true' : undefined }),
+                groupFly ? h('div', { className: 'bm-ctx bm-ctx-fly', 'data-side': flyLeft ? 'left' : undefined },
+                  menuItem('sec-general', t('pane.general'), null, () => moveTo('general')),
+                  sections.filter(section => section.id !== 'general').map(section => menuItem(
+                    `sec-${section.id}`,
+                    activeLang === 'zh' ? (section.nameZh || section.name) : (section.name || section.nameZh),
+                    null,
+                    () => moveTo(section.id),
+                  )),
+                  h('div', { className: 'bm-ctx-sep' }),
+                  h('input', {
+                    className: 'bm-ctx-name',
+                    value: sectionDraft,
+                    placeholder: t('pane.sectionName'),
+                    'aria-label': t('pane.sectionName'),
+                    onClick: (event) => event.stopPropagation(),
+                    onChange: (event) => setSectionDraft(event.target.value),
+                    onKeyDown: (event) => { if (event.key === 'Enter') { event.preventDefault(); createSection() } },
+                  }),
+                  menuItem('sec-new', t('pane.newSection'), null, createSection),
+                ) : null),
+              menuItem('unread', t(menuBot.unread ? 'pane.markRead' : 'pane.markUnread'),
+                menuIcon('M6 9a6 6 0 1 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9M10 21h4'),
+                () => { void updateBot(menuBot, { unread: !menuBot.unread }).then(closeBotMenu).catch(error => setMenuNote(String(error && error.message || error))) }),
+              menuItem('window', t('pane.newWindow'), menuIcon('M8 8h11v11H8zM5 16V5h11'),
+                () => {
+                  if (menuBot.unread) void updateBot(menuBot, { unread: false }).catch(() => undefined)
+                  openPage({ kind: 'bot', refId: menuBot.id, chatId: 'primary', nonce: `${Date.now()}` })
+                  closeBotMenu()
+                }),
+              h('div', { className: 'bm-ctx-sep' }),
+              menuItem('copy', t('pane.copyId'), menuIcon('M8 8h11v11H8zM5 16V5h11'),
+                () => {
+                  const done = () => { setMenuNote(t('pane.copiedId')); window.setTimeout(closeBotMenu, 700) }
+                  if (navigator.clipboard && navigator.clipboard.writeText) void navigator.clipboard.writeText(conversationId).then(done).catch(() => setMenuNote(t('remote.copyFailed')))
+                  else setMenuNote(t('remote.copyFailed'))
+                }),
+              h('div', { className: 'bm-ctx-sep' }),
+              menuItem('hide', t(menuBot.hidden ? 'pane.unhide' : 'pane.hide'),
+                menuIcon('M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM4 4l16 16'),
+                () => { void updateBot(menuBot, { hidden: !menuBot.hidden }).then(closeBotMenu).catch(error => setMenuNote(String(error && error.message || error))) }),
+              menuItem('delete', deleteArmed ? t('pane.deleteConfirm') : t('card.delete'),
+                menuIcon('M5 7h14M10 7V5h4v2M8 7l1 12h6l1-12'),
+                () => {
+                  if (!deleteArmed) { setDeleteArmed(true); return }
+                  void deleteBot(menuBot).then(() => {
+                    if (activeTab && activeTab.kind === 'bot' && activeTab.refId === menuBot.id) setSelection(null)
+                    closeBotMenu()
+                  }).catch(error => setMenuNote(String(error && error.message || error)))
+                },
+                { 'data-danger': 'true' }),
+              menuNote ? h('div', { className: 'bm-ctx-note' }, menuNote) : null)
+          })() : null
+          const menuGroup = groupMenu ? groups.find(group => group.id === groupMenu.groupId) : null
+          const closeGroupMenu = () => { setGroupMenu(null); setDeleteArmed(false) }
+          const saveGroupFlags = (draft) => hostCommand('room.save', { roomId: menuGroup.id, draft })
+          const groupMenuNode = menuGroup ? (() => {
+            const width = 208
+            const left = Math.max(8, Math.min(groupMenu.x, (window.innerWidth || 800) - width - 8))
+            const top = Math.max(8, Math.min(groupMenu.y, (window.innerHeight || 600) - 280))
+            return h('div', {
+              className: 'bm-ctx',
+              role: 'menu',
+              'aria-label': t('pane.groupMenu'),
+              style: { left: `${left}px`, top: `${top}px` },
+              onClick: (event) => event.stopPropagation(),
+              onContextMenu: (event) => { event.preventDefault(); event.stopPropagation() },
+            },
+              menuItem('pin', t(menuGroup.pinned ? 'pane.unpin' : 'pane.pin'),
+                menuIcon('M12 17v5M8 3h8l-1 7 3 3H6l3-3-1-7z'),
+                () => { void saveGroupFlags({ pinned: !menuGroup.pinned }).then(closeGroupMenu).catch(error => setMenuNote(String(error && error.message || error))) }),
+              menuItem('settings', t('pane.groupSettings'),
+                menuIcon('M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM4 12h2M18 12h2M12 4v2M12 18v2'),
+                () => { setForm({ mode: 'groupEdit', group: menuGroup }); closeGroupMenu() }),
+              menuItem('unread', t(menuGroup.unread ? 'pane.markRead' : 'pane.markUnread'),
+                menuIcon('M6 9a6 6 0 1 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9M10 21h4'),
+                () => { void saveGroupFlags({ unread: !menuGroup.unread }).then(closeGroupMenu).catch(error => setMenuNote(String(error && error.message || error))) }),
+              menuItem('window', t('pane.newWindow'), menuIcon('M8 8h11v11H8zM5 16V5h11'),
+                () => {
+                  if (menuGroup.unread) void saveGroupFlags({ unread: false }).catch(() => undefined)
+                  openPage({ kind: 'group', refId: menuGroup.id, nonce: `${Date.now()}` })
+                  closeGroupMenu()
+                }),
+              h('div', { className: 'bm-ctx-sep' }),
+              menuItem('copy', t('pane.copyId'), menuIcon('M8 8h11v11H8zM5 16V5h11'),
+                () => {
+                  const done = () => { setMenuNote(t('pane.copiedId')); window.setTimeout(closeGroupMenu, 700) }
+                  if (navigator.clipboard && navigator.clipboard.writeText) void navigator.clipboard.writeText(menuGroup.id).then(done).catch(() => setMenuNote(t('remote.copyFailed')))
+                  else setMenuNote(t('remote.copyFailed'))
+                }),
+              h('div', { className: 'bm-ctx-sep' }),
+              menuItem('hide', t(menuGroup.hidden ? 'pane.unhide' : 'pane.hide'),
+                menuIcon('M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM4 4l16 16'),
+                () => { void saveGroupFlags({ hidden: !menuGroup.hidden }).then(closeGroupMenu).catch(error => setMenuNote(String(error && error.message || error))) }),
+              menuItem('delete', deleteArmed ? t('pane.groupDeleteConfirm') : t('group.delete'),
+                menuIcon('M5 7h14M10 7V5h4v2M8 7l1 12h6l1-12'),
+                () => {
+                  if (!deleteArmed) { setDeleteArmed(true); return }
+                  void hostCommand('room.delete', { roomId: menuGroup.id }).then(() => {
+                    if (activeTab && activeTab.kind === 'group' && activeTab.refId === menuGroup.id) setSelection(null)
+                    closeGroupMenu()
+                  }).catch(error => setMenuNote(String(error && error.message || error)))
+                },
+                { 'data-danger': 'true' }),
+              menuNote ? h('div', { className: 'bm-ctx-note' }, menuNote) : null)
+          })() : null
           return h('div', { className: 'bm-page bm-page-split', 'data-bm-theme': bmTheme },
             h('style', null, CSS + DS_THEME_CSS),
             pane,
@@ -1049,6 +1346,8 @@
               style: fullBleedRight ? { padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' } : undefined,
             }, tabBar, hostNotice, terminalViews, detail),
             remoteOpen ? h(RemoteDialog, { onClose: () => setRemoteOpen(false) }) : null,
+            botMenuNode,
+            groupMenuNode,
             h(ScreenTakeoverModal, {
               modal: takeoverModal,
               screen: takeoverModal ? (screensMap[takeoverModal.botId] || null) : null,

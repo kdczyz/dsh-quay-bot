@@ -65,6 +65,7 @@ try {
     const names = new Set(initial.map(s => s.name))
     for (const reqSkill of [
       'browser-desktop-automation',
+      'cua-driver',
       'bot-team-control',
       'team-collaboration',
       'room-completion',

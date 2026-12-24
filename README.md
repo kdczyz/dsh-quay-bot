@@ -96,6 +96,13 @@ Quay Bot 就是把这四件事**逐项落到 DeepSeek Harness 的真能力上**�
 - **人类抢占有礼有节**：控制台一键接管或任意键鼠事件即切 `HUMAN_TAKEOVER`，Agent 键鼠返回 **423 Locked**（默认连截图一起拒）；`screen_request_help` 进入 `NEED_HUMAN` 并推送告警，`wait_human_release` 阻塞等交还。
 - **桌面壳自铺**：xfwm4 / openbox + picom 合成 + pcmanfm 壁纸 + 双 tint2（顶栏 + 圆角半透明 dock）+ 自研图标层（python-xlib + PIL 单窗口合成，双击直接执行、不走 `.desktop` 信任机制）。
 
+### Host Computer Use（trycua/cua）
+
+- **每个 Bot 内置**：启动时自动把 `cua-driver` 注册进 `$DSH_HOME/botmode/mcp.json`，所有 Bot 都能调用 `mcp__cua-driver__apps` / `computer` / `browser` / `get_guide`。
+- **窗口级操控**：先 `apps.select` 锁定一个窗口。目标窗口会被霓虹框圈住，代理指针限制在该窗口内；点击/输入走窗口后台通道，前面挡住的窗口不会抢走操作。
+- **Skill**：内置 `cua-driver`，教 Bot 区分三条路——普通网页走 `agent-browser`，本 Bot 隔离虚拟屏走 `screen_*`，宿主机真实桌面原生应用走 CUA。
+- **驱动**：优先复用本机已安装的 `cua-driver`；缺失时后台按官方安装脚本装到 `$DSH_HOME/botmode/cua/bin`。macOS 仍需用户给 CuaDriver 打开「辅助功能」和「屏幕录制」。可在设置 → MCP 里禁用该服务器。
+
 ![BotScreen：两张独立虚拟屏，各自 1280×720](./docs/images/desktops.png)
 
 ### Remote 远程入口

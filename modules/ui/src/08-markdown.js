@@ -120,9 +120,12 @@
               if (!data.source || data.source.kind !== 'user') continue
               const parts = Array.isArray(data.content) ? data.content : []
               const images = parts.filter(part => part && part.type === 'image').length
-              const text = stripInjectedContext(blocksText(parts.filter(part => !part || part.type !== 'image')))
+              const files = parts.filter(part => part && part.type === 'file')
+                .map(part => String((part.attachment && part.attachment.name) || part.name || '').trim())
+                .filter(name => name !== '')
+              const text = stripInjectedContext(blocksText(parts.filter(part => !part || (part.type !== 'image' && part.type !== 'file'))))
               const stamp = typeof event.time === 'number' ? event.time : (event.time ? Date.parse(event.time) || 0 : 0)
-              if (text !== '' || images > 0) turns.push({ kind: 'user', key: `u${event.seq}`, text, images, time: stamp })
+              if (text !== '' || images > 0 || files.length > 0) turns.push({ kind: 'user', key: `u${event.seq}`, text, images, files, time: stamp })
             } else if (event.type === 'assistant/message') {
               resetLive()
               const blocks = normalizeAssistantBlocks((data.message || {}).content)
@@ -1255,12 +1258,110 @@
               : null)
         }
 
+        function traceBucket(name) {
+          const key = TOOL_TITLE_KEYS[String(name || '').toLowerCase()] || 'generic'
+          if (key === 'read' || key === 'readImage' || key === 'glob' || key === 'write' || key === 'edit') return 'file'
+          if (key === 'grep' || key === 'webSearch' || key === 'webFetch') return 'search'
+          if (key === 'bash') return 'command'
+          return 'tool'
+        }
+
+        function traceSummary(t, blocks, running) {
+          const counts = { file: 0, search: 0, command: 0, tool: 0 }
+          for (const block of blocks) counts[traceBucket((block.call && block.call.name) || block.name)] += 1
+          const parts = []
+          const fileKey = running ? 'chat.traceFilesLive' : 'chat.traceFiles'
+          const searchKey = running ? 'chat.traceSearchesLive' : 'chat.traceSearches'
+          const commandKey = running ? 'chat.traceCommandsLive' : 'chat.traceCommands'
+          const toolKey = running ? 'chat.traceToolsLive' : 'chat.traceTools'
+          if (counts.file > 0) parts.push(t(fileKey).replace('{n}', String(counts.file)))
+          if (counts.search > 0) parts.push(t(searchKey).replace('{n}', String(counts.search)))
+          if (counts.command > 0) parts.push(t(commandKey).replace('{n}', String(counts.command)))
+          if (counts.tool > 0) parts.push(t(toolKey).replace('{n}', String(counts.tool)))
+          const detail = parts.join(t('chat.traceJoin'))
+          return running ? t('chat.traceExploring').replace('{detail}', detail) : detail
+        }
+
+        function ToolTrace(props) {
+          const t = useT()
+          const [open, setOpen] = useState(false)
+          const steps = props.steps || []
+          const blocks = steps.filter(block => block.kind === 'tool')
+          const runningCall = blocks.map(block => block.call || {}).find(call => call.status === 'running' || call.status === 'preparing')
+          const running = Boolean(runningCall) || props.streaming === true
+          const lastTool = blocks.length > 0 ? (blocks[blocks.length - 1].call || blocks[blocks.length - 1]) : null
+          const currentCall = runningCall || (props.streaming === true ? lastTool : null)
+          const current = currentCall ? (toolSummary(currentCall) || toolTitle(t, currentCall.name)) : ''
+          return h('div', { className: 'bm-trace', 'data-open': open ? 'true' : undefined },
+            h('button', {
+              type: 'button',
+              className: 'bm-trace-toggle',
+              'aria-expanded': open ? 'true' : 'false',
+              onClick: () => setOpen(value => !value),
+            }, traceSummary(t, blocks, running)),
+            !open && running && current !== ''
+              ? h('div', { className: 'bm-trace-run' }, t('chat.traceRunning').replace('{detail}', current))
+              : null,
+            open
+              ? h('div', { className: 'bm-trace-list' }, steps.map((block, index) => block.kind === 'reasoning'
+                ? h(ReasoningRow, { key: `r${index}`, text: block.text, running: false })
+                : h(ToolCallRow, {
+                  key: (block.call && block.call.callId) || `t${index}`,
+                  call: block.call,
+                  name: block.name,
+                })))
+              : null)
+        }
+
+        function AssistantReply(props) {
+          const turns = props.turns || []
+          const blocks = []
+          let streaming = false
+          for (const turn of turns) {
+            if (turn && turn.streaming === true) streaming = true
+            for (const block of (turn && turn.blocks) || []) blocks.push(block)
+          }
+          const nodes = []
+          let trajectory = []
+          const flush = (atEnd) => {
+            if (trajectory.length === 0) return
+            const hasTool = trajectory.some(block => block.kind === 'tool')
+            const start = nodes.length
+            if (!hasTool) {
+              trajectory.forEach((block, index) => {
+                nodes.push(h(ReasoningRow, {
+                  key: `r${start}-${index}`,
+                  text: block.text,
+                  running: streaming && atEnd && index === trajectory.length - 1,
+                }))
+              })
+            } else {
+              nodes.push(h(ToolTrace, {
+                key: `g${start}`,
+                steps: trajectory,
+                streaming: streaming && atEnd,
+              }))
+            }
+            trajectory = []
+          }
+          for (let index = 0; index < blocks.length; index += 1) {
+            const block = blocks[index]
+            if (block.kind === 'text') {
+              flush(false)
+              nodes.push(h(AssistantBubbleText, {
+                key: `x${index}`,
+                text: block.text,
+                streaming,
+              }))
+              continue
+            }
+            trajectory.push(block)
+          }
+          flush(true)
+          return h('div', { className: 'bm-turn', 'data-streaming': streaming ? 'true' : undefined }, nodes)
+        }
+
         function AssistantTurn(props) {
-          return h('div', { className: 'bm-turn', 'data-streaming': props.turn.streaming === true ? 'true' : undefined },
-            props.turn.blocks.map((block, index) => block.kind === 'reasoning'
-              ? h(ReasoningRow, { key: `r${index}`, text: block.text, running: props.turn.streaming === true && index === props.turn.blocks.length - 1 })
-              : block.kind === 'tool'
-                ? h(ToolCallRow, { key: `t${index}`, call: block.call, name: block.name })
-                : h(AssistantBubbleText, { key: `x${index}`, text: block.text, streaming: props.turn.streaming === true })))
+          return h(AssistantReply, { turns: [props.turn], bot: props.bot })
         }
 

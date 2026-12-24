@@ -168,6 +168,10 @@ class MediaFoundationEncoder final : public IVideoEncoder {
       bp.vt = VT_UI4;
       bp.ulVal = 0;
       capi->SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &bp);
+      VARIANT gop{};
+      gop.vt = VT_UI4;
+      gop.ulVal = static_cast<UINT32>(std::max(1, fps_));
+      capi->SetValue(&CODECAPI_AVEncMPVGOPSize, &gop);
       capi->Release();
     }
 
@@ -336,7 +340,16 @@ class MediaFoundationEncoder final : public IVideoEncoder {
     return true;
   }
 
-  void reconfigureBitrate(int /*bitrateKbps*/) override {}
+  void reconfigureBitrate(int bitrateKbps) override {
+    if (!mft_) return;
+    ICodecAPI* capi = nullptr;
+    if (FAILED(mft_->QueryInterface(IID_ICodecAPI, reinterpret_cast<void**>(&capi))) || !capi) return;
+    VARIANT v{};
+    v.vt = VT_UI4;
+    v.ulVal = static_cast<UINT32>(std::max(300, bitrateKbps) * 1000);
+    capi->SetValue(&CODECAPI_AVEncCommonMeanBitRate, &v);
+    capi->Release();
+  }
   bool isHardware() const override { return hw_; }
   std::string profileName() const override { return profile_; }
 

@@ -510,6 +510,7 @@ export async function discoverBotSkills(store, bot, options = {}) {
       if (root.source === 'botmode-builtin') {
         if (!isAndroidMobile && item.name === 'android-browser-automation') continue
         if (isAndroidMobile && item.name === 'browser-desktop-automation') continue
+        if (isAndroidMobile && item.name === 'cua-driver') continue
       }
       if (!seen.has(item.name)) {
         const enabled = !disabledSet.has(item.name)

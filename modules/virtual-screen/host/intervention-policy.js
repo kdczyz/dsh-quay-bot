@@ -230,9 +230,44 @@ const ALL_SCREEN_TOOLS = new Set([
   'screen_request_help',
 ])
 
-const BROWSER_SHELL_CMD_RE = /(?:^|[\s;&|`($])(?:agent-browser|playwright|puppeteer|google-chrome(?:-stable)?|chromium(?:-browser)?|firefox(?:-esr)?|msedge|safari|webkit|selenium|webdriver|xdotool|wmctrl|xclip|xsel|xte|ydotool|DISPLAY=:\d+)\b/i
-const BROWSER_SHELL_INTERACT_RE = /\b(?:agent-browser|playwright|puppeteer|selenium|xdotool)\b/i
+const BROWSER_SHELL_CMD_RE = /(?:^|[\s;&|`($])(?:agent-browser|playwright|puppeteer|google-chrome(?:-stable)?|chromium(?:-browser)?|firefox(?:-esr)?|msedge|safari|webkit|selenium|webdriver|xdotool|wmctrl|xclip|xsel|xte|ydotool|cua-driver|DISPLAY=:\d+)\b/i
+const BROWSER_SHELL_INTERACT_RE = /\b(?:agent-browser|playwright|puppeteer|selenium|xdotool|cua-driver)\b/i
 const BROWSER_TOOL_NAME_RE = /(?:^|_)(?:browser|playwright|puppeteer|selenium|chrome|chromium|firefox|webdriver|cdp)(?:$|_)/i
+const CUA_TOOL_NAME_RE = /^mcp__cua-driver(?:-mcp)?__/i
+const CUA_OBSERVE_TOOLS = new Set([
+  'apps',
+  'get_guide',
+  'list_apps',
+  'list_windows',
+  'get_window_state',
+  'get_desktop_state',
+  'check_permissions',
+  'describe',
+])
+
+const cuaLeafTool = (toolName) => {
+  const parts = String(toolName ?? '').trim().toLowerCase().split('__')
+  return parts[parts.length - 1] || ''
+}
+
+export function isCuaComputerUseToolCall(toolName) {
+  return CUA_TOOL_NAME_RE.test(String(toolName ?? '').trim())
+}
+
+const isCuaObservationToolCall = (toolName, args) => {
+  if (!isCuaComputerUseToolCall(toolName)) return false
+  const leaf = cuaLeafTool(toolName)
+  if (CUA_OBSERVE_TOOLS.has(leaf)) return true
+  if (leaf === 'computer') {
+    const actions = args && typeof args === 'object' ? args.actions : undefined
+    return !Array.isArray(actions) || actions.length === 0
+  }
+  if (leaf === 'browser') {
+    if (!args || typeof args !== 'object') return true
+    return !args.steps && !args.click && !args.type && !args.action
+  }
+  return false
+}
 
 export function normalizeTaskSource(source) {
   const raw = String(source ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_')
@@ -491,6 +526,7 @@ export function isBrowserOrScreenToolCall(toolName, args) {
   const name = String(toolName ?? '').trim().toLowerCase()
   if (name === '') return false
   if (ALL_SCREEN_TOOLS.has(name) || name === 'vault_fill') return true
+  if (isCuaComputerUseToolCall(name)) return true
   if (BROWSER_TOOL_NAME_RE.test(name)) return true
   if (name === 'bash' || name === 'shell' || name === 'exec' || name === 'run_command') {
     const cmd = extractShellCommandText(args)
@@ -507,6 +543,7 @@ export function isBrowserOrScreenToolCall(toolName, args) {
 export function isSelfSolveAttemptToolCall(toolName, args) {
   const name = String(toolName ?? '').trim().toLowerCase()
   if (SCREEN_MUTATING_TOOLS.has(name)) return true
+  if (isCuaComputerUseToolCall(name)) return !isCuaObservationToolCall(name, args)
   if (BROWSER_TOOL_NAME_RE.test(name) && !name.includes('screenshot') && !name.includes('status')) return true
   if (name === 'bash' || name === 'shell' || name === 'exec' || name === 'run_command') {
     const cmd = extractShellCommandText(args)

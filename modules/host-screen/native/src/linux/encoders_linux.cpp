@@ -82,7 +82,7 @@ class VaapiEncoder final : public IVideoEncoder {
     ctx_->framerate = AVRational{fps_, 1};
     ctx_->pix_fmt = AV_PIX_FMT_VAAPI;
     ctx_->bit_rate = static_cast<int64_t>(bitrateKbps) * 1000LL;
-    ctx_->gop_size = fps_ * 4;
+    ctx_->gop_size = std::max(1, fps_);
     ctx_->max_b_frames = 0;
 
     AVBufferRef* framesRef = av_hwframe_ctx_alloc(hwDevCtx_);
@@ -239,7 +239,7 @@ class X264SwEncoder final : public IVideoEncoder {
     param_.i_height = h_;
     param_.i_fps_num = static_cast<uint32_t>(std::max(1, fps));
     param_.i_fps_den = 1;
-    param_.i_keyint_max = std::max(30, fps * 4);
+    param_.i_keyint_max = std::max(1, fps);
     param_.i_bframe = 0;
     param_.i_threads = 4;
     param_.b_sliced_threads = 1;
@@ -249,7 +249,7 @@ class X264SwEncoder final : public IVideoEncoder {
     param_.rc.i_rc_method = X264_RC_ABR;
     param_.rc.i_bitrate = std::max(300, bitrateKbps);
     param_.rc.i_vbv_max_bitrate = std::max(400, bitrateKbps * 3 / 2);
-    param_.rc.i_vbv_buffer_size = std::max(400, bitrateKbps);
+    param_.rc.i_vbv_buffer_size = std::max(200, bitrateKbps / 4);
     param_.rc.i_qp_min = 20;
     x264_param_apply_profile(&param_, "baseline");
 
@@ -307,7 +307,7 @@ class X264SwEncoder final : public IVideoEncoder {
     if (!enc_) return;
     param_.rc.i_bitrate = std::max(300, bitrateKbps);
     param_.rc.i_vbv_max_bitrate = std::max(400, bitrateKbps * 3 / 2);
-    param_.rc.i_vbv_buffer_size = std::max(400, bitrateKbps);
+    param_.rc.i_vbv_buffer_size = std::max(200, bitrateKbps / 4);
     x264_encoder_reconfig(enc_, &param_);
   }
 
@@ -350,13 +350,13 @@ class X265SwEncoder final : public IVideoEncoder {
     param_->internalCsp = X265_CSP_I420;
     param_->bRepeatHeaders = 1;
     param_->bAnnexB = 1;
-    param_->keyframeMax = std::max(30, fps * 4);
+    param_->keyframeMax = std::max(1, fps);
     param_->bframes = 0;
     param_->logLevel = X265_LOG_NONE;
     param_->rc.rateControlMode = X265_RC_ABR;
     param_->rc.bitrate = std::max(300, bitrateKbps);
     param_->rc.vbvMaxBitrate = std::max(400, bitrateKbps * 3 / 2);
-    param_->rc.vbvBufferSize = std::max(400, bitrateKbps);
+    param_->rc.vbvBufferSize = std::max(200, bitrateKbps / 4);
 
     enc_ = x265_encoder_open(param_);
     if (!enc_) {
@@ -412,7 +412,7 @@ class X265SwEncoder final : public IVideoEncoder {
     if (!enc_ || !param_) return;
     param_->rc.bitrate = std::max(300, bitrateKbps);
     param_->rc.vbvMaxBitrate = std::max(400, bitrateKbps * 3 / 2);
-    param_->rc.vbvBufferSize = std::max(400, bitrateKbps);
+    param_->rc.vbvBufferSize = std::max(200, bitrateKbps / 4);
     x265_encoder_reconfig(enc_, param_);
   }
 
@@ -456,7 +456,7 @@ class VpxSwEncoder final : public IVideoEncoder {
     cfg_.g_lag_in_frames = 0;
     cfg_.g_error_resilient = VPX_ERROR_RESILIENT_DEFAULT;
     cfg_.kf_mode = VPX_KF_AUTO;
-    cfg_.kf_max_dist = static_cast<unsigned int>(std::max(30, fps * 4));
+    cfg_.kf_max_dist = static_cast<unsigned int>(std::max(1, fps));
     cfg_.g_threads = 4;
 
     if (vpx_codec_enc_init(&ctx_, iface, &cfg_, 0) != VPX_CODEC_OK) {

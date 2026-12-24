@@ -186,6 +186,86 @@ export class Dispatcher {
     return nextTurn + nextStep
   }
 
+  #chatIdForKey(botId, key) {
+    if (key === `bot:${botId}`) return ''
+    const prefix = `chat:${botId}:`
+    if (typeof key === 'string' && key.startsWith(prefix)) return key.slice(prefix.length)
+    return null
+  }
+
+  #messageText(message) {
+    const parts = Array.isArray(message?.content) ? message.content : []
+    const text = parts
+      .filter(part => part && part.type === 'text' && typeof part.text === 'string')
+      .map(part => part.text)
+      .join('\n')
+      .trim()
+    if (text !== '') return text
+    return parts
+      .filter(part => part && part.type === 'file')
+      .map(part => String(part.attachment?.name || '').trim())
+      .filter(name => name !== '')
+      .join(', ')
+  }
+
+  #filesOf(options) {
+    return Array.isArray(options?.files)
+      ? options.files.filter(file => file && typeof file === 'object'
+        && typeof file.attachmentId === 'string' && file.attachmentId !== ''
+        && typeof file.name === 'string' && file.name !== ''
+        && Number.isFinite(Number(file.bytes)))
+      : []
+  }
+
+  /** Queued follow-ups and steers waiting on this Bot's chat sessions. */
+  queueItems(botId) {
+    const items = []
+    const seen = new Set()
+    const push = (item) => {
+      const id = item.id || `${item.chatId}:${item.mode}:${item.text}`
+      if (seen.has(id)) return
+      seen.add(id)
+      items.push(item)
+    }
+    for (const [key, list] of this.#pendingLive.entries()) {
+      const chatId = this.#chatIdForKey(botId, key)
+      if (chatId === null || !Array.isArray(list)) continue
+      for (const pending of list) {
+        push({
+          id: pending?.message?.id || '',
+          chatId,
+          mode: pending?.mode === 'steer' ? 'steer' : 'queue',
+          text: String(pending?.rawPrompt || '').trim()
+            || (Array.isArray(pending?.options?.files) ? pending.options.files : [])
+              .map(file => String(file?.name || '').trim()).filter(Boolean).join(', '),
+        })
+      }
+    }
+    for (const [key, agent] of this.#activeAgents.entries()) {
+      const chatId = this.#chatIdForKey(botId, key)
+      if (chatId === null) continue
+      const inbox = agent?.inbox
+      if (!inbox) continue
+      for (const message of Array.isArray(inbox.nextStep) ? inbox.nextStep : []) {
+        push({
+          id: message?.id || '',
+          chatId,
+          mode: 'steer',
+          text: this.#messageText(message),
+        })
+      }
+      for (const message of Array.isArray(inbox.nextTurn) ? inbox.nextTurn : []) {
+        push({
+          id: message?.id || '',
+          chatId,
+          mode: 'queue',
+          text: this.#messageText(message),
+        })
+      }
+    }
+    return items
+  }
+
   queueDepth(botId) {
     let total = 0
     for (const [key, depth] of this.#queue.entries()) {
@@ -300,7 +380,8 @@ export class Dispatcher {
     if (!bot) return { ok: false, error: 'unknown bot' }
     const rawPrompt = String(text ?? '').trim()
     const images = Array.isArray(options.images) ? options.images : []
-    if (rawPrompt === '' && images.length === 0) return { ok: false, error: 'empty message' }
+    const files = this.#filesOf(options)
+    if (rawPrompt === '' && images.length === 0 && files.length === 0) return { ok: false, error: 'empty message' }
 
     const mode = options.mode === 'steer' ? 'steer' : 'queue'
     const key = this.#queueKey(botId, options)
@@ -323,7 +404,7 @@ export class Dispatcher {
 
     if (isAgentRunning) {
       const selection = this.#applyModel(bot, liveAgent)
-      const content = await this.#promptContent(rawPrompt, images, selection)
+      const content = await this.#promptContent(rawPrompt, images, selection, files)
       const message = makeUserMessage(rawPrompt, content, options.requestId || '')
       if (options.source === 'api' || options.source === 'command' || options.source === 'chat' || options.source === 'service') {
         this.#dmChains.set(botId, { chainId: newId('chain'), hops: 0, lastSenderId: '', seen: new Set() })
@@ -336,7 +417,10 @@ export class Dispatcher {
         return this.dispatch(botId, text, options)
       }
       if (liveAgent.session) {
-        void Promise.resolve(this.ctx.sessions?.flush?.(liveAgent.session)).catch(() => undefined)
+        try {
+          const sessions = typeof this.ctx.get === 'function' ? this.ctx.get('sessions') : undefined
+          void Promise.resolve(sessions?.flush?.(liveAgent.session)).catch(() => undefined)
+        } catch (_error) { /* this host context may not expose sessions */ }
       }
       return {
         ok: true,
@@ -354,7 +438,7 @@ export class Dispatcher {
     // immediately after the initial turn starts instead of blocking behind `#chains`.
     if (this.#runningKeys.has(key)) {
       const selection = resolveBotSelection(this.ctx, bot)
-      const content = await this.#promptContent(rawPrompt, images, selection)
+      const content = await this.#promptContent(rawPrompt, images, selection, files)
       const message = makeUserMessage(rawPrompt, content, options.requestId || '')
       if (options.source === 'api' || options.source === 'command' || options.source === 'chat' || options.source === 'service') {
         this.#dmChains.set(botId, { chainId: newId('chain'), hops: 0, lastSenderId: '', seen: new Set() })
@@ -594,7 +678,8 @@ export class Dispatcher {
     if (!bot) return { ok: false, error: 'unknown bot' }
     const rawPrompt = String(text ?? '').trim()
     const images = Array.isArray(options.images) ? options.images : []
-    if (rawPrompt === '' && images.length === 0) return { ok: false, error: 'empty message' }
+    const files = this.#filesOf(options)
+    if (rawPrompt === '' && images.length === 0 && files.length === 0) return { ok: false, error: 'empty message' }
     const isolated = this.#isIsolatedRoutine(options)
 
     // Daily per-Bot token budget circuit breaker.
@@ -684,7 +769,7 @@ export class Dispatcher {
         }
       }
 
-      const content = await this.#promptContent(finalPrompt, images, selection)
+      const content = await this.#promptContent(finalPrompt, images, selection, files)
       const beforeSeq = (session.ownEvents().at(-1)?.seq ?? -1) + 1
       const message = makeUserMessage(finalPrompt, content, options.requestId || '')
       agent.followup(message)
@@ -830,7 +915,7 @@ export class Dispatcher {
       if (leftoverLive && leftoverLive.length > 0) {
         this.#pendingLive.delete(queueKey)
         for (const item of leftoverLive) {
-          void this.dispatch(botId, item.rawPrompt, { ...item.options, images: item.images })
+          void this.dispatch(botId, item.rawPrompt, { ...item.options, images: item.images, files: item.options?.files })
         }
       }
       if (options.roomId) {
@@ -866,16 +951,18 @@ export class Dispatcher {
     }
   }
 
-  async #promptContent(prompt, images, selection) {
-    if (images.length === 0) return undefined
-    const accepts = await modelAcceptsImages(this.ctx, selection)
-    if (accepts === false) {
-      const label = selection ? `${selection.provider}/${selection.model}` : 'this model'
-      throw new Error(`Model "${label}" does not accept image input. Give this Bot a vision model first.`)
+  async #promptContent(prompt, images, selection, files = []) {
+    if (images.length === 0 && files.length === 0) return undefined
+    if (images.length > 0) {
+      const accepts = await modelAcceptsImages(this.ctx, selection)
+      if (accepts === false) {
+        const label = selection ? `${selection.provider}/${selection.model}` : 'this model'
+        throw new Error(`Model "${label}" does not accept image input. Give this Bot a vision model first.`)
+      }
     }
     const attachments = this.ctx.get('attachments')
     if (!attachments || typeof attachments.admitPromptContent !== 'function') {
-      throw new Error('Image input is unavailable in this Host.')
+      throw new Error('Attachments are unavailable in this Host.')
     }
     const parts = []
     if (prompt !== '') parts.push({ type: 'text', text: prompt })
@@ -886,6 +973,16 @@ export class Dispatcher {
       const image = await completeImageRef(attachments, raw)
       if (!isCompleteImageRef(image)) continue
       parts.push({ type: 'image', attachment: image, encodedBytes: Number(image.bytes) || 0 })
+    }
+    for (const file of files) {
+      parts.push({
+        type: 'file',
+        attachment: {
+          attachmentId: file.attachmentId,
+          name: file.name,
+          bytes: Number(file.bytes) || 0,
+        },
+      })
     }
     return attachments.admitPromptContent(parts)
   }

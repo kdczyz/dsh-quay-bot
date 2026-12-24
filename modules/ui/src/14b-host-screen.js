@@ -66,7 +66,11 @@
             try { return window.localStorage.getItem('dsh_hostscreen_input_mode') || 'touch' } catch { return 'touch' }
           })
           const [needsKeyframe, setNeedsKeyframe] = useState(false)
+          const needsKeyframeRef = useRef(false)
           const [conflictHolder, setConflictHolder] = useState(null)
+          const [hud, setHud] = useState({ rtt: 0, latency: 0 })
+          const clockRef = useRef({ offset: 0, rtt: 0, synced: false })
+          const pingTimerRef = useRef(null)
 
           const videoCanvasRef = useRef(null)
           const overlayCanvasRef = useRef(null)
@@ -165,6 +169,7 @@
                 frame.close()
               },
               error: () => {
+                needsKeyframeRef.current = true
                 setNeedsKeyframe(true)
                 try {
                   wsRef.current?.send(JSON.stringify({
@@ -177,6 +182,7 @@
             })
             dec.configure(webCodecsConfigForCodec(codecName, width, height))
             decoderRef.current = dec
+            needsKeyframeRef.current = true
             setNeedsKeyframe(true)
           }
 
@@ -193,10 +199,26 @@
             ws.binaryType = 'arraybuffer'
             wsRef.current = ws
 
+            const sendPing = () => {
+              if (disposed || ws.readyState !== 1) return
+              try { ws.send(JSON.stringify({ type: 'ping', t: Date.now() })) } catch (_e) {}
+            }
             ws.onopen = async () => {
               const caps = await probeHostScreenWebCodecs()
               if (disposed) return
               ws.send(JSON.stringify({ type: 'hello', codecs: caps }))
+              sendPing()
+              pingTimerRef.current = window.setInterval(() => {
+                sendPing()
+                const dec = decoderRef.current
+                try {
+                  ws.send(JSON.stringify({
+                    type: 'ack_stats',
+                    rttMs: clockRef.current.rtt || 0,
+                    decodeQueue: dec && typeof dec.decodeQueueSize === 'number' ? dec.decodeQueueSize : 0,
+                  }))
+                } catch (_e) {}
+              }, 1000)
             }
 
             ws.onmessage = async (event) => {
@@ -213,7 +235,16 @@
                 let msg = null
                 try { msg = JSON.parse(new TextDecoder().decode(payload)) } catch {}
                 if (!msg) return
-                if (msg.type === 'codec_switch') {
+                if (msg.type === 'pong') {
+                  const t0 = Number(msg.t)
+                  const serverTs = Number(msg.ts)
+                  if (Number.isFinite(t0) && Number.isFinite(serverTs)) {
+                    const t3 = Date.now()
+                    const rtt = Math.max(0, t3 - t0)
+                    clockRef.current = { rtt, offset: serverTs - (t0 + rtt / 2), synced: true }
+                    setHud({ rtt, latency: Math.max(0, Math.round(rtt / 2)) })
+                  }
+                } else if (msg.type === 'codec_switch') {
                   activeCodecRef.current = msg.profile || msg.codec || ''
                   setCodecLabel(`${String(msg.codec || '').toUpperCase()} ${msg.hw ? 'HW' : 'SW'}`)
                   resetDecoder(msg.codec, msg.width, msg.height)
@@ -254,17 +285,32 @@
                 if (!dec || dec.state !== 'configured') return
                 const flags = payload[1]
                 const isKey = (flags & 1) !== 0
-                if (needsKeyframe && !isKey) return
-                if (isKey) setNeedsKeyframe(false)
+                if (needsKeyframeRef.current && !isKey) return
+                if (!isKey && typeof dec.decodeQueueSize === 'number' && dec.decodeQueueSize > 2) {
+                  needsKeyframeRef.current = true
+                  setNeedsKeyframe(true)
+                  try { ws.send(JSON.stringify({ type: 'request_keyframe' })) } catch (_e) {}
+                  return
+                }
+                if (isKey) {
+                  needsKeyframeRef.current = false
+                  setNeedsKeyframe(false)
+                }
                 const ptsMs = new DataView(payload.buffer, payload.byteOffset, 8).getUint32(4, true)
                 const chunkData = payload.subarray(8)
+                const recvAt = Date.now()
                 try {
                   dec.decode(new window.EncodedVideoChunk({
                     type: isKey ? 'key' : 'delta',
                     timestamp: ptsMs * 1000,
                     data: chunkData,
                   }))
+                  const clock = clockRef.current
+                  if (clock.synced) {
+                    setHud({ rtt: clock.rtt, latency: Math.max(0, Math.round(clock.rtt / 2)) })
+                  }
                 } catch {
+                  needsKeyframeRef.current = true
                   setNeedsKeyframe(true)
                   ws.send(JSON.stringify({ type: 'request_keyframe' }))
                 }
@@ -277,6 +323,10 @@
 
             return () => {
               disposed = true
+              if (pingTimerRef.current) {
+                window.clearInterval(pingTimerRef.current)
+                pingTimerRef.current = null
+              }
               try { ws.close(1000, 'dialog closed') } catch {}
               if (decoderRef.current) {
                 try { decoderRef.current.close() } catch {}
@@ -325,6 +375,8 @@
                 h(HostScreenIcon, { size: 16 }),
                 h('strong', { style: { fontSize: '13.5px' } }, '物理主屏幕'),
                 h('span', { className: 'bm-hs-pill' }, codecLabel),
+                h('span', { className: 'bm-hs-pill' }, hud.rtt ? `RTT ${hud.rtt}ms` : 'RTT —'),
+                h('span', { className: 'bm-hs-pill' }, hud.latency ? `延迟 ${hud.latency}ms` : '延迟 —'),
                 holderLabel ? h('span', { className: 'bm-hs-pill' }, takenOver ? '已接管' : `${holderLabel} 接管中`) : null,
                 h('div', { style: { marginLeft: 'auto', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
                   h('button', {

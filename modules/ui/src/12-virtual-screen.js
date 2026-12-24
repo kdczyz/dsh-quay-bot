@@ -242,7 +242,7 @@
           const [note, setNote] = useState('')
           const [busy, setBusy] = useState(false)
           const [err, setErr] = useState('')
-          const [hud, setHud] = useState({ fps: 0, latency: 0 })
+          const [hud, setHud] = useState({ fps: 0, latency: 0, rtt: 0 })
           const [fpsCap, setFpsCap] = useState(0)
           const canvasRef = useRef(null)
           const screenSizeRef = useRef({ w: 1280, h: 720 })
@@ -254,6 +254,7 @@
           const paintQueueRef = useRef(Promise.resolve())
           const moveFlushTimerRef = useRef(null)
           const hudRef = useRef({ frames: 0, lastAt: 0, lastPublish: 0, latencySum: 0, latencyCount: 0 })
+          const clockRef = useRef({ offset: 0, rtt: 0, synced: false })
           const fallbackPollRef = useRef(null)
           const legacyModeRef = useRef(false)
 
@@ -312,7 +313,8 @@
             let cancelled = false
             legacyModeRef.current = false
             hudRef.current = { frames: 0, lastAt: 0, lastPublish: 0, latencySum: 0, latencyCount: 0 }
-            setHud({ fps: 0, latency: 0 })
+            clockRef.current = { offset: 0, rtt: 0, synced: false }
+            setHud({ fps: 0, latency: 0, rtt: 0 })
             let es = null
             let sseFrameSeen = false
             let fallbackActive = false
@@ -417,7 +419,8 @@
               const stat = hudRef.current
               stat.frames += 1
               if (pkt && typeof pkt.ts === 'number' && pkt.ts > 0) {
-                const lat = now - pkt.ts
+                const clock = clockRef.current
+                const lat = clock.synced ? (now - pkt.ts + clock.offset) : (now - pkt.ts)
                 if (lat >= 0 && lat < 60000) {
                   stat.latencySum += lat
                   stat.latencyCount += 1
@@ -428,7 +431,7 @@
                 const secs = (now - stat.lastAt) / 1000
                 const fps = secs > 0 ? Math.round(stat.frames / secs) : 0
                 const latency = stat.latencyCount > 0 ? Math.round(stat.latencySum / stat.latencyCount) : 0
-                setHud({ fps, latency })
+                setHud({ fps, latency, rtt: clockRef.current.rtt || 0 })
                 stat.frames = 0
                 stat.latencySum = 0
                 stat.latencyCount = 0
@@ -926,8 +929,25 @@
             let gwWs = null
             let gwFrameSeen = false
             let gwReconnectTimer = null
+            let gwPingTimer = null
             let gwActiveUrl = ''
             let fallbackStarted = false
+            const applyPong = (pkt) => {
+              const t0 = Number(pkt && pkt.t)
+              const serverTs = Number(pkt && pkt.ts)
+              if (!Number.isFinite(t0) || !Number.isFinite(serverTs)) return
+              const t3 = Date.now()
+              const rtt = Math.max(0, t3 - t0)
+              clockRef.current = {
+                rtt,
+                offset: serverTs - (t0 + rtt / 2),
+                synced: true,
+              }
+            }
+            const sendPing = (ws) => {
+              if (!ws || ws.readyState !== 1) return
+              try { ws.send(JSON.stringify({ type: 'ping', t: Date.now() })) } catch (_e) { /* ignore */ }
+            }
             const stopOtherTransports = () => {
               if (es) { try { es.close() } catch (_e) {} }
               if (binCtrl) { try { binCtrl.abort() } catch (_e) {} }
@@ -1000,6 +1020,8 @@
                     firstFrameTimer = clearTimer(firstFrameTimer)
                     if (Number(pkt.fps) > 0) setFpsCap(Number(pkt.fps))
                     if (pkt.w > 0 && pkt.h > 0) screenSizeRef.current = { w: pkt.w, h: pkt.h }
+                  } else if (pkt && pkt.type === 'pong') {
+                    applyPong(pkt)
                   }
                   return
                 }
@@ -1007,11 +1029,18 @@
                 firstFrameTimer = clearTimer(firstFrameTimer)
                 parse(new Uint8Array(data), onPacket)
               }
+              ws.onopen = () => {
+                sendPing(ws)
+                gwPingTimer = clearTimer(gwPingTimer)
+                gwPingTimer = window.setInterval(() => sendPing(ws), 1000)
+              }
               ws.onerror = () => {
                 if (gwFrameSeen) setErr('画面通道（WS）连接中断，正在重连…')
               }
               ws.onclose = () => {
                 firstFrameTimer = clearTimer(firstFrameTimer)
+                gwPingTimer = clearTimer(gwPingTimer)
+                gwPingTimer = null
                 if (gatewaySocket.current === ws) gatewaySocket.current = null
                 if (cancelled) return
                 if (!gwFrameSeen) {
@@ -1043,6 +1072,8 @@
               // A 方案：拆掉网关 WS，不留悬挂连接（否则重开又叠一条）
               if (gwReconnectTimer) clearTimer(gwReconnectTimer)
               gwReconnectTimer = null
+              gwPingTimer = clearTimer(gwPingTimer)
+              gwPingTimer = null
               if (gwWs) {
                 try { gwWs.close(1000, 'modal closed') } catch (_e) { /* ignore */ }
                 gwWs = null
@@ -1391,7 +1422,9 @@
             h('span', { className: 'bm-screen-hud-chip' },
               `${t('screen.hudFps')} `, h('strong', null, `${hud.fps || '—'}${fpsCap ? ` / ${fpsCap}` : ''}`)),
             h('span', { className: 'bm-screen-hud-chip', 'data-warn': hud.latency > 600 ? '1' : '0' },
-              `${t('screen.hudLatency')} `, h('strong', null, hud.latency ? `${hud.latency}ms` : '—'), ` ${t('screen.hudTarget')}`))
+              `${t('screen.hudLatency')} `, h('strong', null, hud.latency ? `${hud.latency}ms` : '—'), ` ${t('screen.hudTarget')}`),
+            h('span', { className: 'bm-screen-hud-chip', 'data-warn': hud.rtt > 300 ? '1' : '0' },
+              `${t('screen.hudRtt')} `, h('strong', null, hud.rtt ? `${hud.rtt}ms` : '—')))
           const barEl = h('form', { className: 'bm-modal-bar', onSubmit: (e) => { e.preventDefault() } },
             h('input', {
               className: 'bm-help-note',

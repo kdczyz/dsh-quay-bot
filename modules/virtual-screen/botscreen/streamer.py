@@ -364,9 +364,10 @@ def _encode_rects_adaptive(img: Image.Image, rects, fmt: str, quality: int) -> T
     if small:
         tiles.extend(_encode_tiles(img, small, fmt, quality)[0])
     if big:
-        # 屏幕内容色度几乎不变，4:2:0 只砍色度、亮度全保留 → 文字依旧锐利，体积再省 20%
+        # high 档保持 4:4:4，避免远程拖窗时小字被色度抽样抹糊；balanced/low 仍用 4:2:0 省流量
         jq = max(45, quality - 14)
-        tiles.extend(_encode_tiles(img, big, "jpeg", jq, subsampling=2)[0])
+        subsampling = 0 if get_runtime_quality_mode() == "high" else 2
+        tiles.extend(_encode_tiles(img, big, "jpeg", jq, subsampling=subsampling)[0])
     if big and small:
         return tiles, "mixed"
     return tiles, ("image/webp" if fmt == "webp" else "image/jpeg")

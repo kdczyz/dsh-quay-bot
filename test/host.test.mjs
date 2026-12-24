@@ -306,6 +306,9 @@ const ctx = {
         async saveImages(inputs) {
           return inputs.map(input => ({ attachmentId: 'sha256:uploaded', mediaType: input.mediaType, bytes: input.data.byteLength, width: 1, height: 1, ...input.name ? { name: input.name } : {} }))
         },
+        async saveFile(input) {
+          return { attachmentId: 'sha256:file', name: input.name || 'file', bytes: input.data.byteLength }
+        },
       }
     }
     if (name === 'tools') return { definitions: () => [{ name: 'bash' }] }
@@ -347,6 +350,10 @@ assert.deepEqual(order, ['start:s_alpha:one', 'end:s_alpha:one', 'start:s_alpha:
   const rejected = await dispatcher.enqueue('bot_alpha', 'look again', { images: [image] })
   assert.equal(rejected.ok, false)
   assert.match(rejected.error, /does not accept image input/)
+  const file = { attachmentId: 'sha256:notes', name: 'notes.txt', bytes: 12 }
+  const withFile = await dispatcher.enqueue('bot_alpha', 'read this', { files: [file] })
+  assert.equal(withFile.ok, true)
+  assert.deepEqual(agents.get('s_alpha')._last.content.at(-1), { type: 'file', attachment: file })
   await store.mutate((state) => {
     const stored = state.bots.find(bot => bot.id === alphaBot.id)
     stored.model = { provider: '', model: '', reasoningEffort: '' }
@@ -485,6 +492,14 @@ agents.set('s_ops', fakeAgent('s_ops'))
   assert.equal(quoteDone, true)
   assert.equal(opsTurn, opsBeforeQuote, 'quoted @服务器管理员 must NOT trigger Ops')
   assert.equal(store.room(room.id).settledReason, 'no_mentions')
+
+  await rooms.save(room.id, { pinned: true, hidden: false, unread: true })
+  assert.equal(store.room(room.id).pinned, true)
+  assert.equal(store.room(room.id).unread, true)
+  assert.equal(store.room(room.id).hidden, false)
+  await rooms.save(room.id, { pinned: false, unread: false })
+  assert.equal(store.room(room.id).pinned, false)
+  assert.equal(store.room(room.id).unread, false)
 
   await rooms.remove(room.id)
 }
@@ -921,6 +936,20 @@ agents.set('s_ops', fakeAgent('s_ops'))
     await api.handle(req, res)
     assert.equal(res.statusCode, 200)
     assert.equal(JSON.parse(res.body).attachment.name, 'shot.png')
+  }
+  {
+    const file = Buffer.from('hello file')
+    const req = {
+      method: 'POST',
+      url: '/botmode/api/file',
+      headers: { 'content-type': 'text/plain', 'x-botmode-file-name': encodeURIComponent('notes.txt') },
+      async *[Symbol.asyncIterator]() { yield file },
+    }
+    const res = fakeResponse()
+    await api.handle(req, res)
+    assert.equal(res.statusCode, 200)
+    assert.equal(JSON.parse(res.body).attachment.name, 'notes.txt')
+    assert.equal(JSON.parse(res.body).attachment.bytes, file.byteLength)
   }
 
   dispatcher.setMemoryManager(null)
@@ -1537,6 +1566,24 @@ agents.set('s_ops', fakeAgent('s_ops'))
     assert.equal(store.bot('bot_alpha').model.provider, '', 'empty model restores DSH default')
     assert.equal(store.bot('bot_alpha').model.model, '')
 
+    const createdSection = await settingsApi.command({ type: 'section.save', name: '评审' })
+    assert.equal(createdSection.name, '评审')
+    await settingsApi.command({
+      type: 'bot.save',
+      botId: 'bot_alpha',
+      draft: { pinned: true, hidden: false, unread: true, sectionId: createdSection.id },
+    })
+    assert.equal(store.bot('bot_alpha').pinned, true)
+    assert.equal(store.bot('bot_alpha').unread, true)
+    assert.equal(store.bot('bot_alpha').sectionId, createdSection.id)
+    await settingsApi.command({
+      type: 'bot.save',
+      botId: 'bot_alpha',
+      draft: { unread: false, pinned: false, sectionId: 'general' },
+    })
+    assert.equal(store.bot('bot_alpha').unread, false)
+    assert.equal(store.bot('bot_alpha').sectionId, 'general')
+
     // New Bots always start on DSH default model; subsequent bot.model.set & bot.permission.set switch freely
     const freshCreated = await settingsApi.command({
       type: 'bot.save',
@@ -2081,7 +2128,7 @@ agents.set('s_ops', fakeAgent('s_ops'))
     await rm(coldRoot, { recursive: true, force: true })
   }
 
-  // 15k. All Bots live flat under General (常规); legacy custom sections collapse cleanly
+  // 15k. Custom bot sections survive reload; unknown section ids fall back to General
   {
     const flatRoot = await mkdtemp(join(tmpdir(), 'dsh-botmode-flat-'))
     await writeFile(join(flatRoot, 'state.json'), JSON.stringify({
@@ -2090,16 +2137,21 @@ agents.set('s_ops', fakeAgent('s_ops'))
         { id: 'general', name: 'General', nameZh: '常规', order: 0 },
         { id: 'sec_ops', name: 'Ops', nameZh: '运维', order: 1 },
       ],
-      bots: [{ id: 'bot_legacy', name: 'LegacyOps', sectionId: 'sec_ops' }],
+      bots: [
+        { id: 'bot_legacy', name: 'LegacyOps', sectionId: 'sec_ops', unread: true },
+        { id: 'bot_orphan', name: 'Orphan', sectionId: 'sec_missing' },
+      ],
       rooms: [],
       routines: [],
     }), 'utf8')
     const sFlat = new BotStore(flatRoot)
     await sFlat.load()
-    assert.equal(sFlat.state.sections.length, 1)
-    assert.equal(sFlat.state.sections[0].id, 'general')
+    assert.equal(sFlat.state.sections.length, 2)
+    assert.equal(sFlat.state.sections[1].id, 'sec_ops')
     assert.equal(sFlat.state.sections[0].nameZh, '常规')
-    assert.equal(sFlat.bot('bot_legacy').sectionId, 'general')
+    assert.equal(sFlat.bot('bot_legacy').sectionId, 'sec_ops')
+    assert.equal(sFlat.bot('bot_legacy').unread, true)
+    assert.equal(sFlat.bot('bot_orphan').sectionId, 'general')
     await rm(flatRoot, { recursive: true, force: true })
   }
 

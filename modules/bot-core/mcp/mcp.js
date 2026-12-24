@@ -478,6 +478,10 @@ export class BotMcpRegistry {
       lines.push(
         '- **QuayBot Android Built-in MCP Servers (auto-mounted)**: `browser` (`mcp__browser__*` — fast semantic DOM automation for each Bot\'s built-in Chromium browser; pass your own `bot_id`) and `android` (`mcp__android__*` — direct Android device APIs & accessibility fallback).',
       )
+    } else {
+      lines.push(
+        '- **Built-in Host Computer Use**: every Bot has `cua-driver` (`mcp__cua-driver__*` — native macOS/Windows/Linux GUI). Load skill `cua-driver` before operating real host apps. Select one window first; the Host locks that window with a neon frame, keeps the agent pointer inside it, and delivers clicks in the background even if another window is in front. Keep ordinary web pages on `agent-browser`, and keep this Bot\'s isolated Linux desktop on `screen_*`.',
+      )
     }
     if (botServers.length > 0) {
       lines.push(`- Active Bot MCP servers (highest priority): ${botServers.map(s => `\`${s.name}\` (${s.status})`).join(', ')}.`)

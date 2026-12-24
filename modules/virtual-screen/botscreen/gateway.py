@@ -1230,6 +1230,13 @@ async def screen_tile_stream_ws(
                 # 客户端发现自己的画布错位（解码失败/校验不过）时点一次整帧，立即自愈
                 sub.needs_keyframe = True
                 continue
+            if isinstance(data, dict) and data.get("type") == "ping":
+                await websocket.send_text(json.dumps({
+                    "type": "pong",
+                    "t": data.get("t"),
+                    "ts": int(time.time() * 1000),
+                }, separators=(",", ":")))
+                continue
             if isinstance(data, dict) and data.get("kind"):
                 await _apply_human_input(worker, HumanInputBody(**data))
 

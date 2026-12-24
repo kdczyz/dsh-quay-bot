@@ -127,7 +127,7 @@ export class WebSocketConnection extends EventEmitter {
     socket.on('data', (chunk) => this.#onData(chunk))
     socket.on('close', () => this.#finish(1006, 'socket closed'))
     socket.on('error', (error) => {
-      this.emit('error', error)
+      if (this.listenerCount('error') > 0) this.emit('error', error)
       this.#finish(1006, 'socket error')
     })
     if (leftover.length > 0) {
@@ -148,7 +148,7 @@ export class WebSocketConnection extends EventEmitter {
     try {
       messages = this.parser.push(chunk)
     } catch (error) {
-      this.emit('error', error)
+      if (this.listenerCount('error') > 0) this.emit('error', error)
       this.close(1002, 'protocol error')
       return
     }

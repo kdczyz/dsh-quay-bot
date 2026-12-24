@@ -41,6 +41,19 @@ inline void closeSocket(SocketFd s) {
 #endif
 }
 
+inline bool socketWritable(SocketFd s) {
+#ifdef _WIN32
+  fd_set w;
+  FD_ZERO(&w);
+  FD_SET(s, &w);
+  timeval tv{0, 0};
+  return select(0, nullptr, &w, nullptr, &tv) > 0;
+#else
+  pollfd pfd{s, POLLOUT, 0};
+  return poll(&pfd, 1, 0) > 0;
+#endif
+}
+
 inline bool sendAll(SocketFd s, const uint8_t* data, size_t len) {
   size_t off = 0;
   while (off < len) {
@@ -152,10 +165,13 @@ class WsClientSession : public std::enable_shared_from_this<WsClientSession> {
 
   bool isOpen() const { return open_.load(); }
 
-  bool sendFrame(uint8_t opcode, const uint8_t* data, size_t len) {
+  bool sendFrame(uint8_t opcode, const uint8_t* data, size_t len, bool dropIfBusy = false) {
     if (!open_.load()) return false;
     std::lock_guard<std::mutex> lock(sendMu_);
     if (!open_.load()) return false;
+    if (dropIfBusy && sock_ != kInvalidSocket && !detail::socketWritable(sock_)) {
+      return false;
+    }
     std::vector<uint8_t> hdr;
     hdr.reserve(10);
     hdr.push_back(static_cast<uint8_t>(0x80u | (opcode & 0x0fu)));
@@ -183,8 +199,8 @@ class WsClientSession : public std::enable_shared_from_this<WsClientSession> {
     return true;
   }
 
-  bool sendBinary(const std::vector<uint8_t>& buf) {
-    return sendFrame(0x02, buf.data(), buf.size());
+  bool sendBinary(const std::vector<uint8_t>& buf, bool dropIfBusy = false) {
+    return sendFrame(0x02, buf.data(), buf.size(), dropIfBusy);
   }
 
   bool sendText(const std::string& s) {

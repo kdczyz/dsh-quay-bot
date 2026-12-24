@@ -115,6 +115,17 @@ window.__ModuleLoader__.load({
         'chat.toolRunning': 'running',
         'chat.toolDone': 'done',
         'chat.toolError': 'failed',
+        'chat.traceExploring': 'Exploring {detail}',
+        'chat.traceFiles': 'read {n} files',
+        'chat.traceSearches': '{n} searches',
+        'chat.traceCommands': 'ran {n} commands',
+        'chat.traceTools': '{n} tool calls',
+        'chat.traceFilesLive': '{n} files',
+        'chat.traceSearchesLive': '{n} searches',
+        'chat.traceCommandsLive': 'ran {n} commands',
+        'chat.traceToolsLive': '{n} tool calls',
+        'chat.traceJoin': ', ',
+        'chat.traceRunning': 'Running {detail}',
         'chat.emptyTool': '(no output)',
         'chat.copy': 'Copy',
         'chat.copied': 'Copied',
@@ -131,21 +142,28 @@ window.__ModuleLoader__.load({
         'chat.steer': 'Steer',
         'chat.queueHint': 'Queue after the current turn finishes',
         'chat.steerHint': 'Steer the Bot immediately at the next step',
+        'chat.queuePending': '{count} queued',
+        'chat.queueImage': 'Attachment',
         'chat.stop': 'Stop',
         'chat.older': 'Load older messages',
-        'chat.attach': 'Image',
-        'chat.attachAdd': 'Attach an image',
+        'chat.attach': 'File',
+        'chat.attachAdd': 'Attach a file',
         'chat.attachVisionOnly': 'This Bot uses a text-only model; pin a vision model to send images.',
         'chat.attachType': 'Only PNG, JPEG, WebP or GIF images are accepted.',
         'chat.attachSize': 'Each image must be 12 MB or smaller.',
-        'chat.attachLimit': 'At most 6 images per message.',
+        'chat.attachFileSize': 'Each file must be 32 MB or smaller.',
+        'chat.attachDirectory': 'This folder has no local path, so it cannot be attached.',
+        'chat.attachFolder': 'Folder',
+        'chat.attachUnreadable': 'This item could not be read as a file.',
+        'chat.attachLimit': 'At most 6 attachments per message.',
         'chat.attachRemove': 'Remove',
         'chat.attachOpen': 'Open preview',
         'chat.attachClear': 'Clear all',
-        'chat.attachDrop': 'Drop images to attach',
+        'chat.attachDrop': 'Drop files to attach',
         'chat.historyRefresh': 'Refresh history',
         'chat.liveRetry': 'Live stream reconnecting…',
         'chat.imageCount': '{count} image(s)',
+        'chat.fileCount': '{count} file(s)',
         'chat.hostReply': 'Latest reply from Host',
         'chat.imageOnly': 'Image only',
         'detail.model': 'Model',
@@ -179,6 +197,24 @@ window.__ModuleLoader__.load({
         'pane.empty': 'No matching Bot',
         'pane.collapse': 'Collapse bot list',
         'pane.expand': 'Expand bot list',
+        'pane.pin': 'Pin',
+        'pane.unpin': 'Unpin',
+        'pane.moveGroup': 'Move to new group',
+        'pane.newSection': 'New group',
+        'pane.sectionName': 'Group name',
+        'pane.markUnread': 'Mark as unread',
+        'pane.markRead': 'Mark as read',
+        'pane.newWindow': 'New window',
+        'pane.copyId': 'Copy conversation ID',
+        'pane.copiedId': 'Conversation ID copied',
+        'pane.hide': 'Hide from sidebar',
+        'pane.unhide': 'Show in sidebar',
+        'pane.hidden': 'Hidden',
+        'pane.deleteConfirm': 'Delete this Bot?',
+        'pane.menu': 'Bot actions',
+        'pane.groupMenu': 'Group actions',
+        'pane.groupSettings': 'Group settings',
+        'pane.groupDeleteConfirm': 'Delete this group?',
         'detail.workspace': 'Workspace',
         'detail.instructions': 'Standing instructions',
         'detail.audience': 'Serves',
@@ -485,6 +521,13 @@ window.__ModuleLoader__.load({
         'usage.modelDefault': 'Default model',
         'settings.approval': 'Approval & Governance',
         'settings.mcp': 'MCP Servers',
+        'settings.connectors': 'Connectors',
+        'settings.connectorsDesc': 'Connect Email, Cloudflare, GitHub, Slack and other accounts once. Every Bot can use them. Secrets stay on this machine and never enter chat.',
+        'settings.connectorConnect': 'Connect',
+        'settings.connectorDisconnect': 'Disconnect',
+        'settings.connectorTest': 'Test',
+        'settings.connectorConnected': 'Connected',
+        'settings.connectorIdle': 'Not connected',
         'settings.channels': 'Webhooks & Alerts',
         'settings.integrations': 'Plugins & Tools',
         'settings.logs': 'Logs',
@@ -706,7 +749,7 @@ window.__ModuleLoader__.load({
         'empty.selectBotSub': 'Choose a conversation from the sidebar or jump back into one of your recent Bots.',
         'empty.eyebrow': 'BOT WORKSPACE',
         'empty.welcomeTitle': 'Pick up where you left off',
-        'empty.welcomeBody': 'Choose a Bot conversation from the sidebar, or create a new Bot for a different task.',
+        'empty.welcomeBody': 'Quay, the built-in chief Bot, is ready in the sidebar. Open it to hand off work, or create another Bot for a specialist role.',
         'empty.recentBots': 'Recent Bots',
         'empty.morph': 'Morph',
         'empty.morphPoke': 'Poke me',
@@ -787,6 +830,7 @@ window.__ModuleLoader__.load({
         'screen.hudFps': 'FPS',
         'screen.hudLatency': 'Latency',
         'screen.hudTarget': 'to gateway',
+        'screen.hudRtt': 'RTT',
         'screen.typePlaceholder': 'Type text / password to send to screen…',
         'screen.typeSend': 'Send',
         'screen.typeLivePlaceholder': 'Tap here to type live on the screen…',
@@ -865,6 +909,10 @@ window.__ModuleLoader__.load({
         'remote.modeTitle': 'Connection mode',
         'remote.modeQuick': 'Temporary (Quick Tunnel)',
         'remote.modeQuickDesc': 'Uses Cloudflare temporary tunnel (trycloudflare.com). Ready to use; address changes after restart or sleep.',
+        'remote.latencyProbe': 'Latency test',
+        'remote.latencyProbeBusy': 'Testing relay latency…',
+        'remote.latencyProbeOk': 'Relay RTT {ms} ms',
+        'remote.latencyProbeFail': 'Relay latency test failed',
         'remote.modeWorker': 'Persistent (Self-Hosted Relay)',
         'remote.modeWorkerDesc': 'Uses the self-hosted direct relay (quaybot.cc.cd). No cloudflared needed; the relay address stays fixed.',
         'remote.modeActive': 'In use',
@@ -1089,6 +1137,17 @@ window.__ModuleLoader__.load({
         'chat.toolRunning': '运行中',
         'chat.toolDone': '完成',
         'chat.toolError': '失败',
+        'chat.traceExploring': '正在探索 {detail}',
+        'chat.traceFiles': '查看了 {n} 个文件',
+        'chat.traceSearches': '{n} 次搜索',
+        'chat.traceCommands': '运行了 {n} 个命令',
+        'chat.traceTools': '调用了 {n} 次工具',
+        'chat.traceFilesLive': '{n} 个文件',
+        'chat.traceSearchesLive': '{n} 次搜索',
+        'chat.traceCommandsLive': '运行了 {n} 个命令',
+        'chat.traceToolsLive': '{n} 次工具',
+        'chat.traceJoin': '，',
+        'chat.traceRunning': '运行中 {detail}',
         'chat.emptyTool': '（无输出）',
         'chat.copy': '复制',
         'chat.copied': '已复制',
@@ -1105,21 +1164,28 @@ window.__ModuleLoader__.load({
         'chat.steer': '插话',
         'chat.queueHint': '排入等待队列，当前回合结束后继续执行',
         'chat.steerHint': '立即插话，在下一步注入指令并调整当前任务',
+        'chat.queuePending': '{count} 条排队中',
+        'chat.queueImage': '附件',
         'chat.stop': '停止',
         'chat.older': '加载更早的消息',
-        'chat.attach': '图片',
-        'chat.attachAdd': '附加一张图片',
+        'chat.attach': '文件',
+        'chat.attachAdd': '附加文件',
         'chat.attachVisionOnly': '这个 Bot 当前是纯文本模型；指定一个视觉模型后才能发图。',
         'chat.attachType': '只支持 PNG、JPEG、WebP、GIF 图片。',
         'chat.attachSize': '每张图片不超过 12 MB。',
-        'chat.attachLimit': '每条消息最多 6 张图片。',
+        'chat.attachFileSize': '每个文件不超过 32 MB。',
+        'chat.attachDirectory': '这个文件夹没有可用的本地路径，无法添加。',
+        'chat.attachFolder': '文件夹',
+        'chat.attachUnreadable': '这个项目无法按文件读取。',
+        'chat.attachLimit': '每条消息最多 6 个附件。',
         'chat.attachRemove': '移除',
         'chat.attachOpen': '查看大图',
         'chat.attachClear': '全部清除',
-        'chat.attachDrop': '松开即可添加图片',
+        'chat.attachDrop': '松开即可添加文件',
         'chat.historyRefresh': '刷新历史',
         'chat.liveRetry': '实时流正在重连…',
         'chat.imageCount': '{count} 张图片',
+        'chat.fileCount': '{count} 个文件',
         'chat.hostReply': 'Host 最新回复',
         'chat.imageOnly': '仅图片',
         'detail.model': '模型',
@@ -1153,6 +1219,24 @@ window.__ModuleLoader__.load({
         'pane.empty': '没有匹配的 Bot',
         'pane.collapse': '收起机器人侧栏',
         'pane.expand': '展开机器人侧栏',
+        'pane.pin': '置顶',
+        'pane.unpin': '取消置顶',
+        'pane.moveGroup': '移至新分组',
+        'pane.newSection': '新分组',
+        'pane.sectionName': '分组名称',
+        'pane.markUnread': '标为未读',
+        'pane.markRead': '标为已读',
+        'pane.newWindow': '新窗口',
+        'pane.copyId': '复制对话 ID',
+        'pane.copiedId': '已复制对话 ID',
+        'pane.hide': '从侧边栏隐藏',
+        'pane.unhide': '在侧边栏显示',
+        'pane.hidden': '已隐藏',
+        'pane.deleteConfirm': '删除这个 Bot？',
+        'pane.menu': 'Bot 操作',
+        'pane.groupMenu': '群组操作',
+        'pane.groupSettings': '群聊设置',
+        'pane.groupDeleteConfirm': '删除这个群组？',
         'detail.workspace': '工作区',
         'detail.instructions': '常驻指令',
         'detail.audience': '服务对象',
@@ -1459,6 +1543,13 @@ window.__ModuleLoader__.load({
         'usage.modelDefault': '默认模型',
         'settings.approval': '审批与治理',
         'settings.mcp': 'MCP 服务',
+        'settings.connectors': '连接器',
+        'settings.connectorsDesc': '一次接入邮箱、Cloudflare、GitHub、Slack 等账号，所有 Bot 都能用。密钥只存在本机，不会进入聊天。',
+        'settings.connectorConnect': '连接',
+        'settings.connectorDisconnect': '断开',
+        'settings.connectorTest': '测试',
+        'settings.connectorConnected': '已连接',
+        'settings.connectorIdle': '未连接',
         'settings.channels': 'Webhook 与通知',
         'settings.integrations': '插件与集成',
         'settings.logs': '日志',
@@ -1680,7 +1771,7 @@ window.__ModuleLoader__.load({
         'empty.selectBotSub': '从侧栏选择会话，或从最近使用中快速继续。',
         'empty.eyebrow': 'BOT 工作台',
         'empty.welcomeTitle': '从上次的进度继续',
-        'empty.welcomeBody': '从侧栏打开一个 Bot 会话，或创建新的 Bot 来处理不同任务。',
+        'empty.welcomeBody': '侧栏里已有内置 Bot Quay。打开它即可交代工作，也可以再新建专职 Bot。',
         'empty.recentBots': '最近使用',
         'empty.morph': '换一个形象',
         'empty.morphPoke': '逗一下',
@@ -1761,6 +1852,7 @@ window.__ModuleLoader__.load({
         'screen.hudFps': '帧率',
         'screen.hudLatency': '延迟',
         'screen.hudTarget': '到网关',
+        'screen.hudRtt': '往返',
         'screen.typePlaceholder': '输入要发送到屏幕的文本或密码…',
         'screen.typeSend': '发送',
         'screen.typeLivePlaceholder': '点这里弹出键盘，边打边实时上屏…',
@@ -1839,6 +1931,10 @@ window.__ModuleLoader__.load({
         'remote.modeTitle': '连接模式',
         'remote.modeQuick': '临时使用',
         'remote.modeQuickDesc': '使用 Cloudflare 临时隧道（trycloudflare.com），即开即用，重启或休眠后地址会变化。',
+        'remote.latencyProbe': '延迟测速',
+        'remote.latencyProbeBusy': '正在测试中继延迟…',
+        'remote.latencyProbeOk': '中继往返 {ms} ms',
+        'remote.latencyProbeFail': '中继延迟测速失败',
         'remote.modeWorker': '持久连接',
         'remote.modeWorkerDesc': '使用自建直连中继（quaybot.cc.cd），免安装 cloudflared，中继隧道地址长期固定。',
         'remote.modeActive': '当前使用',
@@ -2502,17 +2598,40 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-label-tertiary); cursor: pointer; padding: 0 4px; }
       .bm-section-add:hover { color: var(--dsw-alias-label-primary); }
       .bm-frow { appearance: none; border: 0; background: transparent; font: inherit; width: 100%; box-sizing: border-box;
-        display: flex; align-items: center; gap: 9px; padding: 7px 6px; border-radius: var(--dsw-radius-md);
+        display: flex; align-items: center; gap: 11px; padding: 8px 8px; border-radius: var(--dsw-radius-md);
         color: var(--dsw-alias-label-primary); cursor: pointer; text-align: left; }
       .bm-frow:hover { background: var(--dsw-alias-interactive-bg-hover); }
       .bm-frow[data-active='true'] { background: var(--dsw-alias-interactive-bg-hover); }
       .bm-frow-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
       .bm-frow-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-      .bm-frow-name { font-size: 12px; line-height: 16px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .bm-frow-time { margin-left: auto; font-size: 10px; line-height: 14px; color: var(--dsw-alias-label-tertiary); }
-      .bm-frow-preview { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-tertiary);
+      .bm-frow-name { font-size: 14px; line-height: 18px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-frow-time { margin-left: auto; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
+      .bm-frow-preview { font-size: 12.5px; line-height: 17px; color: var(--dsw-alias-label-tertiary);
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .bm-unread { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--dsw-alias-brand-primary); }
+      .bm-frow[data-unread='true'] .bm-frow-name { font-weight: 650; }
+      .bm-frow-pin { flex: none; color: var(--dsw-alias-label-tertiary); display: inline-flex; }
+      .bm-frow-pin svg { width: 12px; height: 12px; }
+      .bm-ctx { position: fixed; z-index: 240; min-width: 196px; padding: 6px; box-sizing: border-box;
+        background: var(--bm-menu-bg, #fff); color: var(--dsw-alias-label-primary);
+        border: 0.5px solid var(--dsw-alias-border-l2, #e5e5ea); border-radius: 12px;
+        box-shadow: 0 10px 32px rgba(15, 23, 42, 0.14); }
+      .bm-ctx-item { appearance: none; border: 0; background: transparent; font: inherit; width: 100%;
+        display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 8px;
+        color: inherit; cursor: pointer; text-align: left; }
+      .bm-ctx-item:hover, .bm-ctx-item[data-open='true'] { background: var(--dsw-alias-interactive-bg-hover, #f2f2f5); }
+      .bm-ctx-item svg { width: 16px; height: 16px; flex: none; color: var(--dsw-alias-label-secondary); }
+      .bm-ctx-item span { flex: 1; min-width: 0; font-size: 13px; line-height: 18px; }
+      .bm-ctx-item[data-danger='true'] { color: #e5484d; }
+      .bm-ctx-item[data-danger='true'] svg { color: #e5484d; }
+      .bm-ctx-sep { height: 0.5px; margin: 4px 8px; background: var(--dsw-alias-border-l2, #e5e5ea); }
+      .bm-ctx-fly { position: absolute; top: 0; left: calc(100% + 4px); min-width: 148px; }
+      .bm-ctx-fly[data-side='left'] { left: auto; right: calc(100% + 4px); }
+      .bm-ctx-wrap { position: relative; }
+      .bm-ctx-note { padding: 4px 10px 2px; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
+      .bm-ctx-name { display: block; width: calc(100% - 12px); margin: 4px 6px 2px; box-sizing: border-box;
+        height: 30px; padding: 0 8px; border-radius: 7px; border: 0.5px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-base, #fff); color: inherit; font: inherit; font-size: 12px; }
       .bm-msg-name { font-size: 10px; line-height: 14px; font-weight: 600; color: var(--dsw-alias-label-tertiary); margin-bottom: 3px; }
       .bm-page-split { display: flex; height: 100%; padding: 0; overflow: hidden; }
       /* 中/右两栏顶到窗口最上方（不再整体下移），窗口顶部留白只在左栏内部消化，
@@ -2576,9 +2695,9 @@ window.__ModuleLoader__.load({
       .bm-archive-row { cursor: default; opacity: 0.8; }
       .bm-pane-foot { border-top: 0.5px solid var(--dsw-alias-border-l2); padding-top: 8px; display: flex; }
       .bm-pane-empty { padding: 12px 8px; }
-      /* Bot sidebar collapse: a 56px rail keeps every Bot one click away. */
+      /* Bot sidebar collapse: a wider rail keeps every Bot one click away. */
       .bm-pane { transition: width 180ms var(--ds-ease-in-out, ease), padding 180ms var(--ds-ease-in-out, ease); }
-      .bm-pane[data-collapsed='true'] { width: 56px; padding: 10px 6px; gap: 8px; align-items: center; }
+      .bm-pane[data-collapsed='true'] { width: 80px; padding: 12px 8px; gap: 10px; align-items: center; }
       .bm-pane[data-collapsed='true'] .bm-pane-head { justify-content: center; width: 100%; padding: 2px 0; }
       .bm-pane-actions { display: flex; align-items: center; gap: 4px; flex: none; }
       .bm-pane-collapse { appearance: none; border: 0; background: transparent; color: var(--dsw-alias-label-tertiary);
@@ -2588,8 +2707,8 @@ window.__ModuleLoader__.load({
       .bm-pane-rail { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center;
         gap: 4px; overflow-y: auto; overflow-x: hidden; padding: 2px 0; scrollbar-width: none; }
       .bm-pane-rail::-webkit-scrollbar { width: 0; }
-      .bm-pane-rail-btn { appearance: none; border: 0; background: transparent; padding: 3px; width: 38px; height: 38px;
-        display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; cursor: pointer;
+      .bm-pane-rail-btn { appearance: none; border: 0; background: transparent; padding: 3px; width: 48px; height: 48px;
+        display: inline-flex; align-items: center; justify-content: center; border-radius: 12px; cursor: pointer;
         color: var(--dsw-alias-label-secondary); position: relative; flex: none; }
       .bm-pane-rail-btn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
       .bm-pane-rail-btn[data-active='true'] { background: var(--dsw-alias-button-ghost-active-fill); }
@@ -2601,6 +2720,31 @@ window.__ModuleLoader__.load({
       .bm-pane-rail-foot { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px;
         border-top: 0.5px solid var(--dsw-alias-border-l2); padding-top: 6px; flex: none; }
       .bm-pane-rail-empty { font-size: 11px; color: var(--dsw-alias-label-tertiary); padding: 4px 0; }
+      .bm-pane-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        min-height: 32px; padding: 0 2px; flex: none; }
+      .bm-pane-toolbar-end { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+      .bm-pane-tool { appearance: none; border: 0; background: transparent; color: var(--dsw-alias-label-secondary);
+        width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+        border-radius: 8px; cursor: pointer; flex: none; }
+      .bm-pane-tool:hover, .bm-pane-tool[aria-pressed='true'] { background: var(--dsw-alias-interactive-bg-hover);
+        color: var(--dsw-alias-label-primary); }
+      .bm-pane-hero { appearance: none; border: 0; background: transparent; font: inherit; width: 100%;
+        display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 8px 12px;
+        cursor: pointer; color: var(--dsw-alias-label-primary); flex: none; }
+      .bm-pane-hero .bm-avatar, .bm-pane-hero .bm-avatar-lg, .bm-pane-hero .bm-avatar-xl,
+      .bm-pane-hero [class*='bm-avatar'] { border-radius: 50% !important; }
+      .bm-pane-hero-name { font-size: 14px; line-height: 20px; font-weight: 600; max-width: 100%;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-pane .bm-frow .bm-avatar, .bm-pane .bm-frow .bm-avatar-live, .bm-pane .bm-frow .bm-group-avatar,
+      .bm-pane .bm-frow [class*='bm-avatar'] { border-radius: 50% !important; }
+      .bm-pane-foot-user { appearance: none; border: 0; background: transparent; font: inherit;
+        display: inline-flex; align-items: center; gap: 10px; min-width: 0; flex: 1; height: 42px;
+        padding: 0 6px; border-radius: 10px; cursor: pointer; color: var(--dsw-alias-label-primary); text-align: left; }
+      .bm-pane-foot-user:hover, .bm-pane-foot-user[data-active='true'] { background: var(--dsw-alias-interactive-bg-hover); }
+      .bm-pane-foot-user .bm-avatar, .bm-pane-foot-user .bm-avatar-live, .bm-pane-foot-user [class*='bm-avatar'] { border-radius: 50% !important; }
+      .bm-pane-foot-user-name { font-size: 14px; line-height: 20px; font-weight: 500;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-pane-foot-grid { margin-left: auto; }
       /* Standalone page: no shell chrome. The narrow-screen drawer keeps its own
          overlay so it can never strand an inert page behind a hidden column. */
       html[data-bm-page='standalone'] [data-shell-leading] { display: none !important; }
@@ -2751,14 +2895,15 @@ window.__ModuleLoader__.load({
       .bm-compose-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; width: 100%; }
       .bm-compose-left { display: flex; align-items: center; gap: 12px; }
       .bm-compose-right { display: flex; align-items: center; gap: 12px; margin-left: auto; }
-      .bm-compose textarea { width: 100%; flex: 1 1 auto; resize: none; min-height: 24px; max-height: 120px;
-        font: inherit; font-size: 14px;
+      .bm-compose textarea { width: 100%; flex: 1 1 auto; resize: none; min-height: 24px; max-height: 168px;
+        font: inherit; font-size: 15px;
         line-height: 24px; padding: 0; margin: 0; box-sizing: border-box; color: var(--dsw-alias-label-primary);
         background: transparent; border: none; outline: none; display: block;
         caret-color: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary));
-        overflow-y: auto; }
-      .bm-compose textarea::placeholder { color: var(--dsw-alias-label-caption); }
+        overflow-y: auto; transition: height 180ms cubic-bezier(.2,.8,.2,1); }
+      .bm-compose textarea::placeholder { color: var(--dsw-alias-label-caption); transition: opacity 180ms ease; }
       .bm-compose textarea:focus { outline: none; border: none; }
+      .bm-compose textarea:focus::placeholder { opacity: 0.62; }
       .bm-compose-scroll { display: block; width: 100%; min-width: 0; }
       /* Clicking anywhere in the text row focuses the draft, like the official card. */
       .bm-compose-scroll, .bm-compose-card { cursor: text; }
@@ -2767,20 +2912,26 @@ window.__ModuleLoader__.load({
       .bm-attach-btn { flex: none; width: 28px; height: 28px; padding: 0; border: none;
         border-radius: 999px; background: var(--dsw-specific-selector, var(--dsw-alias-bg-layer-2));
         color: var(--dsw-alias-label-primary); display: grid; place-items: center; cursor: pointer;
-        font-size: 18px; line-height: 1; }
-      .bm-attach-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-alias-bg-layer-3)); }
+        font-size: 18px; line-height: 1;
+        transition: transform 160ms cubic-bezier(.2,.8,.2,1), background-color 160ms ease, color 160ms ease; }
+      .bm-attach-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-alias-bg-layer-3)); transform: scale(1.06); }
+      .bm-attach-btn:active:not(:disabled) { transform: scale(0.94); }
       .bm-attach-btn:disabled { opacity: 0.5; cursor: default; }
       .bm-send-btn { flex: none; width: 34px; height: 34px; padding: 0; border: none;
         border-radius: 999px; background: var(--dsw-alias-button-info-fill, #3964FE);
         color: var(--dsw-alias-label-on-color, #fff); display: grid; place-items: center; cursor: pointer;
-        transition: background-color 100ms ease; transform: translateY(-2px); }
-      .bm-send-btn:hover:not(:disabled) { background: var(--dsw-alias-button-info-hover, #5178FF); }
-      .bm-send-btn:disabled { opacity: 0.4; cursor: default; }
-      .bm-send-btn svg { width: 16px; height: 16px; }
+        transition: transform 180ms cubic-bezier(.2,.9,.2,1), background-color 160ms ease, box-shadow 180ms ease, opacity 160ms ease; }
+      .bm-send-btn:hover:not(:disabled) { background: var(--dsw-alias-button-info-hover, #5178FF); transform: scale(1.06); }
+      .bm-send-btn:active:not(:disabled) { transform: scale(0.92); }
+      .bm-send-btn:disabled { opacity: 0.4; cursor: default; transform: none; }
+      .bm-send-btn svg { width: 16px; height: 16px; transition: transform 180ms cubic-bezier(.2,.9,.2,1); }
+      .bm-compose[data-ready='true'] .bm-send-btn:not(:disabled) svg { transform: none; }
       .bm-stop-btn { flex: none; width: 34px; height: 34px; padding: 0; border: none;
         border-radius: 999px; background: var(--dsw-alias-button-elevated-fill, var(--dsw-alias-bg-layer-2));
         color: var(--dsw-alias-label-primary); display: grid; place-items: center; cursor: pointer;
-        font-size: 16px; line-height: 1; transform: translateY(-2px); }
+        font-size: 16px; line-height: 1;
+        transition: transform 160ms cubic-bezier(.2,.8,.2,1), background-color 160ms ease; }
+      .bm-stop-btn:active { transform: scale(0.92); }
       .bm-stop-btn:hover { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-bg-layer-3)); }
       .bm-mention-btn { flex: none; width: 28px; height: 28px; padding: 0; border: none;
         border-radius: 999px; background: var(--dsw-specific-selector, var(--dsw-alias-bg-layer-2));
@@ -2788,11 +2939,15 @@ window.__ModuleLoader__.load({
         font-weight: 700; font-size: 14px; line-height: 1; }
       .bm-mention-btn:hover { background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-alias-bg-layer-3)); }
       .bm-attach-list { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+      .bm-compose-seat .bm-attach-list,
+      .bm-compose-wrap .bm-attach-list { padding: 2px 14px 0; box-sizing: border-box; }
       .bm-attach-item { display: flex; align-items: center; gap: 7px; max-width: 240px; padding: 4px 6px 4px 4px;
         border-radius: 9px; background: var(--dsw-alias-bg-layer-1); border: 0.5px solid var(--dsw-alias-border-l2); }
       .bm-attach-thumb { appearance: none; border: 0; padding: 0; width: 34px; height: 34px; flex: none;
         border-radius: 6px; overflow: hidden; background: var(--dsw-alias-bg-layer-2); cursor: zoom-in; }
       .bm-attach-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .bm-attach-file { flex: none; width: 34px; height: 34px; border-radius: 6px; display: grid; place-items: center;
+        background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 16px; line-height: 1; }
       .bm-attach-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
       .bm-attach-name { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary);
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 132px; }
@@ -2805,10 +2960,16 @@ window.__ModuleLoader__.load({
       .bm-attach-count { font-size: 10.5px; line-height: 14px; color: var(--dsw-alias-label-tertiary);
         font-variant-numeric: tabular-nums; }
       .bm-compose[data-drag='true'] { outline: 1px dashed var(--dsw-alias-border-selected); outline-offset: 3px;
-        border-radius: var(--dsw-radius-lg); }
+        border-radius: var(--dsw-radius-lg); animation: bm-compose-drag 1.1s ease-in-out infinite; }
+      @keyframes bm-compose-drag {
+        0%, 100% { box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08); }
+        50% { box-shadow: 0 10px 28px rgba(37, 99, 235, 0.16); }
+      }
       .bm-drop-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
         font-size: 12px; color: var(--dsw-alias-brand-primary); pointer-events: none;
-        background: color-mix(in srgb, var(--dsw-alias-bg-base) 72%, transparent); border-radius: inherit; }
+        background: color-mix(in srgb, var(--dsw-alias-bg-base) 72%, transparent); border-radius: inherit;
+        animation: bm-drop-hint-in 180ms ease; }
+      @keyframes bm-drop-hint-in { from { opacity: 0; } to { opacity: 1; } }
       .bm-tool-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
       .bm-tool-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px;
         font-size: 10.5px; line-height: 16px; color: var(--dsw-alias-label-secondary);
@@ -3500,6 +3661,16 @@ window.__ModuleLoader__.load({
       .bm-chat-dm .bm-tool-block pre { margin: 0; font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
         font-size: 12px; line-height: 18px; white-space: pre-wrap; word-break: break-word; }
       .bm-chat-dm .bm-tool-empty { font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+      .bm-trace { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      .bm-trace-toggle { appearance: none; border: 0; background: none; padding: 0; margin: 0; width: fit-content; max-width: 100%;
+        font: inherit; font-size: var(--dsh-content-font-size-secondary, 13px);
+        line-height: calc(22px + var(--dsh-content-font-delta-secondary, 0px));
+        color: var(--dsw-alias-label-tertiary); text-align: left; cursor: pointer; }
+      .bm-trace-toggle:hover { color: var(--dsw-alias-label-secondary); }
+      .bm-trace-run { font-size: var(--dsh-content-font-size-secondary, 13px);
+        line-height: calc(22px + var(--dsh-content-font-delta-secondary, 0px));
+        color: var(--dsw-alias-label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bm-trace-list { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
       .bm-chat-dm .bm-run { display: flex; align-items: center; gap: 6px;
         height: calc(28px + var(--dsh-content-font-delta, 0px)); margin-top: 4px;
         color: var(--dsw-alias-label-deep-diving);
@@ -3515,7 +3686,7 @@ window.__ModuleLoader__.load({
 
       /* ---- DSH Full Visual Parity Overrides (Sidebar, Header, Chat Flow, Composer, Pickers, Right Rail) ---- */
       .bm-page-split { background: var(--dsw-alias-bg-base); }
-      .bm-pane { width: 260px; background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
+      .bm-pane { width: 288px; background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
         border-right: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2));
         padding: 10px 8px 8px; gap: 6px; }
       .bm-pane-head { padding: 2px 6px 4px; min-height: 30px; }
@@ -3538,11 +3709,11 @@ window.__ModuleLoader__.load({
         letter-spacing: 0; color: var(--dsw-alias-label-tertiary); padding: 10px 8px 4px; }
       .bm-pane .bm-section-add { font-size: 12px; border-radius: var(--dsw-radius-sm, 6px); padding: 2px 6px; }
       .bm-pane .bm-section-add:hover { background: var(--dsw-alias-interactive-bg-hover); }
-      .bm-pane .bm-frow { padding: 7px 10px; border-radius: var(--dsw-radius-md, 8px); gap: 9px;
+      .bm-pane .bm-frow { padding: 8px 10px; border-radius: var(--dsw-radius-md, 8px); gap: 11px;
         transition: background-color 100ms ease; }
       .bm-pane .bm-frow[data-active='true'] { background: var(--dsw-alias-interactive-bg-hover); }
-      .bm-pane .bm-frow-name { font-size: 13px; line-height: 18px; font-weight: 500; }
-      .bm-pane .bm-frow-preview { font-size: 11.5px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
+      .bm-pane .bm-frow-name { font-size: 14px; line-height: 18px; font-weight: 500; }
+      .bm-pane .bm-frow-preview { font-size: 12.5px; line-height: 17px; color: var(--dsw-alias-label-tertiary); }
       .bm-pane .bm-pane-foot { border-top: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2));
         padding: 6px 2px 0; display: flex; gap: 4px; align-items: center; }
       .bm-pane-foot-btn { appearance: none; border: 0; background: transparent; font: inherit;
@@ -3593,24 +3764,55 @@ window.__ModuleLoader__.load({
       /* Sticky DSH Composer Seat & Card (InputBar.module.css parity) */
       .bm-compose-seat { flex: none; padding: 4px 16px 14px; position: relative; z-index: 10;
         background: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-bg-base) 0%, transparent) 0px, var(--dsw-alias-bg-base) 20px); }
+      .bm-queue-dock { width: 100%; max-width: var(--dsh-composer-card-max-width, 780px); margin: 0 auto 8px;
+        box-sizing: border-box; padding: 8px 12px; border-radius: 14px;
+        border: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base)); }
+      .bm-queue-head { font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
+      .bm-queue-item { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 2px 0; }
+      .bm-queue-kind { flex: none; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+      .bm-queue-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        font-size: 13px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
       .bm-compose-seat .bm-compose,
       .bm-compose-wrap .bm-compose { width: 100%; max-width: var(--dsh-composer-card-max-width, 780px);
-        margin: 0 auto; box-sizing: border-box; padding: 10px 8px 6px; gap: 10px; overflow: visible;
-        border-radius: var(--dsw-radius-panel, 16px);
+        margin: 0 auto; box-sizing: border-box; padding: 8px 0 0; gap: 12px; overflow: visible;
+        border-radius: var(--dsw-radius-panel, 28px);
         background: var(--dsw-specific-input-major, var(--dsw-alias-bg-base));
-        box-shadow: var(--dsw-elevation-soft, 0 2px 12px rgba(0, 0, 0, 0.06));
-        border: 0.5px solid var(--dsw-alias-border-l2); }
+        box-shadow: var(--dsw-elevation-soft, 0 4px 16px rgba(0, 0, 0, 0.04));
+        border: 0; }
       .bm-compose-wrap { padding: 4px 16px 14px; }
       .bm-compose-wrap .bm-compose-mentions { max-width: var(--dsh-composer-card-max-width, 780px); margin: 0 auto 6px; padding: 0 4px; }
       .bm-compose-seat .bm-compose-scroll,
-      .bm-compose-wrap .bm-compose-scroll { display: block; width: 100%; min-width: 0; padding: 2px 6px 0; box-sizing: border-box; }
+      .bm-compose-wrap .bm-compose-scroll { display: block; width: 100%; min-width: 0; min-height: 36px;
+        padding: 4px 8px 0 14px; box-sizing: border-box; }
       .bm-compose-seat .bm-compose textarea,
-      .bm-compose-wrap .bm-compose textarea { width: 100%; min-height: 28px; max-height: 120px;
-        font-size: var(--dsh-content-font-size, 14px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); }
+      .bm-compose-wrap .bm-compose textarea { width: 100%; min-height: 36px; max-height: 168px;
+        padding: 0; font-size: var(--dsh-content-font-size, 15px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); }
       .bm-compose-seat .bm-compose-row,
-      .bm-compose-wrap .bm-compose-row { padding: 2px 2px 2px 4px; gap: 8px; align-items: center; }
-      .bm-compose-seat .bm-compose-left { gap: 6px; min-width: 0; }
-      .bm-compose-seat .bm-compose-right { gap: 8px; min-width: 0; margin-left: auto; }
+      .bm-compose-wrap .bm-compose-row { padding: 4px 8px 8px; gap: 12px; align-items: center; }
+      .bm-compose-seat .bm-compose-left,
+      .bm-compose-wrap .bm-compose-left { gap: 12px; min-width: 0; }
+      .bm-compose-seat .bm-compose-right,
+      .bm-compose-wrap .bm-compose-right { gap: 12px; min-width: 0; margin-left: auto; }
+      .bm-compose-seat .bm-attach-btn,
+      .bm-compose-wrap .bm-attach-btn,
+      .bm-compose-seat .bm-send-btn,
+      .bm-compose-wrap .bm-send-btn,
+      .bm-compose-seat .bm-stop-btn,
+      .bm-compose-wrap .bm-stop-btn { width: 32px; height: 32px; }
+      .bm-compose-seat .bm-attach-btn,
+      .bm-compose-wrap .bm-mention-btn {
+        background: var(--dsw-specific-selector, #f5f6f7); color: var(--dsw-alias-label-primary); }
+      .bm-compose-seat .bm-send-btn,
+      .bm-compose-wrap .bm-send-btn {
+        background: var(--dsw-alias-button-info-fill, #4176e6); color: var(--dsw-alias-label-on-color, #fff); }
+      .bm-compose-seat .bm-send-btn:hover:not(:disabled),
+      .bm-compose-wrap .bm-send-btn:hover:not(:disabled) {
+        background: var(--dsw-alias-button-info-hover, #5b86ea); }
+      .bm-compose-seat .bm-send-btn:disabled,
+      .bm-compose-wrap .bm-send-btn:disabled { opacity: 0.4; background: var(--dsw-alias-button-info-fill, #4176e6); color: #fff; }
+      .bm-compose-seat .bm-perm-trigger {
+        height: 28px; padding: 0 8px 0 10px; border-radius: 999px;
+        background: var(--dsw-specific-selector, #f5f6f7); color: var(--dsw-alias-label-secondary); }
       .bm-attach-btn svg { width: 16px; height: 16px; }
 
       /* Composer Permission & Model Pickers (PermissionSelect + ModelSelect parity) */
@@ -3733,7 +3935,7 @@ window.__ModuleLoader__.load({
       .bm-pane::before { content: ''; position: absolute; top: 0; left: 0; right: 0;
         height: var(--dsh-frame-top-clearance, 0px); -webkit-app-region: drag; }
       .bm-tab, .bm-tab-close, .bm-tab-add, .bm-tab-picker, .bm-tab-pick,
-      .bm-pane-head button, .bm-pane-head input, .bm-pane-collapse,
+      .bm-pane-head button, .bm-pane-head input, .bm-pane-collapse, .bm-pane-tool, .bm-pane-toolbar button, .bm-pane-hero,
       .bm-rail-tab, .bm-rail-tabs button { -webkit-app-region: no-drag; }
 
       /* 空状态：随机形象 + 艺术标题 */
@@ -3761,7 +3963,10 @@ window.__ModuleLoader__.load({
       .bm-companion-bot:hover { background: var(--dsw-alias-interactive-bg-hover); transform: translateY(-1px); }
       @keyframes bm-bot-float { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-10px) } }
       @keyframes bm-bot-pop { 0% { transform: scale(1) } 40% { transform: scale(1.14) rotate(-3deg) } 70% { transform: scale(.97) rotate(2deg) } 100% { transform: scale(1) } }
-      @media (prefers-reduced-motion: reduce) { .bm-companion-stage { animation: none; } }
+      @media (prefers-reduced-motion: reduce) {
+        .bm-companion-stage, .bm-compose[data-drag='true'], .bm-drop-hint { animation: none; }
+        .bm-compose, .bm-compose textarea, .bm-send-btn, .bm-attach-btn, .bm-stop-btn, .bm-send-btn svg { transition: none; }
+      }
       /* Bot model picker — full-width searchable card grid */
       .bm-model-page { display: flex; flex-direction: column; gap: 16px; min-height: 100%; box-sizing: border-box; }
       .bm-model-top { display: flex; flex-direction: column; gap: 12px;
@@ -3866,7 +4071,8 @@ const DS_THEME_CSS = `
         --bm-stop-bg: #e7e7ec;
         --bm-harness-bg: #ffffff;
         --bm-harness-hover: #ececf0;
-        --bm-shadow-composer: 0 2px 14px rgba(15, 23, 42, 0.07);
+        --bm-shadow-composer: 0 8px 28px rgba(15, 23, 42, 0.08);
+        --bm-shadow-composer-focus: 0 14px 36px rgba(15, 23, 42, 0.12), 0 0 0 4px rgba(24, 24, 27, 0.05);
         --bm-shadow-menu: 0 12px 32px rgba(15, 23, 42, 0.14);
         --bm-shadow-screen: 0 4px 14px rgba(15, 23, 42, 0.12);
         --bm-accent: #2563eb;
@@ -3975,7 +4181,8 @@ const DS_THEME_CSS = `
         --bm-stop-bg: #2f2f35;
         --bm-harness-bg: #26262b;
         --bm-harness-hover: #323238;
-        --bm-shadow-composer: 0 2px 14px rgba(0, 0, 0, 0.28);
+        --bm-shadow-composer: 0 10px 28px rgba(0, 0, 0, 0.32);
+        --bm-shadow-composer-focus: 0 16px 40px rgba(0, 0, 0, 0.42), 0 0 0 4px rgba(255, 255, 255, 0.06);
         --bm-shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.56);
         --bm-shadow-screen: 0 4px 16px rgba(0, 0, 0, 0.25);
         --bm-accent: #60a5fa;
@@ -4028,7 +4235,7 @@ const DS_THEME_CSS = `
 
       /* Left Navigation Rail & Expanded Sidebar --------------------------------------- */
       .bm-page-split > .bm-pane {
-        width: 256px;
+        width: 288px;
         background: var(--bm-rail-bg);
         border-right: 1px solid var(--bm-border);
         padding: calc(var(--dsh-frame-top-clearance, 0px) + 10px) 10px 12px;
@@ -4036,25 +4243,25 @@ const DS_THEME_CSS = `
         transition: width 180ms ease, padding 180ms ease;
       }
       .bm-page-split > .bm-pane[data-collapsed='true'] {
-        width: 64px;
-        flex: 0 0 64px;
-        padding: calc(var(--dsh-frame-top-clearance, 0px) + 10px) 8px 12px;
-        gap: 10px;
+        width: 80px;
+        flex: 0 0 80px;
+        padding: calc(var(--dsh-frame-top-clearance, 0px) + 12px) 10px 14px;
+        gap: 12px;
         align-items: center;
       }
       .bm-pane .bm-pane-head { min-height: 34px; padding: 0 4px; }
       .bm-pane[data-collapsed='true'] .bm-pane-head-rail {
-        width: 100%; min-height: 36px; padding: 0;
+        width: 100%; min-height: 40px; padding: 0;
         display: flex; align-items: center; justify-content: center;
       }
-      .bm-pane-rail { gap: 8px; padding: 2px 0; }
+      .bm-pane-rail { gap: 10px; padding: 2px 0; }
       .bm-pane[data-collapsed='true'] .bm-rail-plus-btn {
-        width: 36px; height: 36px; border-radius: 10px; padding: 0;
+        width: 42px; height: 42px; border-radius: 12px; padding: 0;
         color: var(--bm-icon); background: transparent;
       }
       .bm-pane[data-collapsed='true'] .bm-rail-plus-btn:hover { background: var(--bm-hover-strong); color: var(--bm-text); }
       .bm-pane[data-collapsed='true'] .bm-rail-avatar-tile {
-        width: 46px; height: 46px; border-radius: 13px; padding: 0;
+        width: 52px; height: 52px; border-radius: 16px; padding: 0;
         background: transparent; color: var(--bm-text);
         transition: background 120ms ease, transform 120ms ease;
       }
@@ -4064,39 +4271,47 @@ const DS_THEME_CSS = `
         box-shadow: var(--bm-active-tile-shadow);
       }
       .bm-pane[data-collapsed='true'] .bm-pane-rail-btn[data-active='true']::after { content: none; }
-      .bm-rail-group-av { width: 34px; height: 34px; border-radius: 11px; font-size: 14px; font-weight: 600; }
+      .bm-rail-group-av { width: 44px; height: 44px; border-radius: 14px; font-size: 16px; font-weight: 600; }
       .bm-pane-rail-dot {
-        right: 4px; bottom: 4px; width: 8px; height: 8px;
+        right: 5px; bottom: 5px; width: 9px; height: 9px;
         background: var(--bm-ok-dot); border: 2px solid var(--bm-rail-bg);
       }
-      .bm-pane-rail-sep { width: 26px; height: 1px; background: var(--bm-border-strong); margin: 4px 0; }
-      .bm-pane[data-collapsed='true'] .bm-pane-rail-foot { border-top: 0; padding-top: 6px; gap: 6px; }
+      .bm-pane-rail-sep { width: 32px; height: 1px; background: var(--bm-border-strong); margin: 4px 0; }
+      .bm-pane[data-collapsed='true'] .bm-pane-rail-foot { border-top: 0; padding-top: 8px; gap: 8px; }
       .bm-pane[data-collapsed='true'] .bm-rail-tool-btn {
-        width: 38px; height: 38px; border-radius: 10px; padding: 0;
+        width: 42px; height: 42px; border-radius: 12px; padding: 0;
         color: var(--bm-icon); background: transparent;
       }
       .bm-pane[data-collapsed='true'] .bm-rail-tool-btn:hover { background: var(--bm-hover-strong); color: var(--bm-text); }
       .bm-pane[data-collapsed='true'] .bm-rail-tool-btn[data-active='true'] { background: var(--bm-active); color: var(--bm-text); }
       .bm-pane[data-collapsed='true'] .bm-rail-harness-btn {
-        width: 36px; height: 36px; border-radius: 999px; margin-top: 2px;
-        background: var(--bm-harness-bg); border: 1px solid var(--bm-border-strong); color: var(--bm-text-2);
+        width: 44px; height: 44px; border-radius: 999px; margin-top: 2px;
+        background: transparent; border: 0; color: var(--bm-text-2); overflow: hidden;
       }
       .bm-pane[data-collapsed='true'] .bm-rail-harness-btn:hover { background: var(--bm-harness-hover); color: var(--bm-text); }
+      .bm-pane-toolbar { min-height: 36px; padding: 0 2px; }
+      .bm-pane-tool { color: var(--bm-icon); }
+      .bm-pane-tool:hover, .bm-pane-tool[aria-pressed='true'] { background: var(--bm-hover-strong); color: var(--bm-text); }
+      .bm-pane-hero { padding: 16px 8px 12px; }
+      .bm-pane-hero-name { color: var(--bm-text); }
+      .bm-pane .bm-frow { min-height: 60px; }
+      .bm-pane-foot-user { color: var(--bm-text); }
+      .bm-pane-foot-user:hover, .bm-pane-foot-user[data-active='true'] { background: var(--bm-hover-strong); }
 
       /* Expanded sidebar internals */
       .bm-new-bot-btn { height: 36px; border-radius: 10px; font-size: 13px; font-weight: 500;
         background: var(--bm-bg); border: 1px solid var(--bm-border-strong); color: var(--bm-text); box-shadow: none; }
       .bm-new-bot-btn:hover { background: var(--bm-surface-3); }
       .bm-pane .bm-search { border-radius: 9px; background: var(--bm-input-bg); border: 1px solid var(--bm-border);
-        color: var(--bm-text); font-size: 12.5px; padding: 6px 10px; }
+        color: var(--bm-text); font-size: 13px; padding: 7px 10px; }
       .bm-pane .bm-search:hover { background: var(--bm-input-bg); }
       .bm-pane .bm-search:focus { background: var(--bm-input-bg); border-color: var(--bm-border-hover); }
-      .bm-pane .bm-section { font-size: 11.5px; font-weight: 500; color: var(--bm-text-3); padding: 12px 8px 4px; }
-      .bm-pane .bm-frow { min-height: 46px; padding: 7px 9px; border-radius: 10px; }
+      .bm-pane .bm-section { font-size: 12px; font-weight: 500; color: var(--bm-text-3); padding: 12px 8px 4px; }
+      .bm-pane .bm-frow { min-height: 60px; padding: 8px 10px; border-radius: 12px; }
       .bm-pane .bm-frow:hover { background: var(--bm-hover); }
       .bm-pane .bm-frow[data-active='true'] { background: var(--bm-active); box-shadow: none; }
-      .bm-pane .bm-frow-name { font-size: 13px; font-weight: 500; color: var(--bm-text); }
-      .bm-pane .bm-frow-preview { font-size: 11.5px; color: var(--bm-text-3); }
+      .bm-pane .bm-frow-name { font-size: 14px; font-weight: 500; color: var(--bm-text); }
+      .bm-pane .bm-frow-preview { font-size: 12.5px; color: var(--bm-text-3); }
       .bm-pane .bm-pane-foot { border-top: 1px solid var(--bm-border); padding-top: 8px; }
       .bm-pane-foot-btn { font-size: 12.5px; height: 32px; border-radius: 8px; color: var(--bm-text-2); }
       .bm-pane-foot-btn:hover, .bm-pane-foot-btn[data-active='true'] { background: var(--bm-hover-strong); color: var(--bm-text); }
@@ -4147,11 +4362,11 @@ const DS_THEME_CSS = `
         font-size: 13.5px; line-height: 1.6; color: var(--bm-bubble-user-text);
       }
       .bm-compose-wrap .bm-send-btn {
-        width: 30px; height: 30px; border-radius: 50%; transform: none;
-        background: var(--bm-primary-bg); color: var(--bm-primary-fg);
+        width: 32px; height: 32px; border-radius: 50%;
+        background: #4176e6; color: #fff;
       }
-      .bm-compose-wrap .bm-send-btn:disabled { background: var(--bm-send-off-bg); color: var(--bm-send-off-fg); opacity: 1; }
-      .bm-compose-wrap .bm-compose-row { padding: 2px 2px 0; }
+      .bm-compose-wrap .bm-send-btn:disabled { background: #4176e6; color: #fff; opacity: 0.4; transform: none; }
+      .bm-compose-wrap .bm-compose-row { padding: 4px 8px 8px; }
       .bm-chat-dm .bm-chat-title {
         display: flex; flex-direction: row; align-items: center; gap: 8px; flex: 1; min-width: 0;
       }
@@ -4242,54 +4457,88 @@ const DS_THEME_CSS = `
 
       /* Bottom Pill Composer ---------------------------------------------------------- */
       .bm-compose-seat {
-        padding: 4px 20px 16px;
-        background: linear-gradient(180deg, transparent 0%, var(--bm-bg) 24%);
+        padding: 8px 20px 18px;
+        background: linear-gradient(180deg, transparent 0%, var(--bm-bg) 28%);
       }
+      .bm-queue-dock {
+        max-width: 760px; margin: 0 auto 8px; padding: 8px 12px;
+        border-radius: 16px; border: 1px solid var(--bm-border); background: var(--bm-surface);
+      }
+      .bm-queue-head { color: var(--bm-text-3); }
+      .bm-queue-kind { color: var(--bm-text-3); }
+      .bm-queue-text { color: var(--bm-text-2); }
       .bm-compose-seat .bm-compose,
       .bm-compose-wrap .bm-compose {
-        max-width: 720px; margin: 0 auto;
-        border-radius: 22px;
+        max-width: 760px; margin: 0 auto;
+        border-radius: 28px;
         background: var(--bm-composer-bg);
-        border: 1px solid var(--bm-border-strong);
-        padding: 7px 10px 7px 10px;
-        gap: 4px;
+        border: 0;
+        padding: 8px 0 0;
+        gap: 12px;
         box-shadow: var(--bm-shadow-composer);
-        transition: border-color 140ms ease;
+        transition: box-shadow 180ms ease;
       }
+      .bm-compose-seat .bm-compose:hover,
+      .bm-compose-wrap .bm-compose:hover { border-color: transparent; }
       .bm-compose-seat .bm-compose:focus-within,
-      .bm-compose-wrap .bm-compose:focus-within { border-color: var(--bm-border-hover); }
-      .bm-compose-main { display: flex; align-items: flex-end; gap: 8px; width: 100%; }
-      .bm-compose-seat .bm-compose-scroll { flex: 1; min-width: 0; padding: 2px 2px; }
+      .bm-compose-wrap .bm-compose:focus-within {
+        border-color: transparent;
+        box-shadow: var(--bm-shadow-composer-focus);
+        transform: none;
+      }
+      .bm-compose-seat .bm-compose-scroll,
+      .bm-compose-wrap .bm-compose-scroll {
+        flex: none; min-width: 0; min-height: 36px; padding: 4px 8px 0 14px;
+        display: block;
+      }
       .bm-compose-seat .bm-compose textarea,
       .bm-compose-wrap .bm-compose textarea {
-        font-size: 13.5px; line-height: 22px; min-height: 24px; max-height: 120px;
-        padding: 2px 0; color: var(--bm-text);
+        font-size: 15px; line-height: 24px; min-height: 36px; max-height: 168px;
+        padding: 0; color: var(--bm-text);
       }
       .bm-compose-seat .bm-compose textarea::placeholder,
       .bm-compose-wrap .bm-compose textarea::placeholder { color: var(--bm-text-4); }
-      .bm-compose-seat .bm-attach-btn {
-        width: 30px; height: 30px; border-radius: 50%; margin-bottom: 1px;
-        background: transparent; color: var(--bm-icon);
+      .bm-compose-seat .bm-attach-btn,
+      .bm-compose-seat .bm-send-btn,
+      .bm-compose-seat .bm-stop-btn,
+      .bm-compose-wrap .bm-send-btn,
+      .bm-compose-wrap .bm-mention-btn {
+        width: 32px; height: 32px; border-radius: 50%; margin: 0; flex: none;
       }
-      .bm-compose-seat .bm-attach-btn:hover:not(:disabled) { background: var(--bm-hover-strong); color: var(--bm-text); }
-      .bm-compose-seat .bm-send-btn {
-        width: 30px; height: 30px; border-radius: 50%; transform: none; margin-bottom: 1px;
-        background: var(--bm-primary-bg); color: var(--bm-primary-fg);
+      .bm-compose-seat .bm-attach-btn,
+      .bm-compose-wrap .bm-mention-btn { background: var(--bm-surface-2); color: var(--bm-text); }
+      .bm-compose-seat .bm-attach-btn:hover:not(:disabled),
+      .bm-compose-wrap .bm-mention-btn:hover { background: var(--bm-hover-strong); color: var(--bm-text); }
+      .bm-compose-seat .bm-send-btn,
+      .bm-compose-wrap .bm-send-btn { background: #4176e6; color: #fff; }
+      .bm-compose-seat .bm-send-btn:hover:not(:disabled),
+      .bm-compose-wrap .bm-send-btn:hover:not(:disabled) { background: #5b86ea; }
+      .bm-compose-seat .bm-send-btn:disabled,
+      .bm-compose-wrap .bm-send-btn:disabled {
+        background: #4176e6; color: #fff; opacity: 0.4; transform: none;
       }
-      .bm-compose-seat .bm-send-btn:hover:not(:disabled) { background: var(--bm-primary-hover); }
-      .bm-compose-seat .bm-send-btn:disabled { background: var(--bm-send-off-bg); color: var(--bm-send-off-fg); opacity: 1; }
-      .bm-compose-seat .bm-stop-btn {
-        width: 30px; height: 30px; border-radius: 50%; transform: none; margin-bottom: 1px;
-        background: var(--bm-stop-bg); color: var(--bm-text); font-size: 12px;
+      .bm-compose[data-ready='true'] .bm-send-btn:not(:disabled) { box-shadow: none; }
+      .bm-compose-seat .bm-send-btn svg { transform: none; }
+      .bm-compose-seat .bm-stop-btn { background: var(--bm-stop-bg); color: var(--bm-text); font-size: 12px; }
+      .bm-compose-seat .bm-compose-row,
+      .bm-compose-wrap .bm-compose-row {
+        box-sizing: border-box; width: 100%;
+        padding: 4px 8px 8px; gap: 12px; min-height: 32px; align-items: center;
       }
-      .bm-compose-seat .bm-compose-row { padding: 2px 2px 0 34px; gap: 8px; min-height: 24px; }
+      .bm-compose-seat .bm-compose-left,
+      .bm-compose-wrap .bm-compose-left { gap: 12px; }
+      .bm-compose-seat .bm-compose-right,
+      .bm-compose-wrap .bm-compose-right { gap: 12px; }
       .bm-compose-seat .bm-perm-trigger,
       .bm-compose-seat .bm-model-trigger {
-        height: 24px; font-size: 12px; line-height: 18px; color: var(--bm-text-3);
-        padding: 0 6px; border-radius: 6px;
+        height: 28px; font-size: 13px; line-height: 20px; color: var(--bm-text-3);
       }
+      .bm-compose-seat .bm-perm-trigger {
+        padding: 0 8px 0 10px; border-radius: 999px; background: var(--bm-surface-2); font-weight: 500;
+      }
+      .bm-compose-seat .bm-model-trigger { padding: 0 4px 0 8px; border-radius: 6px; font-weight: 400; }
       .bm-compose-seat .bm-perm-trigger:hover:not(:disabled),
-      .bm-compose-seat .bm-model-trigger:hover:not(:disabled) { background: var(--bm-hover); color: var(--bm-text); }
+      .bm-compose-seat .bm-model-trigger:hover:not(:disabled) { background: var(--bm-hover-strong); color: var(--bm-text); }
       .bm-pop-menu {
         background: var(--bm-menu-bg); border: 1px solid var(--bm-border-strong);
         box-shadow: var(--bm-shadow-menu);
@@ -6766,9 +7015,12 @@ const DS_THEME_CSS = `
               if (!data.source || data.source.kind !== 'user') continue
               const parts = Array.isArray(data.content) ? data.content : []
               const images = parts.filter(part => part && part.type === 'image').length
-              const text = stripInjectedContext(blocksText(parts.filter(part => !part || part.type !== 'image')))
+              const files = parts.filter(part => part && part.type === 'file')
+                .map(part => String((part.attachment && part.attachment.name) || part.name || '').trim())
+                .filter(name => name !== '')
+              const text = stripInjectedContext(blocksText(parts.filter(part => !part || (part.type !== 'image' && part.type !== 'file'))))
               const stamp = typeof event.time === 'number' ? event.time : (event.time ? Date.parse(event.time) || 0 : 0)
-              if (text !== '' || images > 0) turns.push({ kind: 'user', key: `u${event.seq}`, text, images, time: stamp })
+              if (text !== '' || images > 0 || files.length > 0) turns.push({ kind: 'user', key: `u${event.seq}`, text, images, files, time: stamp })
             } else if (event.type === 'assistant/message') {
               resetLive()
               const blocks = normalizeAssistantBlocks((data.message || {}).content)
@@ -7901,13 +8153,111 @@ const DS_THEME_CSS = `
               : null)
         }
 
+        function traceBucket(name) {
+          const key = TOOL_TITLE_KEYS[String(name || '').toLowerCase()] || 'generic'
+          if (key === 'read' || key === 'readImage' || key === 'glob' || key === 'write' || key === 'edit') return 'file'
+          if (key === 'grep' || key === 'webSearch' || key === 'webFetch') return 'search'
+          if (key === 'bash') return 'command'
+          return 'tool'
+        }
+
+        function traceSummary(t, blocks, running) {
+          const counts = { file: 0, search: 0, command: 0, tool: 0 }
+          for (const block of blocks) counts[traceBucket((block.call && block.call.name) || block.name)] += 1
+          const parts = []
+          const fileKey = running ? 'chat.traceFilesLive' : 'chat.traceFiles'
+          const searchKey = running ? 'chat.traceSearchesLive' : 'chat.traceSearches'
+          const commandKey = running ? 'chat.traceCommandsLive' : 'chat.traceCommands'
+          const toolKey = running ? 'chat.traceToolsLive' : 'chat.traceTools'
+          if (counts.file > 0) parts.push(t(fileKey).replace('{n}', String(counts.file)))
+          if (counts.search > 0) parts.push(t(searchKey).replace('{n}', String(counts.search)))
+          if (counts.command > 0) parts.push(t(commandKey).replace('{n}', String(counts.command)))
+          if (counts.tool > 0) parts.push(t(toolKey).replace('{n}', String(counts.tool)))
+          const detail = parts.join(t('chat.traceJoin'))
+          return running ? t('chat.traceExploring').replace('{detail}', detail) : detail
+        }
+
+        function ToolTrace(props) {
+          const t = useT()
+          const [open, setOpen] = useState(false)
+          const steps = props.steps || []
+          const blocks = steps.filter(block => block.kind === 'tool')
+          const runningCall = blocks.map(block => block.call || {}).find(call => call.status === 'running' || call.status === 'preparing')
+          const running = Boolean(runningCall) || props.streaming === true
+          const lastTool = blocks.length > 0 ? (blocks[blocks.length - 1].call || blocks[blocks.length - 1]) : null
+          const currentCall = runningCall || (props.streaming === true ? lastTool : null)
+          const current = currentCall ? (toolSummary(currentCall) || toolTitle(t, currentCall.name)) : ''
+          return h('div', { className: 'bm-trace', 'data-open': open ? 'true' : undefined },
+            h('button', {
+              type: 'button',
+              className: 'bm-trace-toggle',
+              'aria-expanded': open ? 'true' : 'false',
+              onClick: () => setOpen(value => !value),
+            }, traceSummary(t, blocks, running)),
+            !open && running && current !== ''
+              ? h('div', { className: 'bm-trace-run' }, t('chat.traceRunning').replace('{detail}', current))
+              : null,
+            open
+              ? h('div', { className: 'bm-trace-list' }, steps.map((block, index) => block.kind === 'reasoning'
+                ? h(ReasoningRow, { key: `r${index}`, text: block.text, running: false })
+                : h(ToolCallRow, {
+                  key: (block.call && block.call.callId) || `t${index}`,
+                  call: block.call,
+                  name: block.name,
+                })))
+              : null)
+        }
+
+        function AssistantReply(props) {
+          const turns = props.turns || []
+          const blocks = []
+          let streaming = false
+          for (const turn of turns) {
+            if (turn && turn.streaming === true) streaming = true
+            for (const block of (turn && turn.blocks) || []) blocks.push(block)
+          }
+          const nodes = []
+          let trajectory = []
+          const flush = (atEnd) => {
+            if (trajectory.length === 0) return
+            const hasTool = trajectory.some(block => block.kind === 'tool')
+            const start = nodes.length
+            if (!hasTool) {
+              trajectory.forEach((block, index) => {
+                nodes.push(h(ReasoningRow, {
+                  key: `r${start}-${index}`,
+                  text: block.text,
+                  running: streaming && atEnd && index === trajectory.length - 1,
+                }))
+              })
+            } else {
+              nodes.push(h(ToolTrace, {
+                key: `g${start}`,
+                steps: trajectory,
+                streaming: streaming && atEnd,
+              }))
+            }
+            trajectory = []
+          }
+          for (let index = 0; index < blocks.length; index += 1) {
+            const block = blocks[index]
+            if (block.kind === 'text') {
+              flush(false)
+              nodes.push(h(AssistantBubbleText, {
+                key: `x${index}`,
+                text: block.text,
+                streaming,
+              }))
+              continue
+            }
+            trajectory.push(block)
+          }
+          flush(true)
+          return h('div', { className: 'bm-turn', 'data-streaming': streaming ? 'true' : undefined }, nodes)
+        }
+
         function AssistantTurn(props) {
-          return h('div', { className: 'bm-turn', 'data-streaming': props.turn.streaming === true ? 'true' : undefined },
-            props.turn.blocks.map((block, index) => block.kind === 'reasoning'
-              ? h(ReasoningRow, { key: `r${index}`, text: block.text, running: props.turn.streaming === true && index === props.turn.blocks.length - 1 })
-              : block.kind === 'tool'
-                ? h(ToolCallRow, { key: `t${index}`, call: block.call, name: block.name })
-                : h(AssistantBubbleText, { key: `x${index}`, text: block.text, streaming: props.turn.streaming === true })))
+          return h(AssistantReply, { turns: [props.turn], bot: props.bot })
         }
 
         function ChevronDownIcon({ size = 12 }) {
@@ -8278,6 +8628,7 @@ const DS_THEME_CSS = `
           const [error, setError] = useState('')
           const [busy, setBusy] = useState(false)
           const [images, setImages] = useState([])
+          const [files, setFiles] = useState([])
           const [dragOver, setDragOver] = useState(false)
           const [echoed, setEchoed] = useState([])
           const [feed, setFeed] = useState([])
@@ -8287,6 +8638,8 @@ const DS_THEME_CSS = `
           const [elapsed, setElapsed] = useState(0)
           const imagesRef = useRef([])
           imagesRef.current = images
+          const filesRef = useRef([])
+          filesRef.current = files
           const attachRef = useRef(null)
           const inputRef = useRef(null)
           const composingRef = useRef(false)
@@ -8295,6 +8648,8 @@ const DS_THEME_CSS = `
           const vision = modelVisionOf(catalog, effectiveModelOf(catalog, props.bot.model))
           const ATTACH_LIMIT = 6
           const ATTACH_MAX_BYTES = 12 * 1024 * 1024
+          const FILE_MAX_BYTES = 32 * 1024 * 1024
+          const attachedCount = () => imagesRef.current.length + filesRef.current.length
           const formatBytes = (bytes) => (bytes >= 1024 * 1024
             ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
             : `${Math.max(1, Math.round(bytes / 1024))} KB`)
@@ -8308,7 +8663,7 @@ const DS_THEME_CSS = `
             const node = inputRef.current
             if (!node) return
             node.style.height = 'auto'
-            node.style.height = `${Math.min(120, node.scrollHeight)}px`
+            node.style.height = `${Math.min(168, Math.max(36, node.scrollHeight))}px`
           }, [text])
           const dragCarriesFiles = (transfer) => {
             if (!transfer) return false
@@ -8316,28 +8671,68 @@ const DS_THEME_CSS = `
             if (types.includes('Files')) return true
             return Array.from(transfer.items || []).some(item => item.kind === 'file')
           }
-          // One entry point for picker, drop and paste: every rejection is reported,
-          // accepted files respect the per-message limit, and the model's vision
-          // capability gates the whole path.
-          const addFiles = (fileList) => {
+          const hostPathOf = (file) => {
+            try {
+              const bridge = window.__DSH_HOST_PATHS__
+              const path = bridge && typeof bridge.pathFor === 'function' ? String(bridge.pathFor(file) || '') : ''
+              if (path !== '') return path
+            } catch (_error) { /* a served page has no desktop path bridge */ }
+            return typeof file?.path === 'string' ? file.path : ''
+          }
+          // A dropped folder yields a File that cannot be read as bytes. The entry
+          // API is the only reliable way to tell that File apart from an empty file.
+          const droppedDirectories = (transfer, fileList) => {
+            const directories = new Set()
+            const files = Array.from(fileList || [])
+            const items = Array.from(transfer && transfer.items || [])
+            let fileIndex = 0
+            for (const item of items) {
+              if (!item || item.kind !== 'file') continue
+              const file = files[fileIndex++]
+              if (!item.webkitGetAsEntry || !file) continue
+              const entry = item.webkitGetAsEntry()
+              if (entry && entry.isDirectory) directories.add(file)
+            }
+            return directories
+          }
+          // One entry point for picker, drop and paste. Images stay on the vision
+          // path; any other file can be attached even when the model is text-only.
+          // Folders stay as local paths, because their bytes cannot be uploaded.
+          const addFiles = (fileList, directories) => {
             const incoming = Array.from(fileList || [])
             if (incoming.length === 0) return
-            if (vision === false) { setError(t('chat.attachVisionOnly')); return }
             const notes = []
-            const accepted = []
+            const acceptedImages = []
+            const acceptedFiles = []
             for (const file of incoming) {
+              if (directories && directories.has(file)) {
+                const path = hostPathOf(file)
+                if (path === '') { notes.push(t('chat.attachDirectory')); continue }
+                acceptedFiles.push({ id: newId(), name: file.name || path, path, directory: true })
+                continue
+              }
               /* Some pickers hand over a file with an empty MIME (extensionless
-                 or custom builds); fall back to the filename before rejecting. */
+                 or custom builds); fall back to the filename before classifying. */
               const fileType = String(file.type || '').toLowerCase()
-              const typeOk = /^image\/(png|jpeg|jpg|webp|gif)$/.test(fileType)
+              const imageOk = /^image\/(png|jpeg|jpg|webp|gif)$/.test(fileType)
                 || (fileType === '' && /\.(png|jpe?g|webp|gif)$/i.test(String(file.name || '')))
-              if (!typeOk) { notes.push(t('chat.attachType')); continue }
-              if (file.size > ATTACH_MAX_BYTES) { notes.push(t('chat.attachSize')); continue }
-              accepted.push({ id: newId(), file, url: URL.createObjectURL(file), name: file.name || 'image' })
+              if (imageOk) {
+                if (vision === false) { notes.push(t('chat.attachVisionOnly')); continue }
+                if (file.size > ATTACH_MAX_BYTES) { notes.push(t('chat.attachSize')); continue }
+                acceptedImages.push({ id: newId(), file, url: URL.createObjectURL(file), name: file.name || 'image' })
+                continue
+              }
+              if (file.size > FILE_MAX_BYTES) { notes.push(t('chat.attachFileSize')); continue }
+              acceptedFiles.push({ id: newId(), file, name: file.name || 'file' })
             }
-            const room = Math.max(0, ATTACH_LIMIT - imagesRef.current.length)
-            if (accepted.length > room) notes.push(t('chat.attachLimit'))
-            if (accepted.length > 0) setImages(current => [...current, ...accepted.slice(0, room)])
+            const room = Math.max(0, ATTACH_LIMIT - attachedCount())
+            const accepted = acceptedImages.length + acceptedFiles.length
+            if (accepted > room) notes.push(t('chat.attachLimit'))
+            const keptImages = acceptedImages.slice(0, room)
+            const keptFiles = acceptedFiles.slice(0, Math.max(0, room - keptImages.length))
+            for (const extra of acceptedImages.slice(keptImages.length)) releaseImages([extra])
+            if (keptImages.length > 0) setImages(current => [...current, ...keptImages])
+            if (keptFiles.length > 0) setFiles(current => [...current, ...keptFiles])
             setError(Array.from(new Set(notes)).join(' '))
           }
           const removeImage = (id) => {
@@ -8347,11 +8742,15 @@ const DS_THEME_CSS = `
               return current.filter(image => image.id !== id)
             })
           }
+          const removeFile = (id) => {
+            setFiles(current => current.filter(file => file.id !== id))
+          }
           const clearImages = () => {
             setImages((current) => {
               releaseImages(current)
               return []
             })
+            setFiles([])
             setError('')
           }
           const uploadImage = async (file) => {
@@ -8371,6 +8770,29 @@ const DS_THEME_CSS = `
             }
             return payload.attachment
           }
+          const uploadFile = async (file) => {
+            let body
+            try { body = await file.arrayBuffer() } catch (failure) {
+              const path = hostPathOf(file)
+              const message = failure && failure.message ? failure.message : String(failure)
+              throw new Error(path !== '' ? `${t('chat.attachUnreadable')} ${path}` : message)
+            }
+            const response = await fetch(botmodeApi('file'), {
+              method: 'POST',
+              credentials: 'include',
+              headers: {
+                'content-type': file.type || 'application/octet-stream',
+                'x-botmode-file-name': encodeURIComponent(file.name || 'file'),
+              },
+              body,
+            })
+            let payload
+            try { payload = await response.json() } catch (_error) { payload = null }
+            if (!payload || payload.ok !== true) {
+              throw new Error((payload && payload.error) || `File upload answered ${response.status}`)
+            }
+            return payload.attachment
+          }
           const logRef = useRef(null)
           const stickRef = useRef(true)
           const liveRef = useRef({ source: null, cursor: -1, last: 0, chunks: [], chunksTotal: 0, focusAt: 0 })
@@ -8380,6 +8802,9 @@ const DS_THEME_CSS = `
             node.scrollTop = node.scrollHeight
           }, [])
           const running = Boolean(props.bot.running)
+          const queueChatId = chatId === 'primary' ? '' : chatId
+          const queueItems = (Array.isArray(props.bot.queue) ? props.bot.queue : [])
+            .filter(item => item && (item.chatId || '') === queueChatId)
           // The Host owns this Bot Session, so the pane reads a Host-relayed event
           // log instead of the Client Session service: one HTTP snapshot on mount,
           // then the SSE feed for durable events and streamed chunks.
@@ -8613,33 +9038,41 @@ const DS_THEME_CSS = `
             const recent = new Set(turns.filter(turn => turn.kind === 'user').slice(-16).map(turn => turn.text))
             setEchoed(current => (current.length === 0 ? current : current.filter(item => !recent.has(item.text))))
           }, [turns])
-          const [busyMode, setBusyMode] = useState('queue')
           const send = async (event, modeOverride = '') => {
             if (event && typeof event.preventDefault === 'function') event.preventDefault()
             const value = text.trim()
             if (busy) return
-            if (value === '' && images.length === 0) return
-            const mode = modeOverride === 'steer' || modeOverride === 'queue' ? modeOverride : busyMode
+            const folderPaths = files.filter(item => item.directory && item.path).map(item => item.path.endsWith('/') ? item.path : `${item.path}/`)
+            if (value === '' && images.length === 0 && files.length === 0) return
+            const mode = modeOverride === 'steer' ? 'steer' : 'queue'
             setBusy(true)
             setError('')
             try {
               const attachments = []
               for (const image of images) attachments.push(await uploadImage(image.file))
+              const uploadedFiles = []
+              for (const item of files) {
+                if (item.directory) continue
+                uploadedFiles.push(await uploadFile(item.file))
+              }
+              const message = [value, ...folderPaths].filter(part => part !== '').join('\n')
               // Every Bot turn goes through the Host dispatcher; while running,
               // `steer` injects directly into DSH `agent.steer` (next-step) and
               // `queue` injects into DSH `agent.followup` (next-turn native inbox).
               await hostCommand('bot.dispatch', {
                 botId: props.bot.id,
-                text: value,
+                text: message,
                 chatId,
                 mode,
                 source: 'chat',
                 ...attachments.length > 0 ? { images: attachments } : {},
+                ...uploadedFiles.length > 0 ? { files: uploadedFiles } : {},
               })
               releaseImages(images)
               setImages([])
+              setFiles([])
               setText('')
-              if (value !== '' && !running) setEchoed(current => [...current, { id: newId(), text: value, at: Date.now() }])
+              if (message !== '' && !running) setEchoed(current => [...current, { id: newId(), text: message, at: Date.now() }])
               if (inputRef.current) inputRef.current.focus()
               void refreshFeed(true)
               window.setTimeout(() => { void refreshFeed(true) }, 900)
@@ -8701,24 +9134,44 @@ const DS_THEME_CSS = `
                     h('h2', { className: 'bm-chat-hero-title' }, props.bot.name),
                     h('p', { className: 'bm-chat-hero-sub' }, props.bot.role || t('chat.empty', { name: props.bot.name })))
                   : null,
-                turns.map((turn) => {
-                  const stamp = turn.time || 0
-                  const showStamp = stamp > 0 && (prevStamp === 0 || stamp - prevStamp >= 300_000)
-                  if (stamp > 0) prevStamp = stamp
-                  const stampLabel = showStamp ? formatChatTimeLabel(stamp, t) : ''
-                  const itemNode = turn.kind === 'user'
-                    ? h('div', { className: 'bm-msg bm-msg-user' }, stripInjectedContext(turn.text),
-                      turn.images > 0 ? h('span', { className: 'bm-msg-badge' }, t('chat.imageCount', { count: turn.images })) : null)
-                    : turn.kind === 'error'
-                      ? h('div', { className: 'bm-turn-error' }, turn.text)
-                      : turn.kind === 'notice'
-                        ? h('div', { className: 'bm-turn-notice' }, t('chat.stopped'))
-                        : h(AssistantTurn, { turn, bot: props.bot })
-                  if (!stampLabel) return h(React.Fragment, { key: turn.key }, itemNode)
-                  return h(React.Fragment, { key: turn.key },
-                    h('div', { className: 'bm-time-sep' }, stampLabel),
-                    itemNode)
-                }),
+                (() => {
+                  const items = []
+                  for (let index = 0; index < turns.length; ) {
+                    const turn = turns[index]
+                    if (turn.kind === 'assistant') {
+                      const group = []
+                      while (index < turns.length && turns[index].kind === 'assistant') {
+                        group.push(turns[index])
+                        index += 1
+                      }
+                      items.push({ kind: 'assistant', key: group[0].key, turns: group, time: group[0].time || 0 })
+                      continue
+                    }
+                    items.push(turn)
+                    index += 1
+                  }
+                  return items.map((turn) => {
+                    const stamp = turn.time || 0
+                    const showStamp = stamp > 0 && (prevStamp === 0 || stamp - prevStamp >= 300_000)
+                    if (stamp > 0) prevStamp = stamp
+                    const stampLabel = showStamp ? formatChatTimeLabel(stamp, t) : ''
+                    const itemNode = turn.kind === 'user'
+                      ? h('div', { className: 'bm-msg bm-msg-user' }, stripInjectedContext(turn.text),
+                        turn.images > 0 ? h('span', { className: 'bm-msg-badge' }, t('chat.imageCount', { count: turn.images })) : null,
+                        Array.isArray(turn.files) && turn.files.length > 0
+                          ? h('span', { className: 'bm-msg-badge' }, turn.files.join(', '))
+                          : null)
+                      : turn.kind === 'error'
+                        ? h('div', { className: 'bm-turn-error' }, turn.text)
+                        : turn.kind === 'notice'
+                          ? h('div', { className: 'bm-turn-notice' }, t('chat.stopped'))
+                          : h(AssistantReply, { turns: turn.turns, bot: props.bot })
+                    if (!stampLabel) return h(React.Fragment, { key: turn.key }, itemNode)
+                    return h(React.Fragment, { key: turn.key },
+                      h('div', { className: 'bm-time-sep' }, stampLabel),
+                      itemNode)
+                  })
+                })(),
                 echoed.filter(item => !turns.some(turn => turn.kind === 'user' && turn.text === item.text))
                   .map(item => h('div', { key: item.id, className: 'bm-msg bm-msg-user' }, item.text)),
                 running
@@ -8742,10 +9195,22 @@ const DS_THEME_CSS = `
             ,
             error ? h('div', { className: 'bm-error bm-chat-error' }, error) : null,
             h('div', { className: 'bm-compose-seat' },
+              queueItems.length > 0
+                ? h('div', { className: 'bm-queue-dock', role: 'status' },
+                  h('div', { className: 'bm-queue-head' }, t('chat.queuePending', { count: queueItems.length })),
+                  queueItems.map((item, index) => h('div', {
+                    key: item.id || `${item.mode}:${index}`,
+                    className: 'bm-queue-item',
+                  },
+                    h('span', { className: 'bm-queue-kind' }, item.mode === 'steer' ? t('chat.steer') : t('chat.queue')),
+                    h('span', { className: 'bm-queue-text' }, item.text || t('chat.queueImage')))))
+                : null,
               h('form', {
                 className: 'bm-compose bm-compose-card',
                 onSubmit: send,
                 'data-drag': dragOver ? 'true' : undefined,
+                'data-ready': (text.trim() !== '' || images.length > 0 || files.length > 0) ? 'true' : undefined,
+                'data-running': running ? 'true' : undefined,
                 onClick: (event) => {
                   const el = event.target
                   if (el && el.closest && el.closest('button, input, textarea, a, select, [data-bm-popover]')) return
@@ -8764,11 +9229,11 @@ const DS_THEME_CSS = `
                   if (!dragCarriesFiles(event.dataTransfer)) return
                   event.preventDefault()
                   setDragOver(false)
-                  addFiles(event.dataTransfer && event.dataTransfer.files)
+                  addFiles(event.dataTransfer && event.dataTransfer.files, droppedDirectories(event.dataTransfer, event.dataTransfer && event.dataTransfer.files))
                 },
               },
                 dragOver ? h('div', { className: 'bm-drop-hint' }, t('chat.attachDrop')) : null,
-                images.length > 0
+                images.length + files.length > 0
                   ? h('div', { className: 'bm-attach-list' },
                     images.map(image => h('div', { key: image.id, className: 'bm-attach-item' },
                       h('button', {
@@ -8785,68 +9250,68 @@ const DS_THEME_CSS = `
                         'aria-label': `${t('chat.attachRemove')}: ${image.name}`,
                         onClick: () => removeImage(image.id),
                       }, '×'))),
+                    files.map(item => h('div', { key: item.id, className: 'bm-attach-item' },
+                      h('span', { className: 'bm-attach-file', 'aria-hidden': true }, '▤'),
+                      h('span', { className: 'bm-attach-meta' },
+                        h('span', { className: 'bm-attach-name', title: item.name }, item.name),
+                        h('span', { className: 'bm-attach-size' }, item.directory ? t('chat.attachFolder') : formatBytes(item.file.size))),
+                      h('button', {
+                        type: 'button', className: 'bm-attach-remove', title: t('chat.attachRemove'),
+                        'aria-label': `${t('chat.attachRemove')}: ${item.name}`,
+                        onClick: () => removeFile(item.id),
+                      }, '×'))),
                     h('div', { className: 'bm-attach-tools' },
-                      h('span', { className: 'bm-attach-count' }, `${images.length}/${ATTACH_LIMIT}`),
-                      images.length > 1
+                      h('span', { className: 'bm-attach-count' }, `${images.length + files.length}/${ATTACH_LIMIT}`),
+                      images.length + files.length > 1
                         ? h('button', { type: 'button', className: 'bm-btn small', onClick: clearImages }, t('chat.attachClear'))
                         : null))
                   : null,
-                /* Main pill input row: + attach left, textarea center, send/stop right */
-                h('div', { className: 'bm-compose-main' },
-                  h('button', {
-                    type: 'button',
-                    className: 'bm-attach-btn',
-                    disabled: vision === false || busy || images.length >= ATTACH_LIMIT,
-                    title: vision === false
-                      ? t('chat.attachVisionOnly')
-                      : images.length >= ATTACH_LIMIT ? t('chat.attachLimit') : t('chat.attachAdd'),
-                    onClick: () => { if (attachRef.current) attachRef.current.click() },
-                  }, h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
-                    h('path', { d: 'M10 4.5v11M4.5 10h11', stroke: 'currentColor', strokeWidth: '1.6', strokeLinecap: 'round' }))),
-                  h('input', {
-                    ref: attachRef, type: 'file', hidden: true, multiple: true,
-                    accept: 'image/png,image/jpeg,image/webp,image/gif',
-                    onChange: (event) => { addFiles(event.target.files); event.target.value = '' },
-                  }),
-                  h('div', { className: 'bm-compose-scroll' },
-                    h('textarea', {
-                      ref: inputRef,
-                      value: text, rows: 1, placeholder: t('chat.placeholder', { name: props.bot.name }),
-                      onChange: event => setText(event.target.value),
-                      onPaste: (event) => {
-                        const files = []
-                        const items = event.clipboardData && event.clipboardData.items
-                        if (items) {
-                          for (const item of items) {
-                            if (item.kind !== 'file') continue
-                            const file = item.getAsFile()
-                            if (file) files.push(file)
-                          }
+                h('div', { className: 'bm-compose-scroll' },
+                  h('textarea', {
+                    ref: inputRef,
+                    value: text, rows: 1, placeholder: t('chat.placeholder', { name: props.bot.name }),
+                    onChange: event => setText(event.target.value),
+                    onPaste: (event) => {
+                      const files = []
+                      const items = event.clipboardData && event.clipboardData.items
+                      if (items) {
+                        for (const item of items) {
+                          if (item.kind !== 'file') continue
+                          const file = item.getAsFile()
+                          if (file) files.push(file)
                         }
-                        if (files.length === 0) return
-                        event.preventDefault()
-                        addFiles(files)
-                      },
-                      onCompositionStart: () => { composingRef.current = true },
-                      onCompositionEnd: () => {
-                        composingRef.current = false
-                        composingDoneAt.current = Date.now()
-                      },
-                      onKeyDown: (event) => {
-                        const native = event.nativeEvent || event
-                        if (native.isComposing || composingRef.current || event.keyCode === 229) return
-                        if (Date.now() - composingDoneAt.current < 60) return
-                        if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(event) }
-                      },
-                    })),
-                  running
-                    ? h('button', { type: 'button', className: 'bm-stop-btn', onClick: stop, title: t('chat.stop') }, '■')
-                    : h('button', { type: 'submit', className: 'bm-send-btn', disabled: busy || (text.trim() === '' && images.length === 0), title: t('chat.send') },
-                      h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
-                        h('path', { d: 'M10 15.5V4.5M5 9.5l5-5 5 5', stroke: 'currentColor', strokeWidth: '1.7', strokeLinecap: 'round', strokeLinejoin: 'round' })))),
-                /* Compact subtle footer toolbar: permission left, model & queue/steer right */
+                      }
+                      if (files.length === 0) return
+                      event.preventDefault()
+                      addFiles(files)
+                    },
+                    onCompositionStart: () => { composingRef.current = true },
+                    onCompositionEnd: () => {
+                      composingRef.current = false
+                      composingDoneAt.current = Date.now()
+                    },
+                    onKeyDown: (event) => {
+                      const native = event.nativeEvent || event
+                      if (native.isComposing || composingRef.current || event.keyCode === 229) return
+                      if (Date.now() - composingDoneAt.current < 60) return
+                      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(event) }
+                    },
+                  })),
                 h('div', { className: 'bm-compose-row' },
                   h('div', { className: 'bm-compose-left' },
+                    h('button', {
+                      type: 'button',
+                      className: 'bm-attach-btn',
+                      disabled: busy || images.length + files.length >= ATTACH_LIMIT,
+                      title: images.length + files.length >= ATTACH_LIMIT ? t('chat.attachLimit') : t('chat.attachAdd'),
+                      onClick: () => { if (attachRef.current) attachRef.current.click() },
+                    }, h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
+                      h('path', { d: 'M10 4.5v11M4.5 10h11', stroke: 'currentColor', strokeWidth: '1.6', strokeLinecap: 'round' }))),
+                    h('input', {
+                      ref: attachRef, type: 'file', hidden: true, multiple: true,
+                      accept: '*/*',
+                      onChange: (event) => { addFiles(event.target.files); event.target.value = '' },
+                    }),
                     h(PermissionPicker, { bot: props.bot, onError: setError })),
                   h('div', { className: 'bm-compose-right' },
                     h(ModelPicker, {
@@ -8855,31 +9320,20 @@ const DS_THEME_CSS = `
                       onReloadModels: props.onReloadModels,
                       onError: setError,
                     }),
+                    running && (text.trim() !== '' || images.length > 0 || files.length > 0)
+                      ? h('button', {
+                        type: 'button',
+                        className: 'bm-btn small primary',
+                        disabled: busy,
+                        title: t('chat.steerHint'),
+                        onClick: (e) => { void send(e, 'steer') },
+                      }, t('chat.steer'))
+                      : null,
                     running
-                      ? ((text.trim() !== '' || images.length > 0)
-                        ? h(React.Fragment, null,
-                          h('button', {
-                            type: 'button',
-                            className: 'bm-btn small',
-                            disabled: busy,
-                            title: t('chat.queueHint'),
-                            onClick: (e) => { void send(e, 'queue') },
-                          }, t('chat.queue')),
-                          h('button', {
-                            type: 'button',
-                            className: 'bm-btn small primary',
-                            disabled: busy,
-                            title: t('chat.steerHint'),
-                            onClick: (e) => { void send(e, 'steer') },
-                          }, t('chat.steer')))
-                        : h('button', {
-                          type: 'button',
-                          className: 'bm-btn small',
-                          disabled: busy,
-                          title: busyMode === 'steer' ? t('chat.steerHint') : t('chat.queueHint'),
-                          onClick: () => setBusyMode(m => (m === 'steer' ? 'queue' : 'steer')),
-                        }, busyMode === 'steer' ? t('chat.steer') : t('chat.queue')))
-                      : null)))))
+                      ? h('button', { type: 'button', className: 'bm-stop-btn', onClick: stop, title: t('chat.stop') }, '■')
+                      : h('button', { type: 'submit', className: 'bm-send-btn', disabled: busy || (text.trim() === '' && images.length === 0 && files.length === 0), title: t('chat.send') },
+                        h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
+                          h('path', { d: 'M10 15.5V4.5M5 9.5l5-5 5 5', stroke: 'currentColor', strokeWidth: '1.7', strokeLinecap: 'round', strokeLinejoin: 'round' }))))))))
         }
 
 
@@ -9213,7 +9667,7 @@ const DS_THEME_CSS = `
             const node = inputRef.current
             if (!node) return
             node.style.height = 'auto'
-            node.style.height = `${Math.min(120, node.scrollHeight)}px`
+            node.style.height = `${Math.min(168, node.scrollHeight)}px`
           }, [text])
           const settings = props.settings || {}
           const showActivityStrip = Boolean(settings.groupChat && settings.groupChat.showActivityStrip)
@@ -9627,6 +10081,7 @@ const DS_THEME_CSS = `
                   }, '×'))))
                 : null,
               h('form', { className: 'bm-compose bm-compose-card', onSubmit: send,
+                'data-ready': text.trim() !== '' ? 'true' : undefined,
                 onClick: (event) => {
                   const el = event.target
                   if (el && el.closest && el.closest('button, input, textarea, a, select')) return
@@ -10714,6 +11169,9 @@ const DS_THEME_CSS = `
           if (kind === 'integrations') {
             return h('svg', common, h('path', { d: 'M12 2v5M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v6' }))
           }
+          if (kind === 'connectors') {
+            return h('svg', common, h('path', { d: 'M8 7h3v3H8zM13 14h3v3h-3z' }), h('path', { d: 'M11 8.5h3.5A2.5 2.5 0 0 1 17 11v3' }), h('path', { d: 'M13 15.5H9.5A2.5 2.5 0 0 1 7 13v-3' }))
+          }
           if (kind === 'logs') {
             return h('svg', common, h('path', { d: 'M6 3h9l4 4v14H6z' }), h('path', { d: 'M9 11h6M9 15h6' }))
           }
@@ -11117,6 +11575,7 @@ const DS_THEME_CSS = `
 
         function SettingsView(props) {
           const t = useT()
+          const lang = useLang()
           const bots = props.bots || []
           const rooms = props.rooms || []
           const routines = props.routines || []
@@ -11124,6 +11583,7 @@ const DS_THEME_CSS = `
           const allTools = props.tools || []
           const artifacts = props.artifacts || []
           const mcpInfo = props.mcp || { configPath: '', servers: [], botServers: [], normalServers: [] }
+          const connectorsInfo = props.connectors || { connections: [] }
           const webhooksList = props.webhooks || []
           const notificationLogs = props.notificationLogs || []
           const usage = props.usage || { totalTokens: 0, totalRoomMessages: 0, byRoom: [] }
@@ -11173,6 +11633,8 @@ const DS_THEME_CSS = `
           // MCP form state
           const [mcpForm, setMcpForm] = useState({ name: '', transport: 'stdio', command: '', argsText: '', url: '', envText: '', disabled: false })
           const [mcpProbe, setMcpProbe] = useState('')
+          const [connectorDrafts, setConnectorDrafts] = useState({})
+          const [connectorProbe, setConnectorProbe] = useState('')
 
           // Custom Skill editor state
           const [skillForm, setSkillForm] = useState({
@@ -11512,6 +11974,56 @@ const DS_THEME_CSS = `
 
             if (moduleKey === 'vault') {
               return h(VaultPanel, {})
+            }
+
+            if (moduleKey === 'connectors') {
+              const zh = Boolean(lang && String(lang.active || '').startsWith('zh'))
+              const rows = Array.isArray(connectorsInfo.connections) ? connectorsInfo.connections : []
+              const setField = (id, key, value) => {
+                setConnectorDrafts(prev => ({ ...prev, [id]: { ...(prev[id] || {}), [key]: value } }))
+              }
+              return h('div', { className: 'bm-set-panel' },
+                h('section', { className: 'bm-form' },
+                  h('h2', null, t('settings.connectors')),
+                  h('p', { className: 'bm-form-hint' }, t('settings.connectorsDesc')),
+                  connectorProbe ? h('div', { className: connectorProbe.startsWith('✓') ? 'bm-ok' : 'bm-error' }, connectorProbe) : null,
+                  rows.map(item => {
+                    const draft = connectorDrafts[item.id] || {}
+                    return h('div', { key: item.id, className: 'bm-form', style: { marginBottom: '14px' } },
+                      h('div', { className: 'bm-block-head' },
+                        h('h2', null, zh ? (item.nameZh || item.name) : item.name),
+                        h('span', { className: 'bm-muted' }, item.connected ? `${t('settings.connectorConnected')}${item.accountHint ? ` · ${item.accountHint}` : ''}` : t('settings.connectorIdle'))),
+                      h('p', { className: 'bm-form-hint' }, zh ? (item.summaryZh || item.summary) : item.summary),
+                      item.lastError ? h('div', { className: 'bm-error' }, item.lastError) : null,
+                      (item.fields || []).map(field => h('label', { key: field.key, className: 'bm-label' }, zh ? (field.labelZh || field.label) : field.label,
+                        h('input', {
+                          className: 'bm-input',
+                          type: field.secret ? 'password' : 'text',
+                          placeholder: field.secret && item.connected ? '••••••••' : (field.placeholder || ''),
+                          value: draft[field.key] || '',
+                          onChange: e => setField(item.id, field.key, e.target.value),
+                        }))),
+                      h('div', { className: 'bm-form-actions' },
+                        h('button', {
+                          type: 'button', className: 'bm-btn primary', disabled: busy,
+                          onClick: () => runSave(async () => {
+                            await props.onCommand('connector.connect', { connectorId: item.id, config: draft })
+                            setConnectorDrafts(prev => ({ ...prev, [item.id]: {} }))
+                            setConnectorProbe(`✓ ${item.id}`)
+                          }),
+                        }, t('settings.connectorConnect')),
+                        item.connected ? h('button', {
+                          type: 'button', className: 'bm-btn', disabled: busy,
+                          onClick: () => runSave(async () => {
+                            const res = await props.onCommand('connector.test', { connectorId: item.id })
+                            setConnectorProbe(res && res.ok !== false ? `✓ ${item.id}` : `✗ ${item.id}`)
+                          }),
+                        }, t('settings.connectorTest')) : null,
+                        item.connected ? h('button', {
+                          type: 'button', className: 'bm-btn danger', disabled: busy,
+                          onClick: () => runSave(() => props.onCommand('connector.disconnect', { connectorId: item.id })),
+                        }, t('settings.connectorDisconnect')) : null))
+                  })))
             }
 
             if (moduleKey === 'mcp') {
@@ -12154,6 +12666,7 @@ const DS_THEME_CSS = `
                     ? bot.discoveredSkills.filter(s => s.enabled !== false).length
                     : ((bot && bot.skills ? bot.skills.length : 0) + 5),
                 )),
+                navRow('connectors', 'connectors', t('settings.connectors'), String((connectorsInfo.connections || []).filter(item => item.connected).length)),
                 navRow('mcp', 'integrations', t('settings.mcp'), String((mcpInfo.botServers || []).length)),
                 navRow('tools', 'tools', t('settings.tools'), toolCountLabel)),
               h('div', { className: 'bm-set-group-label' }, t('settings.groupWork')),
@@ -12433,7 +12946,7 @@ const DS_THEME_CSS = `
           const [note, setNote] = useState('')
           const [busy, setBusy] = useState(false)
           const [err, setErr] = useState('')
-          const [hud, setHud] = useState({ fps: 0, latency: 0 })
+          const [hud, setHud] = useState({ fps: 0, latency: 0, rtt: 0 })
           const [fpsCap, setFpsCap] = useState(0)
           const canvasRef = useRef(null)
           const screenSizeRef = useRef({ w: 1280, h: 720 })
@@ -12445,6 +12958,7 @@ const DS_THEME_CSS = `
           const paintQueueRef = useRef(Promise.resolve())
           const moveFlushTimerRef = useRef(null)
           const hudRef = useRef({ frames: 0, lastAt: 0, lastPublish: 0, latencySum: 0, latencyCount: 0 })
+          const clockRef = useRef({ offset: 0, rtt: 0, synced: false })
           const fallbackPollRef = useRef(null)
           const legacyModeRef = useRef(false)
 
@@ -12503,7 +13017,8 @@ const DS_THEME_CSS = `
             let cancelled = false
             legacyModeRef.current = false
             hudRef.current = { frames: 0, lastAt: 0, lastPublish: 0, latencySum: 0, latencyCount: 0 }
-            setHud({ fps: 0, latency: 0 })
+            clockRef.current = { offset: 0, rtt: 0, synced: false }
+            setHud({ fps: 0, latency: 0, rtt: 0 })
             let es = null
             let sseFrameSeen = false
             let fallbackActive = false
@@ -12608,7 +13123,8 @@ const DS_THEME_CSS = `
               const stat = hudRef.current
               stat.frames += 1
               if (pkt && typeof pkt.ts === 'number' && pkt.ts > 0) {
-                const lat = now - pkt.ts
+                const clock = clockRef.current
+                const lat = clock.synced ? (now - pkt.ts + clock.offset) : (now - pkt.ts)
                 if (lat >= 0 && lat < 60000) {
                   stat.latencySum += lat
                   stat.latencyCount += 1
@@ -12619,7 +13135,7 @@ const DS_THEME_CSS = `
                 const secs = (now - stat.lastAt) / 1000
                 const fps = secs > 0 ? Math.round(stat.frames / secs) : 0
                 const latency = stat.latencyCount > 0 ? Math.round(stat.latencySum / stat.latencyCount) : 0
-                setHud({ fps, latency })
+                setHud({ fps, latency, rtt: clockRef.current.rtt || 0 })
                 stat.frames = 0
                 stat.latencySum = 0
                 stat.latencyCount = 0
@@ -13117,8 +13633,25 @@ const DS_THEME_CSS = `
             let gwWs = null
             let gwFrameSeen = false
             let gwReconnectTimer = null
+            let gwPingTimer = null
             let gwActiveUrl = ''
             let fallbackStarted = false
+            const applyPong = (pkt) => {
+              const t0 = Number(pkt && pkt.t)
+              const serverTs = Number(pkt && pkt.ts)
+              if (!Number.isFinite(t0) || !Number.isFinite(serverTs)) return
+              const t3 = Date.now()
+              const rtt = Math.max(0, t3 - t0)
+              clockRef.current = {
+                rtt,
+                offset: serverTs - (t0 + rtt / 2),
+                synced: true,
+              }
+            }
+            const sendPing = (ws) => {
+              if (!ws || ws.readyState !== 1) return
+              try { ws.send(JSON.stringify({ type: 'ping', t: Date.now() })) } catch (_e) { /* ignore */ }
+            }
             const stopOtherTransports = () => {
               if (es) { try { es.close() } catch (_e) {} }
               if (binCtrl) { try { binCtrl.abort() } catch (_e) {} }
@@ -13191,6 +13724,8 @@ const DS_THEME_CSS = `
                     firstFrameTimer = clearTimer(firstFrameTimer)
                     if (Number(pkt.fps) > 0) setFpsCap(Number(pkt.fps))
                     if (pkt.w > 0 && pkt.h > 0) screenSizeRef.current = { w: pkt.w, h: pkt.h }
+                  } else if (pkt && pkt.type === 'pong') {
+                    applyPong(pkt)
                   }
                   return
                 }
@@ -13198,11 +13733,18 @@ const DS_THEME_CSS = `
                 firstFrameTimer = clearTimer(firstFrameTimer)
                 parse(new Uint8Array(data), onPacket)
               }
+              ws.onopen = () => {
+                sendPing(ws)
+                gwPingTimer = clearTimer(gwPingTimer)
+                gwPingTimer = window.setInterval(() => sendPing(ws), 1000)
+              }
               ws.onerror = () => {
                 if (gwFrameSeen) setErr('画面通道（WS）连接中断，正在重连…')
               }
               ws.onclose = () => {
                 firstFrameTimer = clearTimer(firstFrameTimer)
+                gwPingTimer = clearTimer(gwPingTimer)
+                gwPingTimer = null
                 if (gatewaySocket.current === ws) gatewaySocket.current = null
                 if (cancelled) return
                 if (!gwFrameSeen) {
@@ -13234,6 +13776,8 @@ const DS_THEME_CSS = `
               // A 方案：拆掉网关 WS，不留悬挂连接（否则重开又叠一条）
               if (gwReconnectTimer) clearTimer(gwReconnectTimer)
               gwReconnectTimer = null
+              gwPingTimer = clearTimer(gwPingTimer)
+              gwPingTimer = null
               if (gwWs) {
                 try { gwWs.close(1000, 'modal closed') } catch (_e) { /* ignore */ }
                 gwWs = null
@@ -13582,7 +14126,9 @@ const DS_THEME_CSS = `
             h('span', { className: 'bm-screen-hud-chip' },
               `${t('screen.hudFps')} `, h('strong', null, `${hud.fps || '—'}${fpsCap ? ` / ${fpsCap}` : ''}`)),
             h('span', { className: 'bm-screen-hud-chip', 'data-warn': hud.latency > 600 ? '1' : '0' },
-              `${t('screen.hudLatency')} `, h('strong', null, hud.latency ? `${hud.latency}ms` : '—'), ` ${t('screen.hudTarget')}`))
+              `${t('screen.hudLatency')} `, h('strong', null, hud.latency ? `${hud.latency}ms` : '—'), ` ${t('screen.hudTarget')}`),
+            h('span', { className: 'bm-screen-hud-chip', 'data-warn': hud.rtt > 300 ? '1' : '0' },
+              `${t('screen.hudRtt')} `, h('strong', null, hud.rtt ? `${hud.rtt}ms` : '—')))
           const barEl = h('form', { className: 'bm-modal-bar', onSubmit: (e) => { e.preventDefault() } },
             h('input', {
               className: 'bm-help-note',
@@ -14795,6 +15341,7 @@ const DS_THEME_CSS = `
           const screenGateway = (hostSnapshot.state && hostSnapshot.state.screenGateway) || { available: false }
           const memoryHub = (hostSnapshot.state && hostSnapshot.state.memory) || null
           const mcpInfo = (hostSnapshot.state && hostSnapshot.state.mcp) || null
+          const connectorsInfo = (hostSnapshot.state && hostSnapshot.state.connectors) || null
           const webhooksList = (hostSnapshot.state && hostSnapshot.state.webhooks) || []
           const notificationLogs = (hostSnapshot.state && hostSnapshot.state.notificationLogs) || []
           const appSettings = (hostSnapshot.state && hostSnapshot.state.settings) || null
@@ -14803,6 +15350,13 @@ const DS_THEME_CSS = `
           const hostTools = (hostSnapshot.state && hostSnapshot.state.tools) || []
           const runtimeInfo = (hostSnapshot.state && hostSnapshot.state.runtime) || {}
           const bots = stored.filter(bot => bot.hidden !== true)
+          const hiddenBots = stored.filter(bot => bot.hidden === true)
+          const [botMenu, setBotMenu] = useState(null)
+          const [menuNote, setMenuNote] = useState('')
+          const [deleteArmed, setDeleteArmed] = useState(false)
+          const [groupFly, setGroupFly] = useState(false)
+          const [sectionDraft, setSectionDraft] = useState('')
+          const [groupMenu, setGroupMenu] = useState(null)
           const seenAlertIdsRef = useRef(null)
           useEffect(() => {
             const desktopOn = !appSettings || !appSettings.notifications || appSettings.notifications.desktopNotifications !== false
@@ -14851,6 +15405,8 @@ const DS_THEME_CSS = `
             } catch (_error) { /* host older than chat slots */ }
           }, [])
           const [query, setQuery] = useState('')
+          const [searchOpen, setSearchOpen] = useState(false)
+          const searchInputRef = useRef(null)
           const [railOpen, setRailOpen] = useState(true)
           const [remoteOpen, setRemoteOpen] = useState(false)
           const [chatViewTab, setChatViewTab] = useState('chat')
@@ -14912,7 +15468,7 @@ const DS_THEME_CSS = `
           })
           // 三栏可拖拽宽度：左侧 Bot 列表 / 右侧个人资料与电脑栏。
           const [paneWidth, setPaneWidth] = useState(() => {
-            try { const v = Number(window.localStorage.getItem('botmode.paneWidth')); return Number.isFinite(v) && v >= 200 ? v : 256 } catch (_err) { return 256 }
+            try { const v = Number(window.localStorage.getItem('botmode.paneWidth')); return Number.isFinite(v) && v >= 280 ? v : 288 } catch (_err) { return 288 }
           })
           const [railWidth, setRailWidth] = useState(() => {
             try { const v = Number(window.localStorage.getItem('botmode.railWidth')); return Number.isFinite(v) && v >= 260 ? v : 328 } catch (_err) { return 328 }
@@ -14922,7 +15478,7 @@ const DS_THEME_CSS = `
             event.preventDefault()
             const startX = event.clientX
             const startW = which === 'pane' ? paneWidth : railWidth
-            const minW = which === 'pane' ? 210 : 260
+            const minW = which === 'pane' ? 248 : 260
             const maxW = which === 'pane' ? Math.min(440, Math.round(window.innerWidth * 0.42)) : Math.min(480, Math.round(window.innerWidth * 0.46))
             try { event.currentTarget.setPointerCapture(event.pointerId) } catch (_e) { /* ignore */ }
             const onMove = (ev) => {
@@ -15171,8 +15727,22 @@ const DS_THEME_CSS = `
           }
 
           const q = query.trim().toLowerCase()
-          const visibleBots = bots.filter(bot => q === '' || `${bot.name} ${bot.role || ''}`.toLowerCase().includes(q))
-          const visibleGroups = groups.filter(group => q === '' || `${group.name} ${(group.messages || []).slice(-1).map(m => m.text).join(' ')}`.toLowerCase().includes(q))
+          const visibleBots = bots
+            .filter(bot => q === '' || `${bot.name} ${bot.role || ''} ${bot.lastReply || ''}`.toLowerCase().includes(q))
+            .slice()
+            .sort((a, b) => {
+              const pin = (bot) => (bot.builtin === 'chief' || bot.pinned ? 1 : 0)
+              if (pin(b) !== pin(a)) return pin(b) - pin(a)
+              const ta = Date.parse(a.lastTurnAt || '') || 0
+              const tb = Date.parse(b.lastTurnAt || '') || 0
+              return tb - ta
+            })
+          const groupMatches = (group) => q === '' || `${group.name} ${(group.messages || []).slice(-1).map(m => m.text).join(' ')}`.toLowerCase().includes(q)
+          const visibleGroups = groups
+            .filter(group => group.hidden !== true && groupMatches(group))
+            .slice()
+            .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0))
+          const hiddenGroups = groups.filter(group => group.hidden === true && groupMatches(group))
 
           const activeTab = tabs.find(tb => tb.id === activeTabId) || null
           const activeChatId = activeTab && activeTab.kind === 'bot' ? (activeTab.chatId || 'primary') : 'primary'
@@ -15183,7 +15753,7 @@ const DS_THEME_CSS = `
                   : activeTab.kind === 'group' ? { kind: 'group', id: activeTab.refId }
                     : { kind: 'settings', module: activeTab.module || 'soul', botId: activeTab.botId || '' }
           const selectedBot = selection && selection.kind === 'bot'
-            ? bots.find(bot => bot.id === selection.id)
+            ? stored.find(bot => bot.id === selection.id)
             : undefined
           const isSettingsView = selection && (selection.kind === 'settings' || selection.kind === 'memory')
           const activeBot = selectedBot
@@ -15228,10 +15798,12 @@ const DS_THEME_CSS = `
           const tabKeyOf = (page) => page.kind === 'settings'
             ? `settings:${page.botId || 'all'}:${page.module || 'soul'}`
             : page.kind === 'bot'
-              ? `bot:${page.refId}:${page.chatId || 'primary'}`
+              ? `bot:${page.refId}:${page.chatId || 'primary'}${page.nonce ? `:${page.nonce}` : ''}`
               : page.kind === 'terminal'
                 ? `terminal:${page.refId}:${page.nonce || ''}`  // 每次打开终端都是全新窗口/会话
-                : `${page.kind}:${page.refId}`
+                : page.kind === 'group'
+                  ? `group:${page.refId}${page.nonce ? `:${page.nonce}` : ''}`
+                  : `${page.kind}:${page.refId}`
           const openPage = (page, opts = {}) => {
             setForm(null)
             setChatViewTab('chat')
@@ -15282,7 +15854,7 @@ const DS_THEME_CSS = `
           const tabTitleOf = (tab) => {
             if (!tab) return ''
             if (tab.kind === 'bot') {
-              const b = bots.find(x => x.id === tab.refId)
+              const b = stored.find(x => x.id === tab.refId)
               const base = b ? b.name : tab.refId
               if (!tab.chatId || tab.chatId === 'primary') return base
               const chats = chatsByBot[tab.refId] || []
@@ -15301,8 +15873,20 @@ const DS_THEME_CSS = `
             }
             return t('pane.settings')
           }
-          const openBotEntry = (bot, chatId = 'primary', opts = {}) => openPage({ kind: 'bot', refId: bot.id, chatId }, opts)
-          const openGroupEntry = (group, opts = {}) => openPage({ kind: 'group', refId: group.id }, opts)
+          const openBotEntry = (bot, chatId = 'primary', opts = {}) => {
+            if (bot && bot.unread) void updateBot(bot, { unread: false }).catch(() => undefined)
+            return openPage({ kind: 'bot', refId: bot.id, chatId }, opts)
+          }
+          useEffect(() => {
+            if (didInitTabRef.current || bots.length === 0) return
+            didInitTabRef.current = true
+            const chief = bots.find(bot => bot.builtin === 'chief') || bots.find(bot => bot.pinned) || bots[0]
+            if (chief) openBotEntry(chief)
+          }, [bots])
+          const openGroupEntry = (group, opts = {}) => {
+            if (group && group.unread) void hostCommand('room.save', { roomId: group.id, draft: { unread: false } }).catch(() => undefined)
+            return openPage({ kind: 'group', refId: group.id }, opts)
+          }
           const openSettingsView = (moduleKey = 'soul', targetBotId = '') => openPage({ kind: 'settings', module: moduleKey, botId: targetBotId || (activeBot && activeBot.id) || '' })
           const createGroup = async (draft) => {
             const room = await hostCommand('room.save', { draft: {
@@ -15344,25 +15928,64 @@ const DS_THEME_CSS = `
             setSelection(null)
           }
 
+          const openBotMenu = (bot, event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            setDeleteArmed(false)
+            setGroupFly(false)
+            setMenuNote('')
+            setGroupMenu(null)
+            setBotMenu({ botId: bot.id, x: event.clientX, y: event.clientY })
+          }
+          const openGroupMenu = (group, event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            setDeleteArmed(false)
+            setGroupFly(false)
+            setMenuNote('')
+            setBotMenu(null)
+            setGroupMenu({ groupId: group.id, x: event.clientX, y: event.clientY })
+          }
+          useEffect(() => {
+            if (!botMenu && !groupMenu) return undefined
+            const close = () => { setBotMenu(null); setGroupMenu(null); setGroupFly(false); setDeleteArmed(false) }
+            const onKey = (event) => { if (event.key === 'Escape') close() }
+            window.addEventListener('click', close)
+            window.addEventListener('contextmenu', close)
+            window.addEventListener('keydown', onKey)
+            window.addEventListener('resize', close)
+            return () => {
+              window.removeEventListener('click', close)
+              window.removeEventListener('contextmenu', close)
+              window.removeEventListener('keydown', onKey)
+              window.removeEventListener('resize', close)
+            }
+          }, [botMenu, groupMenu])
           const botRow = (bot) => {
             const summary = sessionOf(list, bot)
             const active = activeBot && activeBot.id === bot.id
             const time = bot.lastTurnAt ? Date.parse(bot.lastTurnAt) : (summary && summary.updatedAt)
-            const preview = bot.lastReply || bot.role || t('card.noPreview')
+            const preview = bot.lastReply || t('card.noPreview')
             const scr = screensMap[bot.id]
             const scrState = scr && scr.healthy && scr.state !== 'STOPPED' ? scr.state : ''
+            const unread = bot.unread === true || bot.running === true
             return h('button', {
               key: bot.id, type: 'button', className: 'bm-frow', 'data-active': active,
+              'data-unread': bot.unread === true ? 'true' : undefined,
               onClick: () => openBotEntry(bot),
+              onContextMenu: (event) => openBotMenu(bot, event),
             },
-              h(BotAvatarBadge, { bot, size: 'sm' }),
+              h(BotAvatarBadge, { bot, px: 40 }),
               h('span', { className: 'bm-frow-text' },
                 h('span', { className: 'bm-frow-top' },
+                  bot.pinned ? h('span', { className: 'bm-frow-pin', 'aria-hidden': true },
+                    h('svg', { viewBox: '0 0 24 24', fill: 'none' },
+                      h('path', { d: 'M12 17v5M8 3h8l-1 7 3 3H6l3-3-1-7z', stroke: 'currentColor', strokeWidth: 1.7, strokeLinejoin: 'round' }))) : null,
                   h('span', { className: 'bm-frow-name' }, bot.name),
                   time ? h('span', { className: 'bm-frow-time' }, new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : null),
                 h('span', { className: 'bm-frow-preview' }, preview)),
               scrState ? h('span', { className: 'bm-bot-screen-dot', 'data-state': scrState, title: scrState }) : null,
-              bot.running ? h('span', { className: 'bm-srow-dot', 'data-running': true }) : null)
+              unread ? h('span', { className: 'bm-unread' }) : null)
           }
 
           const groupRow = (group) => {
@@ -15371,15 +15994,20 @@ const DS_THEME_CSS = `
             const preview = last ? `${last.name}: ${last.text}` : t('group.emptyPreview')
             return h('button', {
               key: group.id, type: 'button', className: 'bm-frow', 'data-active': active,
+              'data-unread': group.unread === true ? 'true' : undefined,
               onClick: () => openGroupEntry(group),
+              onContextMenu: (event) => openGroupMenu(group, event),
             },
-              h(GroupAvatar, { group, bots, px: 30 }),
+              h(GroupAvatar, { group, bots, px: 40 }),
               h('span', { className: 'bm-frow-text' },
                 h('span', { className: 'bm-frow-top' },
+                  group.pinned ? h('span', { className: 'bm-frow-pin', 'aria-hidden': true },
+                    h('svg', { viewBox: '0 0 24 24', fill: 'none' },
+                      h('path', { d: 'M12 17v5M8 3h8l-1 7 3 3H6l3-3-1-7z', stroke: 'currentColor', strokeWidth: 1.7, strokeLinejoin: 'round' }))) : null,
                   h('span', { className: 'bm-frow-name' }, group.name),
                   last ? h('span', { className: 'bm-frow-time' }, new Date(last.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : null),
                 h('span', { className: 'bm-frow-preview' }, preview)),
-              group.needsYou ? h('span', { className: 'bm-unread' }) : null)
+              (group.needsYou || group.unread) ? h('span', { className: 'bm-unread' }) : null)
           }
 
           const hostNotice = hostSnapshot.status === 'ready'
@@ -15394,12 +16022,42 @@ const DS_THEME_CSS = `
           const paneToggleLabel = t(paneCollapsed ? 'pane.expand' : 'pane.collapse')
           const paneCollapseButton = h('button', {
             type: 'button',
-            className: 'bm-pane-collapse',
+            className: 'bm-pane-tool bm-pane-collapse',
             title: paneToggleLabel,
             'aria-label': paneToggleLabel,
             'aria-expanded': paneCollapsed ? 'false' : 'true',
             onClick: () => setPaneCollapsed(value => !value),
-          }, h(SidebarToggleIcon, { size: 16 }))
+          }, h(SidebarToggleIcon, { size: 18 }))
+          const searchIcon = h('svg', { width: 18, height: 18, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+            h('circle', { cx: 7, cy: 7, r: 4.25, stroke: 'currentColor', strokeWidth: '1.3' }),
+            h('path', { d: 'M10.2 10.2 13.4 13.4', stroke: 'currentColor', strokeWidth: '1.3', strokeLinecap: 'round' }))
+          const plusIcon = h('svg', { width: 18, height: 18, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+            h('path', { d: 'M8 3.2v9.6M3.2 8h9.6', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round' }))
+          const gridIcon = h('svg', { width: 18, height: 18, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+            h('rect', { x: 2.4, y: 2.4, width: 4.4, height: 4.4, rx: 1, stroke: 'currentColor', strokeWidth: '1.25' }),
+            h('rect', { x: 9.2, y: 2.4, width: 4.4, height: 4.4, rx: 1, stroke: 'currentColor', strokeWidth: '1.25' }),
+            h('rect', { x: 2.4, y: 9.2, width: 4.4, height: 4.4, rx: 1, stroke: 'currentColor', strokeWidth: '1.25' }),
+            h('rect', { x: 9.2, y: 9.2, width: 4.4, height: 4.4, rx: 1, stroke: 'currentColor', strokeWidth: '1.25' }))
+          const openSearch = () => {
+            if (paneCollapsed) setPaneCollapsed(false)
+            setSearchOpen(true)
+            window.setTimeout(() => { if (searchInputRef.current) searchInputRef.current.focus() }, 0)
+          }
+          const heroBot = activeBot
+            || bots.find(bot => bot.builtin === 'chief')
+            || bots.find(bot => bot.pinned)
+            || bots[0]
+            || null
+          const paneHero = heroBot
+            ? h('button', {
+              type: 'button',
+              className: 'bm-pane-hero',
+              onClick: () => openBotEntry(heroBot),
+              onContextMenu: (event) => openBotMenu(heroBot, event),
+            },
+              h(BotAvatarBadge, { bot: heroBot, px: 68, animated: true }),
+              h('span', { className: 'bm-pane-hero-name' }, heroBot.name))
+            : null
           const paneRail = h('div', { className: 'bm-pane-rail' },
             visibleBots.length === 0
               ? h('span', { className: 'bm-pane-rail-empty' }, t('pane.empty'))
@@ -15411,9 +16069,10 @@ const DS_THEME_CSS = `
                 'aria-label': bot.name,
                 'data-active': Boolean(activeBot && activeBot.id === bot.id) || undefined,
                 onClick: () => openBotEntry(bot, 'primary', { replacePrimary: true }),
+                onContextMenu: (event) => openBotMenu(bot, event),
               },
-                h(BotAvatarBadge, { bot, px: 34 }),
-                bot.running ? h('span', { className: 'bm-pane-rail-dot' }) : null)),
+                h(BotAvatarBadge, { bot, px: 44 }),
+                (bot.running || bot.unread) ? h('span', { className: 'bm-pane-rail-dot' }) : null)),
             visibleGroups.length > 0 ? h('span', { className: 'bm-pane-rail-sep' }) : null,
             visibleGroups.map(group => h('button', {
               key: `rail-group-${group.id}`,
@@ -15423,111 +16082,143 @@ const DS_THEME_CSS = `
               'aria-label': group.name,
               'data-active': Boolean(activeGroup && activeGroup.id === group.id) || undefined,
               onClick: () => openGroupEntry(group, { replacePrimary: true }),
+              onContextMenu: (event) => openGroupMenu(group, event),
             },
-              h(GroupAvatar, { group, bots, px: 34 }),
-              group.needsYou ? h('span', { className: 'bm-pane-rail-dot' }) : null)))
+              h(GroupAvatar, { group, bots, px: 44 }),
+              (group.needsYou || group.unread) ? h('span', { className: 'bm-pane-rail-dot' }) : null)))
           const paneRailFoot = h('div', { className: 'bm-pane-rail-foot' },
             h('button', {
               type: 'button',
               className: 'bm-pane-rail-btn bm-rail-tool-btn',
-              title: t('profile.newGroup'),
-              'aria-label': t('profile.newGroup'),
-              onClick: () => setForm({ mode: 'group' }),
-            }, h('svg', { width: 17, height: 17, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': true },
-              h('circle', { cx: 7.5, cy: 7.5, r: 2.6, stroke: 'currentColor', strokeWidth: '1.45' }),
-              h('path', { d: 'M3.2 15.2c.6-2.2 2.2-3.3 4.3-3.3s3.7 1.1 4.3 3.3', stroke: 'currentColor', strokeWidth: '1.45', strokeLinecap: 'round' }),
-              h('circle', { cx: 13.8, cy: 8.2, r: 2, stroke: 'currentColor', strokeWidth: '1.35' }),
-              h('path', { d: 'M13.8 12.2c1.5.2 2.6 1.1 3.1 2.8', stroke: 'currentColor', strokeWidth: '1.35', strokeLinecap: 'round' }))),
+              title: paneToggleLabel,
+              'aria-label': paneToggleLabel,
+              onClick: () => setPaneCollapsed(false),
+            }, h(SidebarToggleIcon, { size: 18 })),
             h('button', {
               type: 'button',
               className: 'bm-pane-rail-btn bm-rail-tool-btn',
-              title: t('profile.toggleList'),
-              'aria-label': t('profile.toggleList'),
-              onClick: () => setPaneCollapsed(value => !value),
-            }, h(SidebarToggleIcon, { size: 17 })),
+              title: t('page.new'),
+              'aria-label': t('page.new'),
+              onClick: () => setForm({ mode: 'create' }),
+            }, plusIcon),
             h('button', {
               type: 'button',
               className: 'bm-pane-rail-btn bm-rail-tool-btn',
-              title: t('remote.button'),
-              'aria-label': t('remote.button'),
-              onClick: () => setRemoteOpen(true),
-            }, h(RemoteIcon, { size: 17 })),
+              title: t('pane.search'),
+              'aria-label': t('pane.search'),
+              onClick: openSearch,
+            }, searchIcon),
             h('button', {
               type: 'button',
               className: 'bm-pane-rail-btn bm-rail-tool-btn',
+              title: t('foot.back'),
+              'aria-label': t('foot.back'),
+              onClick: toHarness,
+            }, gridIcon),
+            h('button', {
+              type: 'button',
+              className: 'bm-pane-rail-btn bm-rail-avatar-tile bm-rail-harness-btn',
               'data-active': isSettingsView ? 'true' : undefined,
               title: t('pane.settings'),
               'aria-label': t('pane.settings'),
               onClick: () => openSettingsView('soul'),
-            }, h(SettingsIcon, { kind: 'gear' })),
-            h('button', {
-              type: 'button',
-              className: 'bm-pane-rail-btn bm-rail-tool-btn bm-rail-harness-btn',
-              title: t('foot.back'),
-              'aria-label': t('foot.back'),
-              onClick: toHarness,
-            }, h(PanelIcon, { size: 17 })))
-          const brandHeader = h('div', { className: 'bm-ds-brand' },
-            h('span', { className: 'bm-ds-brand-name' },
-              h('span', { className: 'bm-ds-brand-word' }, 'quay'),
-              h('span', { className: 'bm-ds-brand-tag' }, 'BOT')))
+            }, heroBot ? h(BotAvatarBadge, { bot: heroBot, px: 36 }) : h(SettingsIcon, { kind: 'gear' })))
           const pane = h('aside', {
             className: 'bm-pane',
             'data-collapsed': paneCollapsed ? 'true' : undefined,
             style: paneCollapsed ? undefined : { width: `${Math.round(paneWidth)}px`, transition: 'none' },
           },
-            paneCollapsed ? null : brandHeader,
             paneCollapsed
-              ? h('div', { className: 'bm-pane-head bm-pane-head-rail' },
-                h('button', {
-                  type: 'button',
-                  className: 'bm-pane-rail-btn bm-rail-plus-btn',
-                  title: t('page.new'),
-                  'aria-label': t('page.new'),
-                  onClick: () => setForm({ mode: 'create' }),
-                }, h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true },
-                  h('path', { d: 'M12 5v14M5 12h14', stroke: 'currentColor', strokeWidth: 1.9, strokeLinecap: 'round' }))))
-              : h('div', { className: 'bm-pane-head' },
-                h('span', { className: 'bm-pane-title' }, h(PanelIcon, { size: 16 }), t('pane.title')),
-                h('div', { className: 'bm-pane-actions' }, paneCollapseButton)),
+              ? h('div', { className: 'bm-pane-head bm-pane-head-rail' }, paneCollapseButton)
+              : h('div', { className: 'bm-pane-toolbar' },
+                paneCollapseButton,
+                h('div', { className: 'bm-pane-toolbar-end' },
+                  h('button', {
+                    type: 'button',
+                    className: 'bm-pane-tool',
+                    title: t('pane.search'),
+                    'aria-label': t('pane.search'),
+                    'aria-pressed': searchOpen ? 'true' : 'false',
+                    onClick: () => {
+                      setSearchOpen(value => {
+                        const next = !value
+                        if (next) window.setTimeout(() => { if (searchInputRef.current) searchInputRef.current.focus() }, 0)
+                        else setQuery('')
+                        return next
+                      })
+                    },
+                  }, searchIcon),
+                  h('button', {
+                    type: 'button',
+                    className: 'bm-pane-tool',
+                    title: t('page.new'),
+                    'aria-label': t('page.new'),
+                    onClick: () => setForm({ mode: 'create' }),
+                  }, plusIcon))),
             paneCollapsed
               ? paneRail
               : h(React.Fragment, null,
-                h('button', {
-                  type: 'button',
-                  className: 'bm-new-bot-btn',
-                  onClick: () => setForm({ mode: 'create' }),
-                }, h(PlusCircleIcon, { size: 15 }), t('page.new')),
-                h('input', {
-                  className: 'bm-search', value: query, placeholder: t('pane.search'),
-                  onChange: event => setQuery(event.target.value),
-                }),
+                paneHero,
+                searchOpen
+                  ? h('input', {
+                    ref: searchInputRef,
+                    className: 'bm-search',
+                    value: query,
+                    placeholder: t('pane.search'),
+                    onChange: event => setQuery(event.target.value),
+                  })
+                  : null,
                 h('div', { className: 'bm-groups' },
-                  h('div', { className: 'bm-section' },
-                    h('span', null, t('pane.general'))),
-                  visibleBots.length === 0
+                  visibleBots.length === 0 && hiddenBots.length === 0
                     ? h('p', { className: 'bm-muted bm-pane-empty' }, t('pane.empty'))
-                    : h('div', { className: 'bm-bot-group' }, visibleBots.map(botRow)),
-                  h('div', { className: 'bm-section' },
-                    h('span', null, t('pane.groups')),
-                    h('button', { className: 'bm-section-add', onClick: () => setForm({ mode: 'group' }) }, t('pane.newGroup'))),
-                  visibleGroups.length === 0
-                    ? h('p', { className: 'bm-muted bm-pane-empty' }, t('group.none'))
-                    : visibleGroups.map(groupRow))),
+                    : h('div', { className: 'bm-bot-group' },
+                      (sections.length > 1 ? sections : [{ id: 'general' }]).map((section) => {
+                        const rows = visibleBots.filter(bot => (bot.sectionId || 'general') === section.id)
+                        if (sections.length > 1 && rows.length === 0) return null
+                        const label = activeLang === 'zh' ? (section.nameZh || section.name) : (section.name || section.nameZh)
+                        return h(React.Fragment, { key: section.id },
+                          sections.length > 1 ? h('div', { className: 'bm-section' }, label || t('pane.general')) : null,
+                          rows.map(botRow))
+                      }),
+                      hiddenBots.length > 0
+                        ? h(React.Fragment, null,
+                          h('div', { className: 'bm-section' }, t('pane.hidden')),
+                          hiddenBots
+                            .filter(bot => q === '' || `${bot.name} ${bot.role || ''}`.toLowerCase().includes(q))
+                            .map(botRow),
+                          hiddenGroups.map(groupRow))
+                        : (hiddenGroups.length > 0
+                          ? h(React.Fragment, null,
+                            h('div', { className: 'bm-section' }, t('pane.hidden')),
+                            hiddenGroups.map(groupRow))
+                          : null)),
+                  visibleGroups.length > 0
+                    ? h(React.Fragment, null,
+                      h('div', { className: 'bm-section' },
+                        h('span', null, t('pane.groups')),
+                        h('button', { className: 'bm-section-add', onClick: () => setForm({ mode: 'group' }) }, t('pane.newGroup'))),
+                      visibleGroups.map(groupRow))
+                    : h('div', { className: 'bm-section' },
+                      h('span', null, t('pane.groups')),
+                      h('button', { className: 'bm-section-add', onClick: () => setForm({ mode: 'group' }) }, t('pane.newGroup'))))),
             paneCollapsed
               ? paneRailFoot
               : h('div', { className: 'bm-pane-foot' },
                 h('button', {
                   type: 'button',
-                  className: 'bm-pane-foot-btn',
+                  className: 'bm-pane-foot-user',
                   'data-active': isSettingsView ? 'true' : undefined,
                   onClick: () => openSettingsView('soul'),
-                }, h(SettingsIcon, { kind: 'gear' }), t('pane.settings')),
+                },
+                  heroBot ? h(BotAvatarBadge, { bot: heroBot, px: 36 }) : h(SettingsIcon, { kind: 'gear' }),
+                  h('span', { className: 'bm-pane-foot-user-name' }, heroBot ? heroBot.name : t('pane.settings'))),
                 h('button', {
                   type: 'button',
-                  className: 'bm-pane-foot-btn',
+                  className: 'bm-pane-tool bm-pane-foot-grid',
+                  title: t('foot.back'),
+                  'aria-label': t('foot.back'),
                   onClick: toHarness,
-                }, t('foot.back'))))
+                }, gridIcon)))
 
           const newChat = async (bot) => {
             if (chatBusy) return
@@ -15723,6 +16414,7 @@ const DS_THEME_CSS = `
                 models,
                 memory: memoryHub,
                 mcp: mcpInfo,
+                connectors: connectorsInfo,
                 webhooks: webhooksList,
                 notificationLogs,
                 settings: appSettings,
@@ -15809,6 +16501,157 @@ const DS_THEME_CSS = `
                     }))
 
           const fullBleedRight = !form && (isSettingsView || Boolean(screenTab) || Boolean(terminalTab) || activeGroup || Boolean(activeBot) || !activeTab)
+          const menuBot = botMenu ? stored.find(bot => bot.id === botMenu.botId) : null
+          const menuIcon = (d) => h('svg', { viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true },
+            h('path', { d, stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+          const menuItem = (key, label, icon, onPick, extra) => h('button', {
+            key,
+            type: 'button',
+            className: 'bm-ctx-item',
+            role: 'menuitem',
+            ...(extra || {}),
+            onClick: (event) => { event.stopPropagation(); onPick() },
+          }, icon, h('span', null, label))
+          const closeBotMenu = () => { setBotMenu(null); setGroupFly(false); setDeleteArmed(false); setSectionDraft('') }
+          const botMenuNode = menuBot ? (() => {
+            const width = 208
+            const left = Math.max(8, Math.min(botMenu.x, (window.innerWidth || 800) - width - 8))
+            const top = Math.max(8, Math.min(botMenu.y, (window.innerHeight || 600) - 300))
+            const flyLeft = left + width + 168 > (window.innerWidth || 800)
+            const conversationId = menuBot.sessionId || menuBot.id
+            const moveTo = (sectionId) => { void updateBot(menuBot, { sectionId }).then(closeBotMenu).catch(error => setMenuNote(String(error && error.message || error))) }
+            const createSection = () => {
+              const name = sectionDraft.trim()
+              if (name === '') return
+              void hostCommand('section.save', { name, nameZh: name })
+                .then(section => updateBot(menuBot, { sectionId: section.id }))
+                .then(closeBotMenu)
+                .catch(error => setMenuNote(String(error && error.message || error)))
+            }
+            return h('div', {
+              className: 'bm-ctx',
+              role: 'menu',
+              'aria-label': t('pane.menu'),
+              style: { left: `${left}px`, top: `${top}px` },
+              onClick: (event) => event.stopPropagation(),
+              onContextMenu: (event) => { event.preventDefault(); event.stopPropagation() },
+            },
+              menuItem('pin', t(menuBot.pinned || menuBot.builtin === 'chief' ? 'pane.unpin' : 'pane.pin'),
+                menuIcon('M12 17v5M8 3h8l-1 7 3 3H6l3-3-1-7z'),
+                () => {
+                  if (menuBot.builtin === 'chief') { closeBotMenu(); return }
+                  void updateBot(menuBot, { pinned: !menuBot.pinned }).then(closeBotMenu).catch(error => setMenuNote(String(error && error.message || error)))
+                }),
+              h('div', {
+                className: 'bm-ctx-wrap',
+                onMouseEnter: () => setGroupFly(true),
+              },
+                menuItem('group', t('pane.moveGroup'), menuIcon('M3 7h6l2 2h10v10H3V7zM16 12v4M14 14h4'), () => setGroupFly(true), { 'data-open': groupFly ? 'true' : undefined }),
+                groupFly ? h('div', { className: 'bm-ctx bm-ctx-fly', 'data-side': flyLeft ? 'left' : undefined },
+                  menuItem('sec-general', t('pane.general'), null, () => moveTo('general')),
+                  sections.filter(section => section.id !== 'general').map(section => menuItem(
+                    `sec-${section.id}`,
+                    activeLang === 'zh' ? (section.nameZh || section.name) : (section.name || section.nameZh),
+                    null,
+                    () => moveTo(section.id),
+                  )),
+                  h('div', { className: 'bm-ctx-sep' }),
+                  h('input', {
+                    className: 'bm-ctx-name',
+                    value: sectionDraft,
+                    placeholder: t('pane.sectionName'),
+                    'aria-label': t('pane.sectionName'),
+                    onClick: (event) => event.stopPropagation(),
+                    onChange: (event) => setSectionDraft(event.target.value),
+                    onKeyDown: (event) => { if (event.key === 'Enter') { event.preventDefault(); createSection() } },
+                  }),
+                  menuItem('sec-new', t('pane.newSection'), null, createSection),
+                ) : null),
+              menuItem('unread', t(menuBot.unread ? 'pane.markRead' : 'pane.markUnread'),
+                menuIcon('M6 9a6 6 0 1 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9M10 21h4'),
+                () => { void updateBot(menuBot, { unread: !menuBot.unread }).then(closeBotMenu).catch(error => setMenuNote(String(error && error.message || error))) }),
+              menuItem('window', t('pane.newWindow'), menuIcon('M8 8h11v11H8zM5 16V5h11'),
+                () => {
+                  if (menuBot.unread) void updateBot(menuBot, { unread: false }).catch(() => undefined)
+                  openPage({ kind: 'bot', refId: menuBot.id, chatId: 'primary', nonce: `${Date.now()}` })
+                  closeBotMenu()
+                }),
+              h('div', { className: 'bm-ctx-sep' }),
+              menuItem('copy', t('pane.copyId'), menuIcon('M8 8h11v11H8zM5 16V5h11'),
+                () => {
+                  const done = () => { setMenuNote(t('pane.copiedId')); window.setTimeout(closeBotMenu, 700) }
+                  if (navigator.clipboard && navigator.clipboard.writeText) void navigator.clipboard.writeText(conversationId).then(done).catch(() => setMenuNote(t('remote.copyFailed')))
+                  else setMenuNote(t('remote.copyFailed'))
+                }),
+              h('div', { className: 'bm-ctx-sep' }),
+              menuItem('hide', t(menuBot.hidden ? 'pane.unhide' : 'pane.hide'),
+                menuIcon('M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM4 4l16 16'),
+                () => { void updateBot(menuBot, { hidden: !menuBot.hidden }).then(closeBotMenu).catch(error => setMenuNote(String(error && error.message || error))) }),
+              menuItem('delete', deleteArmed ? t('pane.deleteConfirm') : t('card.delete'),
+                menuIcon('M5 7h14M10 7V5h4v2M8 7l1 12h6l1-12'),
+                () => {
+                  if (!deleteArmed) { setDeleteArmed(true); return }
+                  void deleteBot(menuBot).then(() => {
+                    if (activeTab && activeTab.kind === 'bot' && activeTab.refId === menuBot.id) setSelection(null)
+                    closeBotMenu()
+                  }).catch(error => setMenuNote(String(error && error.message || error)))
+                },
+                { 'data-danger': 'true' }),
+              menuNote ? h('div', { className: 'bm-ctx-note' }, menuNote) : null)
+          })() : null
+          const menuGroup = groupMenu ? groups.find(group => group.id === groupMenu.groupId) : null
+          const closeGroupMenu = () => { setGroupMenu(null); setDeleteArmed(false) }
+          const saveGroupFlags = (draft) => hostCommand('room.save', { roomId: menuGroup.id, draft })
+          const groupMenuNode = menuGroup ? (() => {
+            const width = 208
+            const left = Math.max(8, Math.min(groupMenu.x, (window.innerWidth || 800) - width - 8))
+            const top = Math.max(8, Math.min(groupMenu.y, (window.innerHeight || 600) - 280))
+            return h('div', {
+              className: 'bm-ctx',
+              role: 'menu',
+              'aria-label': t('pane.groupMenu'),
+              style: { left: `${left}px`, top: `${top}px` },
+              onClick: (event) => event.stopPropagation(),
+              onContextMenu: (event) => { event.preventDefault(); event.stopPropagation() },
+            },
+              menuItem('pin', t(menuGroup.pinned ? 'pane.unpin' : 'pane.pin'),
+                menuIcon('M12 17v5M8 3h8l-1 7 3 3H6l3-3-1-7z'),
+                () => { void saveGroupFlags({ pinned: !menuGroup.pinned }).then(closeGroupMenu).catch(error => setMenuNote(String(error && error.message || error))) }),
+              menuItem('settings', t('pane.groupSettings'),
+                menuIcon('M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM4 12h2M18 12h2M12 4v2M12 18v2'),
+                () => { setForm({ mode: 'groupEdit', group: menuGroup }); closeGroupMenu() }),
+              menuItem('unread', t(menuGroup.unread ? 'pane.markRead' : 'pane.markUnread'),
+                menuIcon('M6 9a6 6 0 1 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9M10 21h4'),
+                () => { void saveGroupFlags({ unread: !menuGroup.unread }).then(closeGroupMenu).catch(error => setMenuNote(String(error && error.message || error))) }),
+              menuItem('window', t('pane.newWindow'), menuIcon('M8 8h11v11H8zM5 16V5h11'),
+                () => {
+                  if (menuGroup.unread) void saveGroupFlags({ unread: false }).catch(() => undefined)
+                  openPage({ kind: 'group', refId: menuGroup.id, nonce: `${Date.now()}` })
+                  closeGroupMenu()
+                }),
+              h('div', { className: 'bm-ctx-sep' }),
+              menuItem('copy', t('pane.copyId'), menuIcon('M8 8h11v11H8zM5 16V5h11'),
+                () => {
+                  const done = () => { setMenuNote(t('pane.copiedId')); window.setTimeout(closeGroupMenu, 700) }
+                  if (navigator.clipboard && navigator.clipboard.writeText) void navigator.clipboard.writeText(menuGroup.id).then(done).catch(() => setMenuNote(t('remote.copyFailed')))
+                  else setMenuNote(t('remote.copyFailed'))
+                }),
+              h('div', { className: 'bm-ctx-sep' }),
+              menuItem('hide', t(menuGroup.hidden ? 'pane.unhide' : 'pane.hide'),
+                menuIcon('M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM4 4l16 16'),
+                () => { void saveGroupFlags({ hidden: !menuGroup.hidden }).then(closeGroupMenu).catch(error => setMenuNote(String(error && error.message || error))) }),
+              menuItem('delete', deleteArmed ? t('pane.groupDeleteConfirm') : t('group.delete'),
+                menuIcon('M5 7h14M10 7V5h4v2M8 7l1 12h6l1-12'),
+                () => {
+                  if (!deleteArmed) { setDeleteArmed(true); return }
+                  void hostCommand('room.delete', { roomId: menuGroup.id }).then(() => {
+                    if (activeTab && activeTab.kind === 'group' && activeTab.refId === menuGroup.id) setSelection(null)
+                    closeGroupMenu()
+                  }).catch(error => setMenuNote(String(error && error.message || error)))
+                },
+                { 'data-danger': 'true' }),
+              menuNote ? h('div', { className: 'bm-ctx-note' }, menuNote) : null)
+          })() : null
           return h('div', { className: 'bm-page bm-page-split', 'data-bm-theme': bmTheme },
             h('style', null, CSS + DS_THEME_CSS),
             pane,
@@ -15824,6 +16667,8 @@ const DS_THEME_CSS = `
               style: fullBleedRight ? { padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' } : undefined,
             }, tabBar, hostNotice, terminalViews, detail),
             remoteOpen ? h(RemoteDialog, { onClose: () => setRemoteOpen(false) }) : null,
+            botMenuNode,
+            groupMenuNode,
             h(ScreenTakeoverModal, {
               modal: takeoverModal,
               screen: takeoverModal ? (screensMap[takeoverModal.botId] || null) : null,
@@ -15997,7 +16842,11 @@ const DS_THEME_CSS = `
             try { return window.localStorage.getItem('dsh_hostscreen_input_mode') || 'touch' } catch { return 'touch' }
           })
           const [needsKeyframe, setNeedsKeyframe] = useState(false)
+          const needsKeyframeRef = useRef(false)
           const [conflictHolder, setConflictHolder] = useState(null)
+          const [hud, setHud] = useState({ rtt: 0, latency: 0 })
+          const clockRef = useRef({ offset: 0, rtt: 0, synced: false })
+          const pingTimerRef = useRef(null)
 
           const videoCanvasRef = useRef(null)
           const overlayCanvasRef = useRef(null)
@@ -16096,6 +16945,7 @@ const DS_THEME_CSS = `
                 frame.close()
               },
               error: () => {
+                needsKeyframeRef.current = true
                 setNeedsKeyframe(true)
                 try {
                   wsRef.current?.send(JSON.stringify({
@@ -16108,6 +16958,7 @@ const DS_THEME_CSS = `
             })
             dec.configure(webCodecsConfigForCodec(codecName, width, height))
             decoderRef.current = dec
+            needsKeyframeRef.current = true
             setNeedsKeyframe(true)
           }
 
@@ -16124,10 +16975,26 @@ const DS_THEME_CSS = `
             ws.binaryType = 'arraybuffer'
             wsRef.current = ws
 
+            const sendPing = () => {
+              if (disposed || ws.readyState !== 1) return
+              try { ws.send(JSON.stringify({ type: 'ping', t: Date.now() })) } catch (_e) {}
+            }
             ws.onopen = async () => {
               const caps = await probeHostScreenWebCodecs()
               if (disposed) return
               ws.send(JSON.stringify({ type: 'hello', codecs: caps }))
+              sendPing()
+              pingTimerRef.current = window.setInterval(() => {
+                sendPing()
+                const dec = decoderRef.current
+                try {
+                  ws.send(JSON.stringify({
+                    type: 'ack_stats',
+                    rttMs: clockRef.current.rtt || 0,
+                    decodeQueue: dec && typeof dec.decodeQueueSize === 'number' ? dec.decodeQueueSize : 0,
+                  }))
+                } catch (_e) {}
+              }, 1000)
             }
 
             ws.onmessage = async (event) => {
@@ -16144,7 +17011,16 @@ const DS_THEME_CSS = `
                 let msg = null
                 try { msg = JSON.parse(new TextDecoder().decode(payload)) } catch {}
                 if (!msg) return
-                if (msg.type === 'codec_switch') {
+                if (msg.type === 'pong') {
+                  const t0 = Number(msg.t)
+                  const serverTs = Number(msg.ts)
+                  if (Number.isFinite(t0) && Number.isFinite(serverTs)) {
+                    const t3 = Date.now()
+                    const rtt = Math.max(0, t3 - t0)
+                    clockRef.current = { rtt, offset: serverTs - (t0 + rtt / 2), synced: true }
+                    setHud({ rtt, latency: Math.max(0, Math.round(rtt / 2)) })
+                  }
+                } else if (msg.type === 'codec_switch') {
                   activeCodecRef.current = msg.profile || msg.codec || ''
                   setCodecLabel(`${String(msg.codec || '').toUpperCase()} ${msg.hw ? 'HW' : 'SW'}`)
                   resetDecoder(msg.codec, msg.width, msg.height)
@@ -16185,17 +17061,32 @@ const DS_THEME_CSS = `
                 if (!dec || dec.state !== 'configured') return
                 const flags = payload[1]
                 const isKey = (flags & 1) !== 0
-                if (needsKeyframe && !isKey) return
-                if (isKey) setNeedsKeyframe(false)
+                if (needsKeyframeRef.current && !isKey) return
+                if (!isKey && typeof dec.decodeQueueSize === 'number' && dec.decodeQueueSize > 2) {
+                  needsKeyframeRef.current = true
+                  setNeedsKeyframe(true)
+                  try { ws.send(JSON.stringify({ type: 'request_keyframe' })) } catch (_e) {}
+                  return
+                }
+                if (isKey) {
+                  needsKeyframeRef.current = false
+                  setNeedsKeyframe(false)
+                }
                 const ptsMs = new DataView(payload.buffer, payload.byteOffset, 8).getUint32(4, true)
                 const chunkData = payload.subarray(8)
+                const recvAt = Date.now()
                 try {
                   dec.decode(new window.EncodedVideoChunk({
                     type: isKey ? 'key' : 'delta',
                     timestamp: ptsMs * 1000,
                     data: chunkData,
                   }))
+                  const clock = clockRef.current
+                  if (clock.synced) {
+                    setHud({ rtt: clock.rtt, latency: Math.max(0, Math.round(clock.rtt / 2)) })
+                  }
                 } catch {
+                  needsKeyframeRef.current = true
                   setNeedsKeyframe(true)
                   ws.send(JSON.stringify({ type: 'request_keyframe' }))
                 }
@@ -16208,6 +17099,10 @@ const DS_THEME_CSS = `
 
             return () => {
               disposed = true
+              if (pingTimerRef.current) {
+                window.clearInterval(pingTimerRef.current)
+                pingTimerRef.current = null
+              }
               try { ws.close(1000, 'dialog closed') } catch {}
               if (decoderRef.current) {
                 try { decoderRef.current.close() } catch {}
@@ -16256,6 +17151,8 @@ const DS_THEME_CSS = `
                 h(HostScreenIcon, { size: 16 }),
                 h('strong', { style: { fontSize: '13.5px' } }, '物理主屏幕'),
                 h('span', { className: 'bm-hs-pill' }, codecLabel),
+                h('span', { className: 'bm-hs-pill' }, hud.rtt ? `RTT ${hud.rtt}ms` : 'RTT —'),
+                h('span', { className: 'bm-hs-pill' }, hud.latency ? `延迟 ${hud.latency}ms` : '延迟 —'),
                 holderLabel ? h('span', { className: 'bm-hs-pill' }, takenOver ? '已接管' : `${holderLabel} 接管中`) : null,
                 h('div', { style: { marginLeft: 'auto', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
                   h('button', {
@@ -17300,6 +18197,7 @@ const DS_THEME_CSS = `
           const [confirmPassword, setConfirmPassword] = useState('')
           const [codeCooldown, setCodeCooldown] = useState(0)
           const [githubFlow, setGithubFlow] = useState(null)
+          const [latencyProbe, setLatencyProbe] = useState(null)
           const githubFlowRef = useRef(null)
           githubFlowRef.current = githubFlow
           const toastTimer = useRef(null)
@@ -17829,13 +18727,38 @@ const DS_THEME_CSS = `
               }, t('remote.hubLogout')))
             : null
 
+          const runLatencyProbe = async () => {
+            setBusy(t('remote.latencyProbeBusy'))
+            try {
+              const result = await hostCommand('remote.probeLatency', {})
+              setLatencyProbe(result || null)
+              if (result && result.ok) flash(t('remote.latencyProbeOk').replace('{ms}', String(result.rttMs || 0)))
+              else setError(t('remote.latencyProbeFail'))
+            } catch (err) {
+              setLatencyProbe({ ok: false, error: err && err.message ? err.message : String(err) })
+              setError(t('remote.latencyProbeFail'))
+            } finally {
+              setBusy('')
+            }
+          }
+
           const connectedPane = h('div', { className: 'bm-remote-status-card' },
             h('div', { className: 'bm-remote-status-icon' }, h(RemoteIcon, { size: 18 })),
             h('div', { className: 'bm-remote-status-copy' },
               h('div', { className: 'bm-remote-status-title' },
                 statusState === 'online' ? '持久连接在线' : '正在建立持久连接'),
               h('div', { className: 'bm-remote-status-desc' },
-                '本机保持与中继账号的长连接。App 登录同一账号后自动发现设备并发起 E2EE 连接。')),
+                '本机保持与中继账号的长连接。App 登录同一账号后自动发现设备并发起 E2EE 连接。'),
+              h('div', { className: 'bm-remote-status-desc', style: { marginTop: '8px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+                h('button', {
+                  type: 'button',
+                  className: 'bm-remote-btn',
+                  disabled: Boolean(busy),
+                  onClick: () => { void runLatencyProbe() },
+                }, t('remote.latencyProbe')),
+                h('span', null, latencyProbe && latencyProbe.ok
+                  ? t('remote.latencyProbeOk').replace('{ms}', String(latencyProbe.rttMs || 0))
+                  : (latencyProbe ? t('remote.latencyProbeFail') : '')))),
             h('span', {
               className: 'bm-remote-status-pill',
               'data-state': statusState,
@@ -17928,6 +18851,16 @@ const DS_THEME_CSS = `
               props.wide === false ? null : h('span', null, t('remote.button'))),
             open ? h(RemoteDialog, { onClose: () => setOpen(false) }) : null)
         }
+
+        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+          name: 'sidebar.footer.action',
+          id: 'botmode.host-screen',
+          order: 12,
+          label: () => (typeof locale.getLocale === 'function'
+            ? (String((locale.getLocale() || {}).active || '').startsWith('zh') ? '主屏幕' : 'Host Screen')
+            : 'Host Screen'),
+          locale: NS,
+        }, HostScreenFooterButton))
 
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action',

@@ -170,6 +170,7 @@ try {
     const memMd = await readFile(join(botA.dir, 'MEMORY.md'), 'utf8')
     assert.ok(memMd.includes('Capability Dispatch Index'))
     assert.ok(memMd.includes('browser-desktop-automation'))
+    assert.ok(memMd.includes('cua-driver'))
     assert.ok(memMd.includes('bot-team-control'))
     assert.ok(memMd.includes('scheduled-routines'))
     assert.ok(memMd.includes(store.mcpConfigPath))
@@ -197,6 +198,7 @@ try {
     assert.equal(savedHubItems.length, 1, 'bootstrap seed must be idempotent')
     assert.equal(savedHubItems[0].scene, 'bot-bootstrap')
     assert.ok(savedHubItems[0].content.includes('browser-desktop-automation'))
+    assert.ok(savedHubItems[0].content.includes('cua-driver'))
 
     const roomPersona = await personaBlock(store, botA, store.state, {
       kind: 'room',
@@ -234,7 +236,7 @@ try {
     // In Bot Mode: Bot skills > Normal skills, AND all 5 built-in skills + shared normal skills are visible
     const discovered = await discoverBotSkills(store, bot)
     const names = discovered.map(s => s.name)
-    for (const builtin of ['browser-desktop-automation', 'bot-team-control', 'scheduled-routines', 'room-completion', 'team-collaboration']) {
+    for (const builtin of ['browser-desktop-automation', 'cua-driver', 'bot-team-control', 'scheduled-routines', 'room-completion', 'team-collaboration']) {
       assert.ok(names.includes(builtin), `expected built-in skill ${builtin}`)
     }
     assert.ok(names.includes('oss-browser-demo'), 'Bot Mode should share normal-mode OSS skills')
@@ -573,6 +575,8 @@ try {
     assert.ok(guard({ agent: normalAgent, name: 'scheduled_tasks' }))
     assert.ok(ALL_BOT_SCOPED_TOOLS.includes('bot_manage'))
     assert.ok(ALL_BOT_SCOPED_TOOLS.includes('room_manage'))
+    assert.ok(ALL_BOT_SCOPED_TOOLS.includes('connector_list'))
+    assert.ok(ALL_BOT_SCOPED_TOOLS.includes('connector_call'))
 
     for (const d of effects) {
       if (typeof d === 'function') d()

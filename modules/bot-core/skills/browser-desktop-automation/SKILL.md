@@ -44,6 +44,7 @@ Before launching any browser or GUI window, check if the task can be solved dete
 For web pages, SaaS portals, and Electron apps, prefer fast headless/CDP automation via open-source tools before pixel clicking:
 
 > **HARD RULE — Web pages always stay at L2.** Use `agent-browser` for every normal Web page. Only drop down to L3 GUI when the task genuinely involves a native desktop App, an OS file dialog, or a real Chrome profile that MUST persist. Do NOT grind a web page with pixel clicking at L3 just because a locator was awkward — that is exactly the failure this rule prevents.
+> **Host native apps use CUA.** When the target is a real macOS / Windows / Linux application on the host desktop (not this Bot's isolated BotScreen), load `cua-driver` and call `mcp__cua-driver__*` instead of `screen_*`.
 1. **Primary CLI (`agent-browser`)**:
    - First load its up-to-date workflow if needed (`skill({ name: "agent-browser" })` or `agent-browser skills get core`).
    - On Linux ARM64 where Chrome for Testing is unavailable, ensure Chrome points to system Chrome (`--executable-path /usr/bin/google-chrome` or `AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/google-chrome`).
@@ -127,7 +128,7 @@ Every Bot owns an isolated 1280×720 Linux virtual desktop. Operate strictly in 
      - ✅ Good: `"官网登录滑块验证码经 2 次拖拽与刷新更换图片仍校验失败，路线已走不通"` + `tried: "分别通过 screen_drag 慢速拖动滑块与点击刷新换图重试 2 次均提示验证失败"`
      - ❌ Bad (rejected by runtime guard): `"需要人工帮助"`, `"请接管处理"`, `"登录失败"`, `"卡住了"` — never submit vague reasons without stating the exact site/page and blocker.
 4. **Step aside completely during takeover (Rule 5)**:
-   - Do not execute any `screen_*`, `vault_fill`, `agent-browser`, Playwright, or browser MCP calls until control is returned.
+   - Do not execute any `screen_*`, `mcp__cua-driver__*`, `vault_fill`, `agent-browser`, Playwright, or browser MCP calls until control is returned.
 5. **Post-Takeover Verification, Authorization Boundary & Memory**:
    - Inspect the returned post-takeover screenshot before taking the next action — do not assume prior coordinates still apply.
    - Remember **Takeover ≠ Authorization (Rule 4)**: if the next step involves purchasing, disclosing sensitive info, or retrying an ambiguous action, call `request_action_confirmation` first.

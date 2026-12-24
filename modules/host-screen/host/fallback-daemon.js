@@ -463,6 +463,11 @@ export class FallbackHostScreenDaemon {
       }
       return
     }
+    if (msg.type === 'set_bitrate') {
+      const kbps = Math.max(500, Math.min(20000, Number(msg.kbps) || this.bitrateKbps))
+      this.bitrateKbps = kbps
+      return
+    }
     if (msg.type === 'input') {
       this.#injectInput(msg)
     }
@@ -497,7 +502,7 @@ export class FallbackHostScreenDaemon {
   #buildFfmpegArgs(useHw) {
     const fpsStr = String(this.fps)
     const bitrate = `${this.bitrateKbps}k`
-    const gop = String(Math.max(15, this.fps * 2))
+    const gop = String(Math.max(1, this.fps))
     const commonOut = [
       '-pix_fmt', 'yuv420p',
       '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',

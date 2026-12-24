@@ -96,6 +96,13 @@ Quay Bot maps each of those onto **real DeepSeek Harness primitives** instead of
 - **Human takeover that behaves**: a console click or any key/pointer event switches to `HUMAN_TAKEOVER`, and agent input returns **423 Locked** (by default screenshots too). `screen_request_help` enters `NEED_HUMAN` and pushes an alert; `wait_human_release` blocks until release.
 - **Self-laid desktop shell**: xfwm4 / openbox, picom compositing, pcmanfm wallpaper, dual tint2 (top bar + rounded translucent dock) and a custom icon layer (python-xlib + PIL single-window composition, double-click executes without the `.desktop` trust dance).
 
+### Host computer use (trycua/cua)
+
+- **Built into every Bot**: startup registers `cua-driver` in `$DSH_HOME/botmode/mcp.json`, so every Bot can call `mcp__cua-driver__apps` / `computer` / `browser` / `get_guide`.
+- **Window-scoped control**: `apps.select` locks one window. That window gets a neon frame, the agent pointer stays inside it, and clicks/typing go to the window itself even if another window is in front.
+- **Skill**: the bundled `cua-driver` skill routes ordinary web pages to `agent-browser`, this Bot's isolated virtual desktop to `screen_*`, and real host-native apps to CUA.
+- **Driver**: reuse an existing `cua-driver` when present; otherwise install it in the background to `$DSH_HOME/botmode/cua/bin`. On macOS the user still grants Accessibility and Screen Recording to CuaDriver. Disable the server under Settings → MCP.
+
 ![BotScreen: two independent virtual screens, 1280×720 each](./docs/images/desktops.png)
 
 ### Remote entry point

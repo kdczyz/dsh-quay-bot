@@ -216,6 +216,8 @@ int main(int argc, char** argv) {
   std::string source = "x11";
   int targetFps = 30;
   int bitrateKbps = 10000;
+  int liveBitrateKbps = 10000;
+  uint64_t lastBitrateRecoverMs = 0;
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
@@ -227,6 +229,7 @@ int main(int argc, char** argv) {
     else if (arg == "--fps" && i + 1 < argc) targetFps = std::max(5, std::min(60, std::atoi(argv[++i])));
     else if (arg == "--bitrate" && i + 1 < argc) bitrateKbps = std::max(300, std::atoi(argv[++i]));
   }
+  liveBitrateKbps = bitrateKbps;
 
   std::signal(SIGINT, onSignal);
   std::signal(SIGTERM, onSignal);
@@ -306,6 +309,13 @@ int main(int argc, char** argv) {
         } else if (type == "request_keyframe") {
           std::lock_guard<std::mutex> lock(stateMu);
           forceKeyframeNext = true;
+        } else if (type == "set_bitrate") {
+          int kbps = static_cast<int>(jsonGetNumber(text, "kbps", bitrateKbps));
+          kbps = std::max(500, std::min(20000, kbps));
+          std::lock_guard<std::mutex> lock(stateMu);
+          bitrateKbps = kbps;
+          liveBitrateKbps = kbps;
+          if (encoder) encoder->reconfigureBitrate(liveBitrateKbps);
         } else if (type == "stream_pause") {
           bool paused = jsonGetBool(text, "paused", false);
           std::lock_guard<std::mutex> lock(stateMu);
@@ -462,7 +472,7 @@ int main(int argc, char** argv) {
       parseCodecProfile(targetProfile, cid, hw);
       std::string encErr;
       auto nextEnc = createVideoEncoder(targetProfile, encErr);
-      if (!nextEnc || !nextEnc->init(cid, capture->nativeWidth(), capture->nativeHeight(), targetFps, bitrateKbps, encErr)) {
+      if (!nextEnc || !nextEnc->init(cid, capture->nativeWidth(), capture->nativeHeight(), targetFps, liveBitrateKbps, encErr)) {
         std::cerr << "[dsh-hostscreen] encoder init failed profile=" << targetProfile
                   << " err=" << encErr << "\n";
         {
@@ -590,13 +600,28 @@ int main(int argc, char** argv) {
         epkt.data.size());
     bool anyDrop = false;
     for (auto& c : activeClients) {
-      if (!c->sendBinary(binPkt)) anyDrop = true;
+      if (!c->sendBinary(binPkt, true)) anyDrop = true;
+    }
+
+    if (anyDrop) {
+      liveBitrateKbps = std::max(800, liveBitrateKbps * 4 / 5);
+      if (encoder) encoder->reconfigureBitrate(liveBitrateKbps);
+      std::lock_guard<std::mutex> lock(stateMu);
+      forceKeyframeNext = true;
+    } else if (liveBitrateKbps < bitrateKbps) {
+      const uint64_t tRecover = nowMs();
+      if (tRecover - lastBitrateRecoverMs >= 2000) {
+        lastBitrateRecoverMs = tRecover;
+        liveBitrateKbps = std::min(bitrateKbps, liveBitrateKbps + std::max(200, bitrateKbps / 10));
+        if (encoder) encoder->reconfigureBitrate(liveBitrateKbps);
+      }
     }
 
     std::string tripReason;
     {
       std::lock_guard<std::mutex> lock(stateMu);
-      if (breaker.recordFrameEncode(activeProfile, encMs, 1000.0 / targetFps, anyDrop, nowMs(), tripReason)) {
+      // 发送拥塞走码率回退，不再把丢帧当成编码档故障去熔断切编码。
+      if (breaker.recordFrameEncode(activeProfile, encMs, 1000.0 / targetFps, false, nowMs(), tripReason)) {
         encoder.reset();
         activeProfile.clear();
         needRecomputeCodec = true;

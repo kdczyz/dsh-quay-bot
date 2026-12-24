@@ -233,6 +233,9 @@ export class Rooms {
             : 0
         }
         if (idleRoundLimit !== undefined) room.budget.idleRoundLimit = idleRoundLimit
+        if (typeof draft.pinned === 'boolean') room.pinned = draft.pinned
+        if (typeof draft.hidden === 'boolean') room.hidden = draft.hidden
+        if (typeof draft.unread === 'boolean') room.unread = draft.unread
         room.updatedAt = now
         return room
       }
@@ -247,6 +250,9 @@ export class Rooms {
         memberIds: [...new Set(draft.memberIds)],
         mode,
         leadBotId: typeof draft.leadBotId === 'string' ? draft.leadBotId : '',
+        pinned: draft.pinned === true,
+        hidden: draft.hidden === true,
+        unread: draft.unread === true,
         status: 'idle',
         settledReason: '',
         needsYou: false,

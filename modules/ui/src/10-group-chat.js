@@ -324,7 +324,7 @@
             const node = inputRef.current
             if (!node) return
             node.style.height = 'auto'
-            node.style.height = `${Math.min(120, node.scrollHeight)}px`
+            node.style.height = `${Math.min(168, node.scrollHeight)}px`
           }, [text])
           const settings = props.settings || {}
           const showActivityStrip = Boolean(settings.groupChat && settings.groupChat.showActivityStrip)
@@ -738,6 +738,7 @@
                   }, '×'))))
                 : null,
               h('form', { className: 'bm-compose bm-compose-card', onSubmit: send,
+                'data-ready': text.trim() !== '' ? 'true' : undefined,
                 onClick: (event) => {
                   const el = event.target
                   if (el && el.closest && el.closest('button, input, textarea, a, select')) return

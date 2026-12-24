@@ -30,6 +30,8 @@ import { Approvals } from './modules/bot-core/security/approvals.js'
 import { MemoryManager } from './modules/bot-core/memory/manager.js'
 import { MemoryReflector } from './modules/bot-core/memory/reflection.js'
 import { BotMcpRegistry } from './modules/bot-core/mcp/mcp.js'
+import { ensureBuiltinCuaMcp } from './modules/bot-core/mcp/cua.js'
+import { ConnectorManager } from './modules/bot-core/connectors/manager.js'
 import { NotificationHub, WebhookManager } from './modules/settings/channels.js'
 import { personaBlock, seedInitialMemoryHub, syncBotFiles, syncTeamFiles } from './modules/bot-core/persona/persona.js'
 import { botModelCatalog, modelAcceptsImages, resolveBotSelection } from './modules/bot-core/persona/models.js'
@@ -84,10 +86,11 @@ const SCREEN_TOOLS = [
 ]
 const SYSTEM_TOOLS = ['system_info']
 const ARTIFACT_TOOLS = ['publish_artifact', 'home_file_download']
+const CONNECTOR_TOOLS = ['connector_list', 'connector_call']
 const ORCHESTRATION_TOOLS = ['bot_manage', 'room_manage']
 const ROOM_COORDINATION_TOOLS = ['claim_subtask', 'room_task_progress', 'room_finish_task']
-const DEFAULT_PRIMARY_TOOLS = ['message_agent', 'bot_team', 'scheduled_tasks', ...ORCHESTRATION_TOOLS, ...MEMORY_TOOLS, ...SCREEN_TOOLS, ...SYSTEM_TOOLS, ...ARTIFACT_TOOLS]
-const DEFAULT_ROOM_TOOLS = ['bot_team', ...ROOM_COORDINATION_TOOLS, ...MEMORY_TOOLS, ...SCREEN_TOOLS, ...SYSTEM_TOOLS, ...ARTIFACT_TOOLS]
+const DEFAULT_PRIMARY_TOOLS = ['message_agent', 'bot_team', 'scheduled_tasks', ...ORCHESTRATION_TOOLS, ...MEMORY_TOOLS, ...SCREEN_TOOLS, ...SYSTEM_TOOLS, ...ARTIFACT_TOOLS, ...CONNECTOR_TOOLS]
+const DEFAULT_ROOM_TOOLS = ['bot_team', ...ROOM_COORDINATION_TOOLS, ...MEMORY_TOOLS, ...SCREEN_TOOLS, ...SYSTEM_TOOLS, ...ARTIFACT_TOOLS, ...CONNECTOR_TOOLS]
 export const ALL_BOT_SCOPED_TOOLS = [
   'message_agent',
   'bot_team',
@@ -98,6 +101,7 @@ export const ALL_BOT_SCOPED_TOOLS = [
   ...SCREEN_TOOLS,
   ...SYSTEM_TOOLS,
   ...ARTIFACT_TOOLS,
+  ...CONNECTOR_TOOLS,
 ]
 const BOT_SCOPED_TOOL_SET = new Set(ALL_BOT_SCOPED_TOOLS)
 
@@ -181,7 +185,11 @@ async function handleScreenWsUpgrade({ req, socket, head, screen, connection, pe
     let buf = Buffer.alloc(0)
     const finish = () => { try { socket.destroy() } catch {}; try { upstream.destroy() } catch {} }
 
-    upstream.on('connect', () => upstream.write(handshake))
+    socket.setNoDelay?.(true)
+    upstream.on('connect', () => {
+      upstream.setNoDelay?.(true)
+      upstream.write(handshake)
+    })
     upstream.on('data', (chunk) => {
       if (!handshaken) {
         buf = Buffer.concat([buf, chunk])
@@ -222,6 +230,7 @@ export function apply(ctx) {
   const store = new BotStore(join(home, 'botmode'))
   const memory = new MemoryManager(store, logger)
   const mcp = new BotMcpRegistry(ctx, store, logger)
+  const connectors = new ConnectorManager({ store, logger })
   const dispatcher = new Dispatcher(
     ctx,
     store,
@@ -258,6 +267,7 @@ export function apply(ctx) {
     approvals,
     memory,
     mcp,
+    connectors,
     screen,
     hostScreen,
     terminals,
@@ -336,7 +346,18 @@ export function apply(ctx) {
     .then(async () => {
       await memory.ensureReady()
       await mcp.load().catch(() => undefined)
+      await ensureBuiltinCuaMcp({ mcp, store, logger, install: false }).catch((error) => {
+        logger?.warn?.(`botmode: cua-driver MCP seed failed: ${String(error)}`)
+      })
       mcp.syncToHostManager()
+      void ensureBuiltinCuaMcp({ mcp, store, logger, install: true })
+        .then(() => mcp.syncToHostManager())
+        .catch((error) => {
+          logger?.warn?.(`botmode: cua-driver computer-use setup failed: ${String(error)}`)
+        })
+      await api.ensureDefaultChiefBot().catch((error) => {
+        logger?.warn?.(`botmode: default chief Bot seed failed: ${String(error)}`)
+      })
       // Apply saved gateway / system monitoring settings before warming up the gateway.
       const sysCfg = store.state?.settings?.system
       if (sysCfg && typeof sysCfg === 'object') {
@@ -2138,6 +2159,48 @@ export function apply(ctx) {
         },
       },
     )
+    defs.push({
+      name: 'connector_list',
+      description: 'List account-level connectors (Email, Cloudflare, GitHub, Slack) and whether each one is connected. Secrets are never returned.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: String(value) }],
+      },
+      async execute(_args, exec) {
+        const caller = await resolveCallerBot(exec)
+        if (!caller) return JSON.stringify({ ok: false, error: 'This Session is not a Bot.' })
+        return JSON.stringify(await connectors.listForBot())
+      },
+    })
+    defs.push({
+      name: 'connector_call',
+      description: 'Call a connected account connector. Email: inbox/read/send. Cloudflare: verify/zones/dns_list/dns_upsert/dns_delete/purge. GitHub: me/repos/issues. Slack: me/channels/post. Mutating actions ask the user for approval. Never ask the user to paste secrets into chat.',
+      parameters: {
+        type: 'object',
+        properties: {
+          connector: { type: 'string', enum: ['email', 'cloudflare', 'github', 'slack'], description: 'Connector id.' },
+          action: { type: 'string', description: 'Action name for that connector.' },
+          params: { type: 'object', description: 'Action parameters, e.g. { to, subject, body } or { zoneId, type, name, content }.' },
+        },
+        required: ['connector', 'action'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: String(value) }],
+      },
+      async execute(args, exec) {
+        const caller = await resolveCallerBot(exec)
+        if (!caller) return JSON.stringify({ ok: false, error: 'This Session is not a Bot.' })
+        const result = await connectors.call({
+          connector: args?.connector,
+          action: args?.action,
+          params: args?.params && typeof args.params === 'object' ? args.params : {},
+        }, { caller, approvals })
+        return JSON.stringify(result)
+      },
+    })
     // Password vault tools: card create / fill / status. None can return a secret.
     defs.push(...buildVaultTools(resolveCallerBot))
     return defs

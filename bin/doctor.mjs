@@ -160,6 +160,8 @@ if (process.platform === 'darwin') {
     console.log(`${mark(vmDiag.imageCached)} Linux MicroVM image (${platformInfo.vmArch})${vmDiag.imageCached ? ' · cached' : ' · will auto-download on first boot (CN + Global mirrors)'}`)
     console.log(`  mirrors (${preferredRegion} preferred): ${channels.map(c => `${c.name}[${c.region}]`).join(', ')}`)
     console.log(`${mark(health.ok)} gateway ${health.url}${health.ok ? ` · api v${health.apiVersion}` : ''}`)
+    const cuaBin = which('cua-driver')
+    console.log(`${mark(Boolean(cuaBin))} cua-driver host computer use${cuaBin ? ` · ${cuaBin}` : ' · plugin will install on boot if missing'}`)
     console.log(`${serviceable ? '\nready — installs directly in DSH with zero Docker/Python/TCC setup' : `\nnot ready — ${platformInfo.reason || 'upgrade Node.js'}`}\n`)
   }
   process.exit(serviceable ? 0 : 1)
@@ -198,6 +200,8 @@ if (process.platform === 'win32') {
     console.log(`${mark(vmDiag.distroImported)} private WSL2 distro '${vmDiag.distro}' (${platformInfo.vmArch})${vmDiag.distroImported ? ` · ${platformInfo.distroState || 'imported'}` : ' · will auto-download & import on first boot (CN + Global mirrors)'}`)
     console.log(`  mirrors (${preferredRegion} preferred): ${channels.map(c => `${c.name}[${c.region}]`).join(', ')}`)
     console.log(`${mark(health.ok)} gateway ${health.url}${health.ok ? ` · api v${health.apiVersion}` : ''}`)
+    const cuaBin = which('cua-driver')
+    console.log(`${mark(Boolean(cuaBin))} cua-driver host computer use${cuaBin ? ` · ${cuaBin}` : ' · plugin will install on boot if missing'}`)
     console.log(`${serviceable ? '\nready — installs directly in DSH with zero Docker/driver setup' : `\nnot ready — ${platformInfo.reason || 'upgrade Node.js'}`}\n`)
   }
   if (platformInfo.fixHint) {
@@ -243,6 +247,8 @@ if (!HINT_ONLY) {
   console.log(`${mark(depsOk)} python deps (fastapi uvicorn python-multipart pillow python-xlib websockets httpx mss)${depsOk ? '' : (wheelsOk ? ' · will install from bundled wheels' : ' · will install from PyPI')}`)
   console.log(`${mark(binsOk)} system bins${missingBins.length ? ` · missing: ${missingBins.join(', ')} (auto-installed on boot)` : ''}`)
   console.log(`${mark(health.ok)} gateway ${health.url}${health.ok ? ` · api v${health.apiVersion}` : ''}`)
+  const cuaBin = which('cua-driver')
+  console.log(`${mark(Boolean(cuaBin))} cua-driver host computer use${cuaBin ? ` · ${cuaBin}` : ' · plugin will install on boot if missing'}`)
   for (const set of report.bundledWheels) console.log(`${mark(set.present)} bundled wheels vendor/wheels/${set.dir}`)
   const note = offlineCoversInterpreter || depsOk ? '' : '\nnote: bundled wheels cover CPython 3.12 only; this interpreter gets its deps from PyPI on first boot.'
   console.log(`${serviceable ? '\nready — the plugin installs and boots without further setup' : '\nnot ready — see the commands below'}${note}\n`)

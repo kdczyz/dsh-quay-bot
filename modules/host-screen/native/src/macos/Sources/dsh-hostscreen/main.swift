@@ -170,10 +170,18 @@ final class ClientConn: @unchecked Sendable {
         self.nw = nw
     }
 
-    func sendBinary(_ dshv: Data) {
-        guard upgraded else { return }
+    var inflightSends = 0
+
+    @discardableResult
+    func sendBinary(_ dshv: Data, dropIfBusy: Bool = false) -> Bool {
+        guard upgraded else { return false }
+        if dropIfBusy && inflightSends >= 2 { return false }
         let frame = encodeWsFrame(opcode: 0x02, payload: dshv)
-        nw.send(content: frame, completion: .contentProcessed { _ in })
+        inflightSends += 1
+        nw.send(content: frame, completion: .contentProcessed { [weak self] _ in
+            self?.inflightSends = max(0, (self?.inflightSends ?? 1) - 1)
+        })
+        return true
     }
 
     func sendPong(_ payload: Data) {
@@ -196,7 +204,10 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private let port: UInt16
     private let token: String
     private let targetFps: Int
-    private let bitrateKbps: Int
+    private let source: String
+    private var bitrateKbps: Int
+    private var configuredBitrateKbps: Int
+    private var lastBitrateRecoverMs: UInt64 = 0
 
     private var listener: NWListener?
     private var clients: [ObjectIdentifier: ClientConn] = [:]
@@ -219,6 +230,9 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private var lastCursorHash: UInt64 = 0
     private var pendingForceKf = true
     private var keyframeRetryWork: DispatchWorkItem?
+    private var syntheticTimer: DispatchSourceTimer?
+    private var syntheticTick: UInt32 = 0
+    private var syntheticCursorSent = false
     private let startUptimeNs = DispatchTime.now().uptimeNanoseconds
     /// SCDisplay.width/height 是像素尺寸；CGEvent 使用全局显示坐标（Retina 下是点）。
     /// 必须用 display.frame（或 CGDisplayBounds）换算，否则 Retina 上鼠标坐标会整体放大 2 倍。
@@ -231,16 +245,23 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private var activeMouseEventNumber: Int64 = 1
     private var requestedAxOnce = false
 
-    init(port: UInt16, token: String, fps: Int, bitrateKbps: Int) {
+    init(port: UInt16, token: String, fps: Int, bitrateKbps: Int, source: String = "") {
         self.port = port
         self.token = token
         self.targetFps = max(5, min(60, fps))
+        self.source = source
         self.bitrateKbps = max(300, min(20000, bitrateKbps))
+        self.configuredBitrateKbps = self.bitrateKbps
         super.init()
-        let b = CGDisplayBounds(CGMainDisplayID())
-        if b.width >= 2 && b.height >= 2 {
-            self.width = max(2, Int(b.width) & ~1)
-            self.height = max(2, Int(b.height) & ~1)
+        if source == "synthetic" {
+            self.width = 1280
+            self.height = 720
+        } else {
+            let b = CGDisplayBounds(CGMainDisplayID())
+            if b.width >= 2 && b.height >= 2 {
+                self.width = max(2, Int(b.width) & ~1)
+                self.height = max(2, Int(b.height) & ~1)
+            }
         }
     }
 
@@ -264,7 +285,112 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
             self?.acceptConnection(nw)
         }
         listener?.start(queue: queue)
-        startCaptureWithRetry()
+        if source == "synthetic" {
+            startSyntheticCapture()
+        } else {
+            startCaptureWithRetry()
+        }
+    }
+
+    private func startSyntheticCapture() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.captureReady = true
+            self.captureError = ""
+            self.setupEncoderSync(codec: self.activeCodec)
+            self.sendCodecSwitch(to: nil)
+            let timer = DispatchSource.makeTimerSource(queue: self.queue)
+            let intervalMs = max(16, 1000 / max(1, self.targetFps))
+            timer.schedule(deadline: .now(), repeating: .milliseconds(intervalMs))
+            timer.setEventHandler { [weak self] in
+                self?.emitSyntheticFrame()
+            }
+            self.syntheticTimer = timer
+            timer.resume()
+            logMsg("synthetic capture started \(self.width)x\(self.height) codec=\(self.activeProfile)")
+        }
+    }
+
+    private func emitSyntheticFrame() {
+        let hasClients = clients.values.contains { $0.upgraded && !$0.paused }
+        syntheticTick &+= 1
+        guard let pb = makeSyntheticPixelBuffer(tick: syntheticTick) else { return }
+        lastPixelBuffer = pb
+        if hasClients {
+            sendSyntheticCursor(to: nil)
+            guard let sess = vtSession else { return }
+            let force = pendingForceKf
+            pendingForceKf = false
+            let props: CFDictionary? = force ? ([kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary) : nil
+            VTCompressionSessionEncodeFrame(sess, imageBuffer: pb, presentationTimeStamp: nextMonotonicPts(), duration: .invalid, frameProperties: props, sourceFrameRefcon: nil, infoFlagsOut: nil)
+        }
+    }
+
+    private func makeSyntheticPixelBuffer(tick: UInt32) -> CVPixelBuffer? {
+        var pb: CVPixelBuffer?
+        let attrs: [String: Any] = [kCVPixelBufferIOSurfacePropertiesKey as String: [:]]
+        let status = CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            width,
+            height,
+            kCVPixelFormatType_32BGRA,
+            attrs as CFDictionary,
+            &pb
+        )
+        guard status == kCVReturnSuccess, let pb else { return nil }
+        CVPixelBufferLockBaseAddress(pb, [])
+        defer { CVPixelBufferUnlockBaseAddress(pb, []) }
+        guard let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
+        let stride = CVPixelBufferGetBytesPerRow(pb)
+        let bx = Int((tick * 17) % UInt32(max(1, width - 120)))
+        let by = Int((tick * 11) % UInt32(max(1, height - 80)))
+        for y in 0..<height {
+            let row = base.advanced(by: y * stride).assumingMemoryBound(to: UInt8.self)
+            for x in 0..<width {
+                let inBox = x >= bx && x < bx + 120 && y >= by && y < by + 80
+                let i = x * 4
+                row[i + 0] = inBox ? 64 : UInt8((x * 255) / max(1, width))
+                row[i + 1] = inBox ? 160 : UInt8((y * 255) / max(1, height))
+                row[i + 2] = inBox ? 245 : UInt8((tick * 13) & 0xff)
+                row[i + 3] = 255
+            }
+        }
+        return pb
+    }
+
+    private func sendSyntheticCursor(to target: ClientConn?) {
+        let nx = Float(0.5)
+        let ny = Float(0.5)
+        var body = Data(count: 13)
+        var xBits = nx.bitPattern.littleEndian
+        var yBits = ny.bitPattern.littleEndian
+        var cseq = nextSeq().littleEndian
+        body.replaceSubrange(0..<4, with: Data(bytes: &xBits, count: 4))
+        body.replaceSubrange(4..<8, with: Data(bytes: &yBits, count: 4))
+        body.replaceSubrange(8..<12, with: Data(bytes: &cseq, count: 4))
+        body[12] = 1
+        let posPkt = buildDshv(type: .cursorPos, flags: 0, seq: nextSeq(), payload: body)
+        if let target { target.sendBinary(posPkt) } else { broadcast(posPkt) }
+
+        if syntheticCursorSent && target == nil { return }
+        syntheticCursorSent = true
+        var rgba = Data(count: 16 * 16 * 4)
+        rgba.withUnsafeMutableBytes { ptr in
+            guard let base = ptr.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            for i in 0..<(16 * 16) {
+                base[i * 4 + 0] = 255
+                base[i * 4 + 1] = 255
+                base[i * 4 + 2] = 255
+                base[i * 4 + 3] = 255
+            }
+        }
+        let shapePkt = buildDshv(
+            type: .cursorShape,
+            flags: 0,
+            seq: nextSeq(),
+            payload: pktBodyFix(h: 0x123456789abcdef0, w: 16, ht: 16, hx: 1, hy: 1, rgba: rgba)
+        )
+        if let target { target.sendBinary(shapePkt) } else { broadcast(shapePkt) }
     }
 
     private func startCaptureWithRetry() {
@@ -332,7 +458,7 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
             let wsClients = clients.values.filter { $0.upgraded }.count
             let obj: [String: Any] = [
                 "ok": true,
-                "backend": "macos-sck",
+                "backend": source == "synthetic" ? "synthetic" : "macos-sck",
                 "width": width,
                 "height": height,
                 "activeCodec": activeProfile,
@@ -376,7 +502,11 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
             let resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"
             cli.upgraded = true
             cli.nw.send(content: Data(resp.utf8), completion: .contentProcessed { _ in })
-            sendCursorNow(to: cli)
+            if source == "synthetic" {
+                sendSyntheticCursor(to: cli)
+            } else {
+                sendCursorNow(to: cli)
+            }
             if !captureError.isEmpty {
                 sendCaptureError(captureError, to: cli)
             }
@@ -474,7 +604,7 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
                 "width": width,
                 "height": height,
                 "fps": targetFps,
-                "backend": "macos-sck",
+                "backend": source == "synthetic" ? "synthetic" : "macos-sck",
             ]
             if let jd = try? JSONSerialization.data(withJSONObject: ack) {
                 cli.sendBinary(buildDshv(type: .ctrlJson, flags: 0, seq: nextSeq(), payload: jd))
@@ -492,6 +622,11 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
             forceKeyframeNow()
         } else if type == "request_keyframe" {
             forceKeyframeNow()
+        } else if type == "set_bitrate" {
+            let kbps = max(500, min(20000, Int(obj["kbps"] as? Double ?? Double(obj["kbps"] as? Int ?? bitrateKbps))))
+            bitrateKbps = kbps
+            configuredBitrateKbps = kbps
+            applyLiveBitrate()
         } else if type == "stream_pause" {
             let p = obj["paused"] as? Bool ?? false
             cli.paused = p
@@ -688,12 +823,27 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
         VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: targetFps))
-        VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: targetFps * 4))
-        VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrateKbps * 1000))
-        let maxBytesPerSec = Int(Double(bitrateKbps) * 1000.0 * 1.5 / 8.0)
-        VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_DataRateLimits, value: [maxBytesPerSec, 1] as CFArray)
+        VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: max(1, targetFps)))
+        applyLiveBitrate(to: sess)
         VTCompressionSessionPrepareToEncodeFrames(sess)
         vtSession = sess
+    }
+
+    private func applyLiveBitrate(to session: VTCompressionSession? = nil) {
+        guard let sess = session ?? vtSession else { return }
+        VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrateKbps * 1000))
+        let maxBytesPerWindow = Int(Double(bitrateKbps) * 1000.0 * 1.5 / 8.0 * 0.3)
+        VTSessionSetProperty(sess, key: kVTCompressionPropertyKey_DataRateLimits, value: [maxBytesPerWindow, 0.3] as CFArray)
+    }
+
+    private func recoverLiveBitrateIfNeeded() {
+        guard bitrateKbps < configuredBitrateKbps else { return }
+        let now = nowPtsMs()
+        let elapsed = now &- UInt32(truncatingIfNeeded: lastBitrateRecoverMs)
+        guard elapsed >= 2000 else { return }
+        lastBitrateRecoverMs = UInt64(now)
+        bitrateKbps = min(configuredBitrateKbps, bitrateKbps + max(200, configuredBitrateKbps / 10))
+        applyLiveBitrate()
     }
 
     private func nowPtsMs() -> UInt32 {
@@ -876,8 +1026,17 @@ final class MacHostScreenDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @un
         queue.async { [weak self] in
             guard let self else { return }
             let pkt = buildDshv(type: .videoFrame, flags: flags, seq: self.nextSeq(), payload: payload)
+            var dropped = false
             for cli in self.clients.values where cli.upgraded && !cli.paused {
-                cli.sendBinary(pkt)
+                if !cli.sendBinary(pkt, dropIfBusy: true) { dropped = true }
+            }
+            if dropped {
+                self.lastBitrateRecoverMs = UInt64(self.nowPtsMs())
+                self.bitrateKbps = max(800, self.bitrateKbps * 4 / 5)
+                self.applyLiveBitrate()
+                self.forceKeyframeNow()
+            } else {
+                self.recoverLiveBitrateIfNeeded()
             }
         }
     }
@@ -1134,6 +1293,7 @@ var port: UInt16 = 6210
 var token = ""
 var fps = 30
 var bitrateKbps = 10000
+var source = ""
 let args = CommandLine.arguments
 var argIdx = 1
 while argIdx < args.count {
@@ -1150,13 +1310,16 @@ while argIdx < args.count {
     } else if a == "--bitrate", argIdx + 1 < args.count {
         bitrateKbps = Int(args[argIdx + 1]) ?? 10000
         argIdx += 2
-    } else if (a == "--host" || a == "--display" || a == "--source"), argIdx + 1 < args.count {
+    } else if a == "--source", argIdx + 1 < args.count {
+        source = args[argIdx + 1]
+        argIdx += 2
+    } else if (a == "--host" || a == "--display"), argIdx + 1 < args.count {
         argIdx += 2
     } else {
         argIdx += 1
     }
 }
 
-let daemon = MacHostScreenDaemon(port: port, token: token, fps: fps, bitrateKbps: bitrateKbps)
+let daemon = MacHostScreenDaemon(port: port, token: token, fps: fps, bitrateKbps: bitrateKbps, source: source)
 try daemon.start()
 NSApplication.shared.run()

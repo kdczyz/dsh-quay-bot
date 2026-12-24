@@ -20,6 +20,7 @@ const TEXT = 'text'
 const REASONING = 'reasoning'
 const TOOL_CALL = 'tool-call'
 const IMAGE = 'image'
+const FILE = 'file'
 
 const DEFAULT_REASONING_CHARS = 6000
 const DEFAULT_OUTPUT_CHARS = 20000
@@ -44,6 +45,11 @@ const textOf = (parts) => partsOf(parts)
   .join('\n\n')
 
 const imageCountOf = (parts) => partsOf(parts).filter(part => part.type === IMAGE).length
+
+const fileNamesOf = (parts) => partsOf(parts)
+  .filter(part => part.type === FILE)
+  .map(part => String(part.attachment?.name || part.name || '').trim())
+  .filter(name => name !== '')
 
 const userSourceOf = (data) => {
   const source = data && typeof data === 'object' ? data.source : undefined
@@ -136,13 +142,15 @@ export const foldTranscript = (events, options = 120) => {
       if (userSourceOf(data) !== 'user') continue
       const text = stripInjectedContext(textOf(data.content))
       const images = imageCountOf(data.content)
-      if (text === '' && images === 0) continue
+      const files = fileNamesOf(data.content)
+      if (text === '' && images === 0 && files.length === 0) continue
       turns.push({
         kind: 'user',
         key: `u${seqOf(event, index)}`,
         seq: seqOf(event, index),
         text,
         ...images > 0 ? { images } : {},
+        ...files.length > 0 ? { files } : {},
       })
       continue
     }

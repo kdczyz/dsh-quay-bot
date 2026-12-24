@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import http from 'node:http'
 import net from 'node:net'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -145,6 +146,50 @@ test('connectWebSocket：通过 HTTP CONNECT 代理建立 WebSocket 双向通信
     wsServer.closeAllConnections?.()
     await new Promise((r) => proxy.close(r))
     await new Promise((r) => wsServer.close(r))
+  }
+})
+
+test('WebSocket socket reset without error listener does not crash the process', async () => {
+  const srv = http.createServer()
+  let closed = false
+  srv.on('upgrade', (req, socket, head) => {
+    const conn = acceptUpgrade(req, socket, head)
+    if (!conn) return
+    conn.on('close', () => { closed = true })
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const port = srv.address().port
+  const key = randomBytes(16).toString('base64')
+  const client = net.connect(port, '127.0.0.1')
+  try {
+    await new Promise((resolve, reject) => {
+      client.once('connect', resolve)
+      client.once('error', reject)
+    })
+    client.write(
+      `GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+    )
+    await new Promise((resolve, reject) => {
+      let buf = ''
+      const onData = (chunk) => {
+        buf += chunk.toString('latin1')
+        if (!buf.includes('\r\n\r\n')) return
+        client.off('data', onData)
+        if (!buf.startsWith('HTTP/1.1 101')) reject(new Error(buf.split('\r\n')[0]))
+        else resolve()
+      }
+      client.on('data', onData)
+      client.once('error', reject)
+    })
+    if (typeof client.resetAndDestroy === 'function') client.resetAndDestroy()
+    else client.destroy()
+    const deadline = Date.now() + 1500
+    while (!closed && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20))
+    assert.equal(closed, true)
+  } finally {
+    try { client.destroy() } catch {}
+    srv.closeAllConnections?.()
+    await new Promise((r) => srv.close(r))
   }
 })
 

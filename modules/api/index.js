@@ -54,6 +54,7 @@ import {
   writeTextFile,
 } from '../settings/store.js'
 import { personaPreview, seedInitialMemoryHub, syncBotFiles, syncTeamFiles } from '../bot-core/persona/persona.js'
+import { CHIEF_BUILTIN, chiefDraft, chiefRefreshDraft, findChiefBot, findChiefByName } from '../bot-core/persona/chief.js'
 import { auditBotPrompt, auditRoutinePrompt, botPromptSpec } from '../bot-core/persona/prompt-structure.js'
 import { nextCronTime } from '../scheduler/cron.js'
 import { normalizeRoutineSettings } from '../scheduler/model.js'
@@ -129,12 +130,15 @@ const BOT_SCOPED_TOOL_NAMES = [
   'system_info',
   'publish_artifact',
   'home_file_download',
+  'connector_list',
+  'connector_call',
   'skill',
 ]
 
 const MAX_BODY_BYTES = 256 * 1024
 const MAX_ARTIFACT_JSON_BYTES = 32 * 1024 * 1024
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024
+const MAX_FILE_BYTES = 32 * 1024 * 1024
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 const APPROVAL_POLICIES = ['ask', 'always', 'never']
 const PERMISSION_PRESETS = ['read-only', 'workspace-write', 'danger-full-access']
@@ -224,8 +228,9 @@ export class BotApi {
 
   #systemSnapshot = null
   #skillsByBot = new Map()
+  #connectorSnapshot = { catalog: [], connections: [] }
 
-  constructor({ ctx, store, dispatcher, rooms, routines, approvals, memory, mcp, screen, hostScreen, terminals, notifications, webhooks, remote, logger }) {
+  constructor({ ctx, store, dispatcher, rooms, routines, approvals, memory, mcp, connectors, screen, hostScreen, terminals, notifications, webhooks, remote, logger }) {
     this.ctx = ctx
     this.store = store
     this.dispatcher = dispatcher
@@ -234,6 +239,7 @@ export class BotApi {
     this.approvals = approvals ?? { list: () => [], decide: async () => ({}) }
     this.memory = memory ?? null
     this.mcp = mcp ?? null
+    this.connectors = connectors ?? null
     this.screen = screen ?? null
     this.hostScreen = hostScreen ?? null
     this.terminals = terminals ?? null
@@ -520,7 +526,9 @@ export class BotApi {
         await Promise.all([
           this.#refreshScreenSnapshot().catch(() => undefined),
           this.#refreshBotSkills().catch(() => undefined),
+          this.#refreshConnectors().catch(() => undefined),
         ])
+        await this.ensureDefaultChiefBot().catch(() => undefined)
         sendJson(res, 200, { ok: true, state: this.publicState() })
         return
       }
@@ -1619,6 +1627,30 @@ export class BotApi {
         sendJson(res, 200, { ok: true, attachment })
         return
       }
+      if (route === 'file' && req.method === 'POST') {
+        const body = await readRawBody(req, MAX_FILE_BYTES)
+        if (body === undefined) {
+          sendJson(res, 413, { ok: false, error: 'file too large' })
+          return
+        }
+        const attachments = this.ctx.get('attachments')
+        if (!attachments || typeof attachments.saveFile !== 'function') {
+          throw new Error('File attachments are unavailable in this Host.')
+        }
+        let name = ''
+        try {
+          const raw = String(req.headers['x-botmode-file-name'] ?? '')
+          name = raw === '' ? '' : decodeURIComponent(raw)
+        } catch (_error) {
+          name = ''
+        }
+        const attachment = await attachments.saveFile({
+          data: body,
+          ...name === '' ? {} : { name },
+        })
+        sendJson(res, 200, { ok: true, attachment })
+        return
+      }
       if (route === 'command' && req.method === 'POST') {
         const ct = String(req.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase()
         if (ct !== 'application/json') {
@@ -1686,6 +1718,7 @@ export class BotApi {
         sessionId: bot.sessionId,
         running: status.busy[bot.id]?.running === true,
         queued: status.busy[bot.id]?.queued ?? 0,
+        queue: this.dispatcher.queueItems(bot.id),
         last: status.last[bot.id] ?? undefined,
         inRoom: this.dispatcher.inRoom(bot.id),
         roomSpeaking: this.dispatcher.roomSpeaking?.(bot.id) === true,
@@ -1740,6 +1773,7 @@ export class BotApi {
       hostScreen: this.hostScreen ? this.hostScreen.getState() : null,
       memory: this.memory ? this.memory.publicSummary() : null,
       mcp: this.mcp ? this.mcp.publicConfig() : null,
+      connectors: this.#connectorSnapshot,
       webhooks: this.webhooks ? this.webhooks.list() : (state.webhooks ?? []),
       notificationLogs: this.notifications ? this.notifications.recentLogs(20) : [],
       settings: state.settings ?? defaultSettingsState(),
@@ -2006,6 +2040,9 @@ export class BotApi {
         maxMessages: payload?.draft?.maxMessages,
         tokenLimit: payload?.draft?.tokenLimit,
         idleRoundLimit: payload?.draft?.idleRoundLimit,
+        pinned: payload?.draft?.pinned,
+        hidden: payload?.draft?.hidden,
+        unread: payload?.draft?.unread,
       })
       case 'room.delete': return this.rooms.remove(stringOr(payload.roomId))
       case 'room.send': return this.rooms.send(stringOr(payload.roomId), stringOr(payload.text), {
@@ -2038,6 +2075,7 @@ export class BotApi {
       case 'approval.decide': return this.approvals.decide(stringOr(payload.approvalId), stringOr(payload.decision))
       case 'question.decide': return this.approvals.decideQuestion(stringOr(payload.questionId), payload.answers)
       case 'remote.status': return this.remote.status({ qr: payload?.qr !== false })
+      case 'remote.probeLatency': return this.remote.probeLatency({ timeoutMs: payload?.timeoutMs })
       case 'remote.setEnabled': return this.remote.setEnabled({
         enabled: Boolean(payload?.enabled),
         source: stringOr(payload?.source) || undefined,
@@ -2264,6 +2302,18 @@ export class BotApi {
         payload.enabled !== undefined ? payload.enabled === true : payload.disabled !== true,
       )
       case 'mcp.test': return this.#requireMcp().probeServer(stringOr(payload.name))
+      case 'connector.list': return this.#requireConnectors().publicSummary()
+      case 'connector.connect': {
+        const summary = await this.#requireConnectors().connect(payload)
+        await this.#refreshConnectors()
+        return summary
+      }
+      case 'connector.test': return this.#requireConnectors().test(stringOr(payload.connectorId || payload.id))
+      case 'connector.disconnect': {
+        const summary = await this.#requireConnectors().disconnect(stringOr(payload.connectorId || payload.id))
+        await this.#refreshConnectors()
+        return summary
+      }
       case 'skills.list': return this.listSkills(payload)
       case 'skills.read': return this.readSkill(payload)
       case 'skills.save': return this.saveSkill(payload)
@@ -2294,6 +2344,61 @@ export class BotApi {
   #requireMcp() {
     if (!this.mcp) throw new Error('Bot MCP Registry is unavailable in this Host.')
     return this.mcp
+  }
+
+  #requireConnectors() {
+    if (!this.connectors) throw new Error('Connectors are unavailable in this Host.')
+    return this.connectors
+  }
+
+  async #refreshConnectors() {
+    if (!this.connectors) {
+      this.#connectorSnapshot = { catalog: [], connections: [] }
+      return this.#connectorSnapshot
+    }
+    this.#connectorSnapshot = await this.connectors.publicSummary()
+    return this.#connectorSnapshot
+  }
+
+  async ensureDefaultChiefBot() {
+    await this.store.load()
+    const existing = findChiefBot(this.store.state.bots)
+    if (existing) {
+      const refreshed = await this.#refreshChiefIdentity(existing)
+      return { botId: refreshed.id, bot: refreshed, created: false, refreshed: refreshed !== existing }
+    }
+    if (this.store.state.settings?.builtinChiefDismissed === true) {
+      return { skipped: true, reason: 'dismissed' }
+    }
+    const named = findChiefByName(this.store.state.bots)
+    if (named) {
+      await this.store.mutate((state) => {
+        const target = state.bots.find(bot => bot.id === named.id)
+        if (target) {
+          target.builtin = CHIEF_BUILTIN
+          target.pinned = true
+          target.permissionRole = 'admin'
+        }
+      })
+      const adopted = this.store.bot(named.id) ?? named
+      const refreshed = await this.#refreshChiefIdentity(adopted)
+      return { botId: refreshed.id, bot: refreshed, created: false, adopted: true }
+    }
+    const saved = await this.saveBot({ draft: chiefDraft() })
+    return { ...saved, created: true }
+  }
+
+  async #refreshChiefIdentity(bot) {
+    const draft = chiefRefreshDraft(bot, this.store.state.bots)
+    const needsSave = Object.keys(draft).some((key) => {
+      if (key === 'builtin') return bot.builtin !== CHIEF_BUILTIN
+      if (key === 'pinned') return bot.pinned !== true
+      if (key === 'permissionRole') return bot.permissionRole !== 'admin'
+      return draft[key] !== bot[key]
+    })
+    if (!needsSave) return bot
+    await this.saveBot({ botId: bot.id, draft })
+    return this.store.bot(bot.id) ?? bot
   }
 
   #requireWebhooks() {
@@ -3466,8 +3571,10 @@ export class BotApi {
       ? draft.name.trim()
       : (existing?.name ?? '').trim()
     if (name === '') throw new Error('Give the Bot a name.')
-    // All Bots stay flat under the single General (常规) section.
-    const sectionId = 'general'
+    const requestedSection = typeof draft.sectionId === 'string' && draft.sectionId.trim() !== ''
+      ? draft.sectionId.trim()
+      : (existing?.sectionId || 'general')
+    const sectionId = this.store.section(requestedSection) ? requestedSection : 'general'
     // Every newly created Bot starts on the DSH default model; subsequent edits
     // (including switching from the chat composer) can pin or clear its model.
     let model = { provider: '', model: '', reasoningEffort: '' }
@@ -3561,6 +3668,7 @@ export class BotApi {
         existing.sectionId = sectionId
         if (typeof draft.hidden === 'boolean') existing.hidden = draft.hidden
         if (typeof draft.pinned === 'boolean') existing.pinned = draft.pinned
+        if (typeof draft.unread === 'boolean') existing.unread = draft.unread
         existing.order = Number.isFinite(draft.order) ? draft.order : existing.order
         existing.model = model
         existing.tools = tools
@@ -3609,6 +3717,8 @@ export class BotApi {
         sectionId,
         hidden: draft.hidden === true,
         pinned: draft.pinned === true,
+        unread: draft.unread === true,
+        builtin: draft.builtin === CHIEF_BUILTIN ? CHIEF_BUILTIN : '',
         order: Number.isFinite(draft.order) ? draft.order : state.bots.length,
         dir: '',
         sessionId: '',
@@ -3722,6 +3832,7 @@ export class BotApi {
     const botId = stringOr(payload.botId)
     const bot = this.store.bot(botId)
     if (!bot) throw new Error('Unknown Bot.')
+    const dismissingChief = bot.builtin === CHIEF_BUILTIN
     this.dispatcher.cancel(botId)
     // Also cancel any live hidden Group Room sessions & pending approvals owned by this Bot.
     for (const room of this.store.state.rooms) {
@@ -3751,6 +3862,11 @@ export class BotApi {
     await this.store.removeBotDir(bot)
     await this.memory?.purgeBot?.(botId)
     await this.screen?.purge?.(botId)
+    if (dismissingChief) {
+      await this.store.mutate((state) => {
+        state.settings = { ...(state.settings || {}), builtinChiefDismissed: true }
+      })
+    }
     await this.syncAll()
     return { botId }
   }
@@ -3772,7 +3888,17 @@ export class BotApi {
         && typeof image.attachmentId === 'string' && image.attachmentId !== ''
         && typeof image.mediaType === 'string' && IMAGE_TYPES.has(image.mediaType)).slice(0, 20)
       : []
-    if (text === '' && images.length === 0) throw new Error('Write a message or attach an image first.')
+    const files = Array.isArray(payload.files)
+      ? payload.files.filter(file => file && typeof file === 'object'
+        && typeof file.attachmentId === 'string' && file.attachmentId !== ''
+        && typeof file.name === 'string' && file.name.trim() !== ''
+        && Number.isFinite(Number(file.bytes))).slice(0, 20).map(file => ({
+        attachmentId: file.attachmentId,
+        name: file.name.trim(),
+        bytes: Number(file.bytes) || 0,
+      }))
+      : []
+    if (text === '' && images.length === 0 && files.length === 0) throw new Error('Write a message or attach a file first.')
     // Older clients send only { attachmentId, mediaType }. The DSH attachment store
     // verifies every reference field, so a partial reference reads as
     // ATTACHMENT_CORRUPT and poisons the Session for good — recover the missing
@@ -3792,6 +3918,7 @@ export class BotApi {
         mode,
         ...(requestId ? { requestId } : {}),
         images: ready,
+        files,
         ...(chatId ? { chatId } : {}),
       })
       : this.dispatcher.dispatch(botId, text, {
@@ -3799,6 +3926,7 @@ export class BotApi {
         mode,
         ...(requestId ? { requestId } : {}),
         images: ready,
+        files,
         ...(chatId ? { chatId } : {}),
       })
     if (!deliver.ok) throw new Error(deliver.error ?? 'dispatch failed')
@@ -3919,13 +4047,32 @@ export class BotApi {
     await syncTeamFiles(this.store, this.store.state)
   }
 
-  async saveSection(_payload) {
-    // Custom bot sections are disabled: all Bots live in the single General (常规) group.
+  async saveSection(payload) {
+    const name = stringOr(payload?.name).trim()
+    if (name === '') throw new Error('Give the Section a name.')
+    const sectionId = stringOr(payload?.sectionId).trim()
     let saved
     await this.store.mutate((state) => {
-      state.sections = [{ id: 'general', name: 'General', nameZh: '常规', order: 0 }]
-      for (const bot of state.bots) bot.sectionId = 'general'
-      saved = state.sections[0]
+      if (!Array.isArray(state.sections) || state.sections.length === 0) {
+        state.sections = [{ id: 'general', name: 'General', nameZh: '常规', order: 0 }]
+      }
+      if (sectionId !== '') {
+        if (sectionId === 'general') throw new Error('The General Section cannot be renamed.')
+        const section = state.sections.find(item => item.id === sectionId)
+        if (!section) throw new Error('Unknown Section.')
+        section.name = name
+        section.nameZh = stringOr(payload?.nameZh, name).trim() || name
+        saved = { ...section }
+        return
+      }
+      const id = newId('sec')
+      saved = {
+        id,
+        name,
+        nameZh: stringOr(payload?.nameZh, name).trim() || name,
+        order: state.sections.length,
+      }
+      state.sections.push(saved)
     })
     return saved
   }

@@ -34,7 +34,7 @@ const BIN_MAGIC = 0x44
 const BIN_TYPE = { REQ: 0x01, REQ_CHUNK: 0x02, RES: 0x11, RES_CHUNK: 0x12, WS_BIN: 0x21 }
 
 const store = new AccountStore({ dataDir: DATA_DIR, allowRegister: ALLOW_REGISTER })
-const agents = new Map() // hostId -> { rt: ws|null, bulk: ws|null }
+const agents = new Map() // hostId -> { rt: ws|null, media: ws|null, bulk: ws|null }
 const pending = new Map() // requestId -> pending record
 const stats = { startedAt: new Date().toISOString(), requests: 0, errors: 0, wsOpen: 0 }
 
@@ -172,10 +172,25 @@ function sanitizeResponseHeaders(rawHeaders, status) {
 
 /* ───────────────────────────── 反向 Agent ───────────────────────────── */
 
+function normalizeAgentLane(raw) {
+  const lane = String(raw || 'rt').trim().toLowerCase()
+  if (lane === 'bulk' || lane === 'media') return lane
+  return 'rt'
+}
+
+function isMediaWsPath(rawPath) {
+  const raw = String(rawPath || '/').split('?')[0]
+  return (
+    raw.includes('/botmode/api/host-screen/ws')
+    || raw.includes('/botmode/api/screen/ws')
+    || raw.includes('/ws/screens/')
+  )
+}
+
 function laneOf(hostId) {
   let lanes = agents.get(hostId)
   if (!lanes) {
-    lanes = { rt: null, bulk: null }
+    lanes = { rt: null, media: null, bulk: null }
     agents.set(hostId, lanes)
   }
   return lanes
@@ -185,7 +200,9 @@ function pickLane(hostId, prefer = 'rt') {
   const lanes = agents.get(hostId)
   if (!lanes) return null
   if (prefer === 'bulk' && lanes.bulk && !lanes.bulk.closed) return lanes.bulk
+  if (prefer === 'media' && lanes.media && !lanes.media.closed) return lanes.media
   if (lanes.rt && !lanes.rt.closed) return lanes.rt
+  if (lanes.media && !lanes.media.closed) return lanes.media
   if (lanes.bulk && !lanes.bulk.closed) return lanes.bulk
   return null
 }
@@ -210,7 +227,7 @@ function attachAgent({ hostId, lane, ws }) {
   ws.on('close', (code) => {
     clearInterval(heartbeat)
     if (lanes[lane] === ws) lanes[lane] = null
-    if (!lanes.rt && !lanes.bulk) {
+    if (!lanes.rt && !lanes.media && !lanes.bulk) {
       agents.delete(hostId)
       store.markOnline(hostId, false)
     }
@@ -392,7 +409,7 @@ function forwardHttp({ hostId, req, res, restPath }) {
 const wsBridges = new Map() // bridgeId -> { ws, closed, laneWs }
 
 function forwardUpgrade({ hostId, req, socket, head, restPath }) {
-  const lane = pickLane(hostId, 'rt')
+  const lane = pickLane(hostId, isMediaWsPath(restPath) ? 'media' : 'rt')
   if (!lane) {
     socket.end('HTTP/1.1 502 Bad Gateway\r\ncontent-type: application/json\r\n\r\n{"error":"host_offline"}')
     return
@@ -473,7 +490,7 @@ server.on('upgrade', (req, socket, head) => {
     }
     const ws = acceptUpgrade(req, socket, head)
     if (!ws) return
-    const lane = String(req.headers['x-agent-lane'] || 'rt') === 'bulk' ? 'bulk' : 'rt'
+    const lane = normalizeAgentLane(req.headers['x-agent-lane'])
     attachAgent({ hostId, lane, ws })
     return
   }

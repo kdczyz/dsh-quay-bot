@@ -108,6 +108,21 @@ test('foldTranscript: after emits only newer turns, limit keeps the newest', () 
   assert.deepEqual(foldTranscript(null, 10), [])
 })
 
+test('foldTranscript: file-only turns stay visible', () => {
+  const turns = foldTranscript([{
+    type: 'user/message',
+    seq: 1,
+    time: 1,
+    data: {
+      content: [{ type: 'file', attachment: { attachmentId: 'sha256:notes', name: 'notes.txt', bytes: 12 } }],
+      source: { kind: 'user' },
+    },
+  }])
+  assert.equal(turns.length, 1)
+  assert.equal(turns[0].text, '')
+  assert.deepEqual(turns[0].files, ['notes.txt'])
+})
+
 test('foldTranscript: image parts count without inventing prose', () => {
   const turns = foldTranscript([{
     type: 'user/message',

@@ -188,6 +188,17 @@ test('自托管中继：注册登录签发凭据 → Agent 连入 → HTTP/WS �
     await waitFor(async () => messages.includes('echo:ping-through-relay'))
     ws.close(1000, 'done')
 
+    // 8b) 屏幕 WS 走 media 通道，且不会顶替 rt
+    const screenWs = await connectWebSocket(`ws://127.0.0.1:${port}/${hostId}/botmode/api/screen/ws`, { timeoutMs: 8000 })
+    const screenMessages = []
+    screenWs.on('message', (payload, isText) => { screenMessages.push(isText ? payload.toString() : '<bin>') })
+    await waitFor(async () => screenMessages.includes('hello-ws'))
+    screenWs.sendText('screen-through-media')
+    await waitFor(async () => screenMessages.includes('echo:screen-through-media'))
+    const rtStillUp = await fetch(`${origin}/${hostId}/json?lane=rt`)
+    assert.equal(rtStillUp.status, 200)
+    screenWs.close(1000, 'screen-done')
+
     // 9) 轮换密钥后旧 Agent 被拒绝
     const rotateRes = await fetch(`${origin}/api/devices/${hostId}/rotate`, {
       method: 'POST',

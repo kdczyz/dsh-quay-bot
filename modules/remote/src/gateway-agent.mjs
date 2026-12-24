@@ -27,8 +27,8 @@ const HIGH_PRIO_MAX_RES = 32 * 1024
 const GZIP_MIN_BYTES = 1024
 const GZIP_LEVEL = 4
 const BULK_BACKPRESSURE_BYTES = 256 * 1024
-const MEDIA_BACKPRESSURE_BYTES = 256 * 1024
-const MEDIA_QUEUE_HIGH_BYTES = 2 * 1024 * 1024
+const MEDIA_BACKPRESSURE_BYTES = 96 * 1024
+const MEDIA_QUEUE_HIGH_BYTES = 384 * 1024
 const HEARTBEAT_INTERVAL_MS = 15_000
 const HEARTBEAT_TIMEOUT_RT_MS = 45_000
 const HEARTBEAT_TIMEOUT_BULK_MS = 90_000
@@ -73,6 +73,104 @@ export function decodeBinFrame(buf) {
   }
   const payload = buf.subarray(4 + metaLen)
   return { type, meta, payload }
+}
+
+/** 识别屏幕媒体帧：虚拟屏 DSH1 整帧 / 主屏 DSHV 关键帧。其它负载视为不可丢。 */
+export function classifyMediaPayload(payload) {
+  if (!payload || payload.length < 4) return { kind: 'other', keyframe: true }
+  if (payload[0] === 0x44 && payload[1] === 0x53 && payload[2] === 0x48 && payload[3] === 0x31) {
+    if (payload.length < 8) return { kind: 'dsh1', keyframe: true }
+    const headerLen = payload.readUInt32LE(4)
+    if (payload.length < 8 + headerLen) return { kind: 'dsh1', keyframe: true }
+    try {
+      const header = JSON.parse(payload.subarray(8, 8 + headerLen).toString('utf8'))
+      return { kind: 'dsh1', keyframe: Boolean(header?.full) }
+    } catch {
+      return { kind: 'dsh1', keyframe: true }
+    }
+  }
+  if (payload[0] === 0x44 && payload[1] === 0x53 && payload[2] === 0x48 && payload[3] === 0x56) {
+    if (payload.length < 18) return { kind: 'dshv', keyframe: true }
+    const msgType = payload[5]
+    if (msgType !== 0x01) return { kind: 'dshv-ctrl', keyframe: true }
+    const flags = payload[17]
+    return { kind: 'dshv', keyframe: (flags & 1) !== 0 }
+  }
+  if (payload.length >= 4 && payload[0] === 0x44 && payload[1] === 0x53 && payload[2] === 0x48 && payload[3] === 0x4b) {
+    return { kind: 'keepalive', keyframe: true }
+  }
+  return { kind: 'other', keyframe: true }
+}
+
+function mediaItemPayload(item) {
+  const frame = decodeBinFrame(item?.data)
+  return frame?.payload || null
+}
+
+function normalizeIncomingMedia(incoming) {
+  if (incoming && typeof incoming === 'object') return incoming
+  return { kind: 'other', keyframe: Boolean(incoming) }
+}
+
+/**
+ * 同一观看桥只丢掉可被更新关键画面替代的旧帧：
+ * - DSH1 整帧可替换尚未发出的旧整帧；增量脏块必须按序送达。
+ * - DSHV 关键帧可清掉该桥尚未发出的旧视频帧；单独丢 P 帧会打断 GOP。
+ * 控制帧、光标、keepalive 一律保留。
+ */
+export function dropStaleMediaFrames(queue, bridgeId, incoming) {
+  const info = normalizeIncomingMedia(incoming)
+  if (!Array.isArray(queue) || !bridgeId) return { dropped: 0, bytes: 0 }
+  const dropDsh1Full = info.kind === 'dsh1' && info.keyframe
+  const dropDshvVideo = info.kind === 'dshv' && info.keyframe
+  if (!dropDsh1Full && !dropDshvVideo) return { dropped: 0, bytes: 0 }
+  let dropped = 0
+  let bytes = 0
+  for (let i = queue.length - 1; i >= 0; i -= 1) {
+    const item = queue[i]
+    if (!item || item.bridgeId !== bridgeId) continue
+    const queued = classifyMediaPayload(mediaItemPayload(item))
+    const stale = (dropDsh1Full && queued.kind === 'dsh1' && queued.keyframe)
+      || (dropDshvVideo && queued.kind === 'dshv')
+    if (!stale) continue
+    bytes += item.data?.length || 0
+    queue.splice(i, 1)
+    dropped += 1
+  }
+  return { dropped, bytes }
+}
+
+/** 拥塞时丢掉该桥尚未发出的 DSHV 视频帧，尽量留下最新关键帧以便立刻恢复。 */
+export function shedCongestedDshvVideo(queue, bridgeId) {
+  if (!Array.isArray(queue) || !bridgeId) return { dropped: 0, bytes: 0, keptKeyframe: false }
+  let keepIndex = -1
+  for (let i = queue.length - 1; i >= 0; i -= 1) {
+    const item = queue[i]
+    if (!item || item.bridgeId !== bridgeId) continue
+    const queued = classifyMediaPayload(mediaItemPayload(item))
+    if (queued.kind === 'dshv' && queued.keyframe) {
+      keepIndex = i
+      break
+    }
+  }
+  const keep = keepIndex >= 0 ? queue[keepIndex] : null
+  let dropped = 0
+  let bytes = 0
+  const next = []
+  for (const item of queue) {
+    if (item && item.bridgeId === bridgeId && item !== keep) {
+      const queued = classifyMediaPayload(mediaItemPayload(item))
+      if (queued.kind === 'dshv') {
+        bytes += item.data?.length || 0
+        dropped += 1
+        continue
+      }
+    }
+    next.push(item)
+  }
+  queue.length = 0
+  queue.push(...next)
+  return { dropped, bytes, keptKeyframe: Boolean(keep) }
 }
 
 function stripGatewayRoutingCookie(cookieHeader) {
@@ -367,11 +465,29 @@ export function createGatewayAgent({
   const enqueueMediaBin = (ws, buf, bridge) => {
     const lane = resolveOutboundLane(ws)
     if (!lane) return false
-    lane.mediaQueue.push({ bin: true, data: buf, bridgeId: bridge?.id || null })
+    const payload = decodeBinFrame(buf)?.payload
+    const incoming = classifyMediaPayload(payload)
+    if (bridge?.awaitingKeyframe && incoming.kind === 'dshv' && !incoming.keyframe) {
+      return true
+    }
+    if (bridge?.id) {
+      const dropped = dropStaleMediaFrames(lane.mediaQueue, bridge.id, incoming)
+      lane.mediaBytes = Math.max(0, lane.mediaBytes - dropped.bytes)
+    }
+    if (bridge && incoming.kind === 'dshv' && incoming.keyframe) bridge.awaitingKeyframe = false
+    lane.mediaQueue.push({ bin: true, data: buf, bridgeId: bridge?.id || null, keyframe: incoming.keyframe })
     lane.mediaBytes += buf.length
+    if (bridge?.id && incoming.kind === 'dshv' && lane.mediaBytes > MEDIA_QUEUE_HIGH_BYTES) {
+      const shed = shedCongestedDshvVideo(lane.mediaQueue, bridge.id)
+      lane.mediaBytes = Math.max(0, lane.mediaBytes - shed.bytes)
+      bridge.awaitingKeyframe = !shed.keptKeyframe
+    }
     if (bridge && !bridge.localPaused && lane.mediaBytes > MEDIA_QUEUE_HIGH_BYTES) {
       bridge.localPaused = true
       try { bridge.ws?.socket?.pause?.() } catch {}
+    } else if (bridge?.localPaused && lane.mediaBytes <= MEDIA_QUEUE_HIGH_BYTES / 2) {
+      bridge.localPaused = false
+      try { bridge.ws?.socket?.resume?.() } catch {}
     }
     scheduleLaneDrain(lane)
     return true
@@ -566,7 +682,7 @@ export function createGatewayAgent({
     if (!id) return
     const hs = msg.headers || {}
     const isMedia = msg.lane === 'media' || isMediaWsPath(msg.path || '/', hs)
-    const bridge = { id, ws: null, queue: [], open: false, closed: false, isMedia, localPaused: false, remotePaused: false }
+    const bridge = { id, ws: null, queue: [], open: false, closed: false, isMedia, localPaused: false, remotePaused: false, awaitingKeyframe: false }
     bridges.set(id, bridge)
     const wsHeaders = {}
     const cleanedCookie = stripGatewayRoutingCookie(hs.cookie)

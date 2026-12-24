@@ -1016,6 +1016,9 @@
           if (kind === 'integrations') {
             return h('svg', common, h('path', { d: 'M12 2v5M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v6' }))
           }
+          if (kind === 'connectors') {
+            return h('svg', common, h('path', { d: 'M8 7h3v3H8zM13 14h3v3h-3z' }), h('path', { d: 'M11 8.5h3.5A2.5 2.5 0 0 1 17 11v3' }), h('path', { d: 'M13 15.5H9.5A2.5 2.5 0 0 1 7 13v-3' }))
+          }
           if (kind === 'logs') {
             return h('svg', common, h('path', { d: 'M6 3h9l4 4v14H6z' }), h('path', { d: 'M9 11h6M9 15h6' }))
           }
@@ -1419,6 +1422,7 @@
 
         function SettingsView(props) {
           const t = useT()
+          const lang = useLang()
           const bots = props.bots || []
           const rooms = props.rooms || []
           const routines = props.routines || []
@@ -1426,6 +1430,7 @@
           const allTools = props.tools || []
           const artifacts = props.artifacts || []
           const mcpInfo = props.mcp || { configPath: '', servers: [], botServers: [], normalServers: [] }
+          const connectorsInfo = props.connectors || { connections: [] }
           const webhooksList = props.webhooks || []
           const notificationLogs = props.notificationLogs || []
           const usage = props.usage || { totalTokens: 0, totalRoomMessages: 0, byRoom: [] }
@@ -1475,6 +1480,8 @@
           // MCP form state
           const [mcpForm, setMcpForm] = useState({ name: '', transport: 'stdio', command: '', argsText: '', url: '', envText: '', disabled: false })
           const [mcpProbe, setMcpProbe] = useState('')
+          const [connectorDrafts, setConnectorDrafts] = useState({})
+          const [connectorProbe, setConnectorProbe] = useState('')
 
           // Custom Skill editor state
           const [skillForm, setSkillForm] = useState({
@@ -1814,6 +1821,56 @@
 
             if (moduleKey === 'vault') {
               return h(VaultPanel, {})
+            }
+
+            if (moduleKey === 'connectors') {
+              const zh = Boolean(lang && String(lang.active || '').startsWith('zh'))
+              const rows = Array.isArray(connectorsInfo.connections) ? connectorsInfo.connections : []
+              const setField = (id, key, value) => {
+                setConnectorDrafts(prev => ({ ...prev, [id]: { ...(prev[id] || {}), [key]: value } }))
+              }
+              return h('div', { className: 'bm-set-panel' },
+                h('section', { className: 'bm-form' },
+                  h('h2', null, t('settings.connectors')),
+                  h('p', { className: 'bm-form-hint' }, t('settings.connectorsDesc')),
+                  connectorProbe ? h('div', { className: connectorProbe.startsWith('✓') ? 'bm-ok' : 'bm-error' }, connectorProbe) : null,
+                  rows.map(item => {
+                    const draft = connectorDrafts[item.id] || {}
+                    return h('div', { key: item.id, className: 'bm-form', style: { marginBottom: '14px' } },
+                      h('div', { className: 'bm-block-head' },
+                        h('h2', null, zh ? (item.nameZh || item.name) : item.name),
+                        h('span', { className: 'bm-muted' }, item.connected ? `${t('settings.connectorConnected')}${item.accountHint ? ` · ${item.accountHint}` : ''}` : t('settings.connectorIdle'))),
+                      h('p', { className: 'bm-form-hint' }, zh ? (item.summaryZh || item.summary) : item.summary),
+                      item.lastError ? h('div', { className: 'bm-error' }, item.lastError) : null,
+                      (item.fields || []).map(field => h('label', { key: field.key, className: 'bm-label' }, zh ? (field.labelZh || field.label) : field.label,
+                        h('input', {
+                          className: 'bm-input',
+                          type: field.secret ? 'password' : 'text',
+                          placeholder: field.secret && item.connected ? '••••••••' : (field.placeholder || ''),
+                          value: draft[field.key] || '',
+                          onChange: e => setField(item.id, field.key, e.target.value),
+                        }))),
+                      h('div', { className: 'bm-form-actions' },
+                        h('button', {
+                          type: 'button', className: 'bm-btn primary', disabled: busy,
+                          onClick: () => runSave(async () => {
+                            await props.onCommand('connector.connect', { connectorId: item.id, config: draft })
+                            setConnectorDrafts(prev => ({ ...prev, [item.id]: {} }))
+                            setConnectorProbe(`✓ ${item.id}`)
+                          }),
+                        }, t('settings.connectorConnect')),
+                        item.connected ? h('button', {
+                          type: 'button', className: 'bm-btn', disabled: busy,
+                          onClick: () => runSave(async () => {
+                            const res = await props.onCommand('connector.test', { connectorId: item.id })
+                            setConnectorProbe(res && res.ok !== false ? `✓ ${item.id}` : `✗ ${item.id}`)
+                          }),
+                        }, t('settings.connectorTest')) : null,
+                        item.connected ? h('button', {
+                          type: 'button', className: 'bm-btn danger', disabled: busy,
+                          onClick: () => runSave(() => props.onCommand('connector.disconnect', { connectorId: item.id })),
+                        }, t('settings.connectorDisconnect')) : null))
+                  })))
             }
 
             if (moduleKey === 'mcp') {
@@ -2456,6 +2513,7 @@
                     ? bot.discoveredSkills.filter(s => s.enabled !== false).length
                     : ((bot && bot.skills ? bot.skills.length : 0) + 5),
                 )),
+                navRow('connectors', 'connectors', t('settings.connectors'), String((connectorsInfo.connections || []).filter(item => item.connected).length)),
                 navRow('mcp', 'integrations', t('settings.mcp'), String((mcpInfo.botServers || []).length)),
                 navRow('tools', 'tools', t('settings.tools'), toolCountLabel)),
               h('div', { className: 'bm-set-group-label' }, t('settings.groupWork')),

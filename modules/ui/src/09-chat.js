@@ -366,6 +366,7 @@
           const [error, setError] = useState('')
           const [busy, setBusy] = useState(false)
           const [images, setImages] = useState([])
+          const [files, setFiles] = useState([])
           const [dragOver, setDragOver] = useState(false)
           const [echoed, setEchoed] = useState([])
           const [feed, setFeed] = useState([])
@@ -375,6 +376,8 @@
           const [elapsed, setElapsed] = useState(0)
           const imagesRef = useRef([])
           imagesRef.current = images
+          const filesRef = useRef([])
+          filesRef.current = files
           const attachRef = useRef(null)
           const inputRef = useRef(null)
           const composingRef = useRef(false)
@@ -383,6 +386,8 @@
           const vision = modelVisionOf(catalog, effectiveModelOf(catalog, props.bot.model))
           const ATTACH_LIMIT = 6
           const ATTACH_MAX_BYTES = 12 * 1024 * 1024
+          const FILE_MAX_BYTES = 32 * 1024 * 1024
+          const attachedCount = () => imagesRef.current.length + filesRef.current.length
           const formatBytes = (bytes) => (bytes >= 1024 * 1024
             ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
             : `${Math.max(1, Math.round(bytes / 1024))} KB`)
@@ -396,7 +401,7 @@
             const node = inputRef.current
             if (!node) return
             node.style.height = 'auto'
-            node.style.height = `${Math.min(120, node.scrollHeight)}px`
+            node.style.height = `${Math.min(168, Math.max(36, node.scrollHeight))}px`
           }, [text])
           const dragCarriesFiles = (transfer) => {
             if (!transfer) return false
@@ -404,28 +409,68 @@
             if (types.includes('Files')) return true
             return Array.from(transfer.items || []).some(item => item.kind === 'file')
           }
-          // One entry point for picker, drop and paste: every rejection is reported,
-          // accepted files respect the per-message limit, and the model's vision
-          // capability gates the whole path.
-          const addFiles = (fileList) => {
+          const hostPathOf = (file) => {
+            try {
+              const bridge = window.__DSH_HOST_PATHS__
+              const path = bridge && typeof bridge.pathFor === 'function' ? String(bridge.pathFor(file) || '') : ''
+              if (path !== '') return path
+            } catch (_error) { /* a served page has no desktop path bridge */ }
+            return typeof file?.path === 'string' ? file.path : ''
+          }
+          // A dropped folder yields a File that cannot be read as bytes. The entry
+          // API is the only reliable way to tell that File apart from an empty file.
+          const droppedDirectories = (transfer, fileList) => {
+            const directories = new Set()
+            const files = Array.from(fileList || [])
+            const items = Array.from(transfer && transfer.items || [])
+            let fileIndex = 0
+            for (const item of items) {
+              if (!item || item.kind !== 'file') continue
+              const file = files[fileIndex++]
+              if (!item.webkitGetAsEntry || !file) continue
+              const entry = item.webkitGetAsEntry()
+              if (entry && entry.isDirectory) directories.add(file)
+            }
+            return directories
+          }
+          // One entry point for picker, drop and paste. Images stay on the vision
+          // path; any other file can be attached even when the model is text-only.
+          // Folders stay as local paths, because their bytes cannot be uploaded.
+          const addFiles = (fileList, directories) => {
             const incoming = Array.from(fileList || [])
             if (incoming.length === 0) return
-            if (vision === false) { setError(t('chat.attachVisionOnly')); return }
             const notes = []
-            const accepted = []
+            const acceptedImages = []
+            const acceptedFiles = []
             for (const file of incoming) {
+              if (directories && directories.has(file)) {
+                const path = hostPathOf(file)
+                if (path === '') { notes.push(t('chat.attachDirectory')); continue }
+                acceptedFiles.push({ id: newId(), name: file.name || path, path, directory: true })
+                continue
+              }
               /* Some pickers hand over a file with an empty MIME (extensionless
-                 or custom builds); fall back to the filename before rejecting. */
+                 or custom builds); fall back to the filename before classifying. */
               const fileType = String(file.type || '').toLowerCase()
-              const typeOk = /^image\/(png|jpeg|jpg|webp|gif)$/.test(fileType)
+              const imageOk = /^image\/(png|jpeg|jpg|webp|gif)$/.test(fileType)
                 || (fileType === '' && /\.(png|jpe?g|webp|gif)$/i.test(String(file.name || '')))
-              if (!typeOk) { notes.push(t('chat.attachType')); continue }
-              if (file.size > ATTACH_MAX_BYTES) { notes.push(t('chat.attachSize')); continue }
-              accepted.push({ id: newId(), file, url: URL.createObjectURL(file), name: file.name || 'image' })
+              if (imageOk) {
+                if (vision === false) { notes.push(t('chat.attachVisionOnly')); continue }
+                if (file.size > ATTACH_MAX_BYTES) { notes.push(t('chat.attachSize')); continue }
+                acceptedImages.push({ id: newId(), file, url: URL.createObjectURL(file), name: file.name || 'image' })
+                continue
+              }
+              if (file.size > FILE_MAX_BYTES) { notes.push(t('chat.attachFileSize')); continue }
+              acceptedFiles.push({ id: newId(), file, name: file.name || 'file' })
             }
-            const room = Math.max(0, ATTACH_LIMIT - imagesRef.current.length)
-            if (accepted.length > room) notes.push(t('chat.attachLimit'))
-            if (accepted.length > 0) setImages(current => [...current, ...accepted.slice(0, room)])
+            const room = Math.max(0, ATTACH_LIMIT - attachedCount())
+            const accepted = acceptedImages.length + acceptedFiles.length
+            if (accepted > room) notes.push(t('chat.attachLimit'))
+            const keptImages = acceptedImages.slice(0, room)
+            const keptFiles = acceptedFiles.slice(0, Math.max(0, room - keptImages.length))
+            for (const extra of acceptedImages.slice(keptImages.length)) releaseImages([extra])
+            if (keptImages.length > 0) setImages(current => [...current, ...keptImages])
+            if (keptFiles.length > 0) setFiles(current => [...current, ...keptFiles])
             setError(Array.from(new Set(notes)).join(' '))
           }
           const removeImage = (id) => {
@@ -435,11 +480,15 @@
               return current.filter(image => image.id !== id)
             })
           }
+          const removeFile = (id) => {
+            setFiles(current => current.filter(file => file.id !== id))
+          }
           const clearImages = () => {
             setImages((current) => {
               releaseImages(current)
               return []
             })
+            setFiles([])
             setError('')
           }
           const uploadImage = async (file) => {
@@ -459,6 +508,29 @@
             }
             return payload.attachment
           }
+          const uploadFile = async (file) => {
+            let body
+            try { body = await file.arrayBuffer() } catch (failure) {
+              const path = hostPathOf(file)
+              const message = failure && failure.message ? failure.message : String(failure)
+              throw new Error(path !== '' ? `${t('chat.attachUnreadable')} ${path}` : message)
+            }
+            const response = await fetch(botmodeApi('file'), {
+              method: 'POST',
+              credentials: 'include',
+              headers: {
+                'content-type': file.type || 'application/octet-stream',
+                'x-botmode-file-name': encodeURIComponent(file.name || 'file'),
+              },
+              body,
+            })
+            let payload
+            try { payload = await response.json() } catch (_error) { payload = null }
+            if (!payload || payload.ok !== true) {
+              throw new Error((payload && payload.error) || `File upload answered ${response.status}`)
+            }
+            return payload.attachment
+          }
           const logRef = useRef(null)
           const stickRef = useRef(true)
           const liveRef = useRef({ source: null, cursor: -1, last: 0, chunks: [], chunksTotal: 0, focusAt: 0 })
@@ -468,6 +540,9 @@
             node.scrollTop = node.scrollHeight
           }, [])
           const running = Boolean(props.bot.running)
+          const queueChatId = chatId === 'primary' ? '' : chatId
+          const queueItems = (Array.isArray(props.bot.queue) ? props.bot.queue : [])
+            .filter(item => item && (item.chatId || '') === queueChatId)
           // The Host owns this Bot Session, so the pane reads a Host-relayed event
           // log instead of the Client Session service: one HTTP snapshot on mount,
           // then the SSE feed for durable events and streamed chunks.
@@ -701,33 +776,41 @@
             const recent = new Set(turns.filter(turn => turn.kind === 'user').slice(-16).map(turn => turn.text))
             setEchoed(current => (current.length === 0 ? current : current.filter(item => !recent.has(item.text))))
           }, [turns])
-          const [busyMode, setBusyMode] = useState('queue')
           const send = async (event, modeOverride = '') => {
             if (event && typeof event.preventDefault === 'function') event.preventDefault()
             const value = text.trim()
             if (busy) return
-            if (value === '' && images.length === 0) return
-            const mode = modeOverride === 'steer' || modeOverride === 'queue' ? modeOverride : busyMode
+            const folderPaths = files.filter(item => item.directory && item.path).map(item => item.path.endsWith('/') ? item.path : `${item.path}/`)
+            if (value === '' && images.length === 0 && files.length === 0) return
+            const mode = modeOverride === 'steer' ? 'steer' : 'queue'
             setBusy(true)
             setError('')
             try {
               const attachments = []
               for (const image of images) attachments.push(await uploadImage(image.file))
+              const uploadedFiles = []
+              for (const item of files) {
+                if (item.directory) continue
+                uploadedFiles.push(await uploadFile(item.file))
+              }
+              const message = [value, ...folderPaths].filter(part => part !== '').join('\n')
               // Every Bot turn goes through the Host dispatcher; while running,
               // `steer` injects directly into DSH `agent.steer` (next-step) and
               // `queue` injects into DSH `agent.followup` (next-turn native inbox).
               await hostCommand('bot.dispatch', {
                 botId: props.bot.id,
-                text: value,
+                text: message,
                 chatId,
                 mode,
                 source: 'chat',
                 ...attachments.length > 0 ? { images: attachments } : {},
+                ...uploadedFiles.length > 0 ? { files: uploadedFiles } : {},
               })
               releaseImages(images)
               setImages([])
+              setFiles([])
               setText('')
-              if (value !== '' && !running) setEchoed(current => [...current, { id: newId(), text: value, at: Date.now() }])
+              if (message !== '' && !running) setEchoed(current => [...current, { id: newId(), text: message, at: Date.now() }])
               if (inputRef.current) inputRef.current.focus()
               void refreshFeed(true)
               window.setTimeout(() => { void refreshFeed(true) }, 900)
@@ -789,24 +872,44 @@
                     h('h2', { className: 'bm-chat-hero-title' }, props.bot.name),
                     h('p', { className: 'bm-chat-hero-sub' }, props.bot.role || t('chat.empty', { name: props.bot.name })))
                   : null,
-                turns.map((turn) => {
-                  const stamp = turn.time || 0
-                  const showStamp = stamp > 0 && (prevStamp === 0 || stamp - prevStamp >= 300_000)
-                  if (stamp > 0) prevStamp = stamp
-                  const stampLabel = showStamp ? formatChatTimeLabel(stamp, t) : ''
-                  const itemNode = turn.kind === 'user'
-                    ? h('div', { className: 'bm-msg bm-msg-user' }, stripInjectedContext(turn.text),
-                      turn.images > 0 ? h('span', { className: 'bm-msg-badge' }, t('chat.imageCount', { count: turn.images })) : null)
-                    : turn.kind === 'error'
-                      ? h('div', { className: 'bm-turn-error' }, turn.text)
-                      : turn.kind === 'notice'
-                        ? h('div', { className: 'bm-turn-notice' }, t('chat.stopped'))
-                        : h(AssistantTurn, { turn, bot: props.bot })
-                  if (!stampLabel) return h(React.Fragment, { key: turn.key }, itemNode)
-                  return h(React.Fragment, { key: turn.key },
-                    h('div', { className: 'bm-time-sep' }, stampLabel),
-                    itemNode)
-                }),
+                (() => {
+                  const items = []
+                  for (let index = 0; index < turns.length; ) {
+                    const turn = turns[index]
+                    if (turn.kind === 'assistant') {
+                      const group = []
+                      while (index < turns.length && turns[index].kind === 'assistant') {
+                        group.push(turns[index])
+                        index += 1
+                      }
+                      items.push({ kind: 'assistant', key: group[0].key, turns: group, time: group[0].time || 0 })
+                      continue
+                    }
+                    items.push(turn)
+                    index += 1
+                  }
+                  return items.map((turn) => {
+                    const stamp = turn.time || 0
+                    const showStamp = stamp > 0 && (prevStamp === 0 || stamp - prevStamp >= 300_000)
+                    if (stamp > 0) prevStamp = stamp
+                    const stampLabel = showStamp ? formatChatTimeLabel(stamp, t) : ''
+                    const itemNode = turn.kind === 'user'
+                      ? h('div', { className: 'bm-msg bm-msg-user' }, stripInjectedContext(turn.text),
+                        turn.images > 0 ? h('span', { className: 'bm-msg-badge' }, t('chat.imageCount', { count: turn.images })) : null,
+                        Array.isArray(turn.files) && turn.files.length > 0
+                          ? h('span', { className: 'bm-msg-badge' }, turn.files.join(', '))
+                          : null)
+                      : turn.kind === 'error'
+                        ? h('div', { className: 'bm-turn-error' }, turn.text)
+                        : turn.kind === 'notice'
+                          ? h('div', { className: 'bm-turn-notice' }, t('chat.stopped'))
+                          : h(AssistantReply, { turns: turn.turns, bot: props.bot })
+                    if (!stampLabel) return h(React.Fragment, { key: turn.key }, itemNode)
+                    return h(React.Fragment, { key: turn.key },
+                      h('div', { className: 'bm-time-sep' }, stampLabel),
+                      itemNode)
+                  })
+                })(),
                 echoed.filter(item => !turns.some(turn => turn.kind === 'user' && turn.text === item.text))
                   .map(item => h('div', { key: item.id, className: 'bm-msg bm-msg-user' }, item.text)),
                 running
@@ -830,10 +933,22 @@
             ,
             error ? h('div', { className: 'bm-error bm-chat-error' }, error) : null,
             h('div', { className: 'bm-compose-seat' },
+              queueItems.length > 0
+                ? h('div', { className: 'bm-queue-dock', role: 'status' },
+                  h('div', { className: 'bm-queue-head' }, t('chat.queuePending', { count: queueItems.length })),
+                  queueItems.map((item, index) => h('div', {
+                    key: item.id || `${item.mode}:${index}`,
+                    className: 'bm-queue-item',
+                  },
+                    h('span', { className: 'bm-queue-kind' }, item.mode === 'steer' ? t('chat.steer') : t('chat.queue')),
+                    h('span', { className: 'bm-queue-text' }, item.text || t('chat.queueImage')))))
+                : null,
               h('form', {
                 className: 'bm-compose bm-compose-card',
                 onSubmit: send,
                 'data-drag': dragOver ? 'true' : undefined,
+                'data-ready': (text.trim() !== '' || images.length > 0 || files.length > 0) ? 'true' : undefined,
+                'data-running': running ? 'true' : undefined,
                 onClick: (event) => {
                   const el = event.target
                   if (el && el.closest && el.closest('button, input, textarea, a, select, [data-bm-popover]')) return
@@ -852,11 +967,11 @@
                   if (!dragCarriesFiles(event.dataTransfer)) return
                   event.preventDefault()
                   setDragOver(false)
-                  addFiles(event.dataTransfer && event.dataTransfer.files)
+                  addFiles(event.dataTransfer && event.dataTransfer.files, droppedDirectories(event.dataTransfer, event.dataTransfer && event.dataTransfer.files))
                 },
               },
                 dragOver ? h('div', { className: 'bm-drop-hint' }, t('chat.attachDrop')) : null,
-                images.length > 0
+                images.length + files.length > 0
                   ? h('div', { className: 'bm-attach-list' },
                     images.map(image => h('div', { key: image.id, className: 'bm-attach-item' },
                       h('button', {
@@ -873,68 +988,68 @@
                         'aria-label': `${t('chat.attachRemove')}: ${image.name}`,
                         onClick: () => removeImage(image.id),
                       }, '×'))),
+                    files.map(item => h('div', { key: item.id, className: 'bm-attach-item' },
+                      h('span', { className: 'bm-attach-file', 'aria-hidden': true }, '▤'),
+                      h('span', { className: 'bm-attach-meta' },
+                        h('span', { className: 'bm-attach-name', title: item.name }, item.name),
+                        h('span', { className: 'bm-attach-size' }, item.directory ? t('chat.attachFolder') : formatBytes(item.file.size))),
+                      h('button', {
+                        type: 'button', className: 'bm-attach-remove', title: t('chat.attachRemove'),
+                        'aria-label': `${t('chat.attachRemove')}: ${item.name}`,
+                        onClick: () => removeFile(item.id),
+                      }, '×'))),
                     h('div', { className: 'bm-attach-tools' },
-                      h('span', { className: 'bm-attach-count' }, `${images.length}/${ATTACH_LIMIT}`),
-                      images.length > 1
+                      h('span', { className: 'bm-attach-count' }, `${images.length + files.length}/${ATTACH_LIMIT}`),
+                      images.length + files.length > 1
                         ? h('button', { type: 'button', className: 'bm-btn small', onClick: clearImages }, t('chat.attachClear'))
                         : null))
                   : null,
-                /* Main pill input row: + attach left, textarea center, send/stop right */
-                h('div', { className: 'bm-compose-main' },
-                  h('button', {
-                    type: 'button',
-                    className: 'bm-attach-btn',
-                    disabled: vision === false || busy || images.length >= ATTACH_LIMIT,
-                    title: vision === false
-                      ? t('chat.attachVisionOnly')
-                      : images.length >= ATTACH_LIMIT ? t('chat.attachLimit') : t('chat.attachAdd'),
-                    onClick: () => { if (attachRef.current) attachRef.current.click() },
-                  }, h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
-                    h('path', { d: 'M10 4.5v11M4.5 10h11', stroke: 'currentColor', strokeWidth: '1.6', strokeLinecap: 'round' }))),
-                  h('input', {
-                    ref: attachRef, type: 'file', hidden: true, multiple: true,
-                    accept: 'image/png,image/jpeg,image/webp,image/gif',
-                    onChange: (event) => { addFiles(event.target.files); event.target.value = '' },
-                  }),
-                  h('div', { className: 'bm-compose-scroll' },
-                    h('textarea', {
-                      ref: inputRef,
-                      value: text, rows: 1, placeholder: t('chat.placeholder', { name: props.bot.name }),
-                      onChange: event => setText(event.target.value),
-                      onPaste: (event) => {
-                        const files = []
-                        const items = event.clipboardData && event.clipboardData.items
-                        if (items) {
-                          for (const item of items) {
-                            if (item.kind !== 'file') continue
-                            const file = item.getAsFile()
-                            if (file) files.push(file)
-                          }
+                h('div', { className: 'bm-compose-scroll' },
+                  h('textarea', {
+                    ref: inputRef,
+                    value: text, rows: 1, placeholder: t('chat.placeholder', { name: props.bot.name }),
+                    onChange: event => setText(event.target.value),
+                    onPaste: (event) => {
+                      const files = []
+                      const items = event.clipboardData && event.clipboardData.items
+                      if (items) {
+                        for (const item of items) {
+                          if (item.kind !== 'file') continue
+                          const file = item.getAsFile()
+                          if (file) files.push(file)
                         }
-                        if (files.length === 0) return
-                        event.preventDefault()
-                        addFiles(files)
-                      },
-                      onCompositionStart: () => { composingRef.current = true },
-                      onCompositionEnd: () => {
-                        composingRef.current = false
-                        composingDoneAt.current = Date.now()
-                      },
-                      onKeyDown: (event) => {
-                        const native = event.nativeEvent || event
-                        if (native.isComposing || composingRef.current || event.keyCode === 229) return
-                        if (Date.now() - composingDoneAt.current < 60) return
-                        if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(event) }
-                      },
-                    })),
-                  running
-                    ? h('button', { type: 'button', className: 'bm-stop-btn', onClick: stop, title: t('chat.stop') }, '■')
-                    : h('button', { type: 'submit', className: 'bm-send-btn', disabled: busy || (text.trim() === '' && images.length === 0), title: t('chat.send') },
-                      h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
-                        h('path', { d: 'M10 15.5V4.5M5 9.5l5-5 5 5', stroke: 'currentColor', strokeWidth: '1.7', strokeLinecap: 'round', strokeLinejoin: 'round' })))),
-                /* Compact subtle footer toolbar: permission left, model & queue/steer right */
+                      }
+                      if (files.length === 0) return
+                      event.preventDefault()
+                      addFiles(files)
+                    },
+                    onCompositionStart: () => { composingRef.current = true },
+                    onCompositionEnd: () => {
+                      composingRef.current = false
+                      composingDoneAt.current = Date.now()
+                    },
+                    onKeyDown: (event) => {
+                      const native = event.nativeEvent || event
+                      if (native.isComposing || composingRef.current || event.keyCode === 229) return
+                      if (Date.now() - composingDoneAt.current < 60) return
+                      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(event) }
+                    },
+                  })),
                 h('div', { className: 'bm-compose-row' },
                   h('div', { className: 'bm-compose-left' },
+                    h('button', {
+                      type: 'button',
+                      className: 'bm-attach-btn',
+                      disabled: busy || images.length + files.length >= ATTACH_LIMIT,
+                      title: images.length + files.length >= ATTACH_LIMIT ? t('chat.attachLimit') : t('chat.attachAdd'),
+                      onClick: () => { if (attachRef.current) attachRef.current.click() },
+                    }, h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
+                      h('path', { d: 'M10 4.5v11M4.5 10h11', stroke: 'currentColor', strokeWidth: '1.6', strokeLinecap: 'round' }))),
+                    h('input', {
+                      ref: attachRef, type: 'file', hidden: true, multiple: true,
+                      accept: '*/*',
+                      onChange: (event) => { addFiles(event.target.files); event.target.value = '' },
+                    }),
                     h(PermissionPicker, { bot: props.bot, onError: setError })),
                   h('div', { className: 'bm-compose-right' },
                     h(ModelPicker, {
@@ -943,31 +1058,20 @@
                       onReloadModels: props.onReloadModels,
                       onError: setError,
                     }),
+                    running && (text.trim() !== '' || images.length > 0 || files.length > 0)
+                      ? h('button', {
+                        type: 'button',
+                        className: 'bm-btn small primary',
+                        disabled: busy,
+                        title: t('chat.steerHint'),
+                        onClick: (e) => { void send(e, 'steer') },
+                      }, t('chat.steer'))
+                      : null,
                     running
-                      ? ((text.trim() !== '' || images.length > 0)
-                        ? h(React.Fragment, null,
-                          h('button', {
-                            type: 'button',
-                            className: 'bm-btn small',
-                            disabled: busy,
-                            title: t('chat.queueHint'),
-                            onClick: (e) => { void send(e, 'queue') },
-                          }, t('chat.queue')),
-                          h('button', {
-                            type: 'button',
-                            className: 'bm-btn small primary',
-                            disabled: busy,
-                            title: t('chat.steerHint'),
-                            onClick: (e) => { void send(e, 'steer') },
-                          }, t('chat.steer')))
-                        : h('button', {
-                          type: 'button',
-                          className: 'bm-btn small',
-                          disabled: busy,
-                          title: busyMode === 'steer' ? t('chat.steerHint') : t('chat.queueHint'),
-                          onClick: () => setBusyMode(m => (m === 'steer' ? 'queue' : 'steer')),
-                        }, busyMode === 'steer' ? t('chat.steer') : t('chat.queue')))
-                      : null)))))
+                      ? h('button', { type: 'button', className: 'bm-stop-btn', onClick: stop, title: t('chat.stop') }, '■')
+                      : h('button', { type: 'submit', className: 'bm-send-btn', disabled: busy || (text.trim() === '' && images.length === 0 && files.length === 0), title: t('chat.send') },
+                        h('svg', { viewBox: '0 0 20 20', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
+                          h('path', { d: 'M10 15.5V4.5M5 9.5l5-5 5 5', stroke: 'currentColor', strokeWidth: '1.7', strokeLinecap: 'round', strokeLinejoin: 'round' }))))))))
         }
 
 

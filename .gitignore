@@ -16,3 +16,6 @@ modules/host-screen/native/build/
 
 # 本地 worktree 沙盒
 .agents/
+
+# 本地临时附件
+.codex-attachments/

@@ -38,6 +38,7 @@ import { b64u, unb64u } from './util.mjs'
 import { acceptUpgrade, connectWebSocket } from './ws.mjs'
 import { ConnectPassword } from './password.mjs'
 import { CredentialStore } from './credentials.mjs'
+import { createAgentBridge } from './agent-bridge.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const SHIM_PATH = join(__dirname, 'shim.js')
@@ -90,13 +91,16 @@ const PLAIN_COOKIE_ALIASES = ['dsh-auth-relay', 'dshr_plain']
 
 const nullLogger = { info() {}, warn() {}, error() {} }
 
-export function createEdge({ config, keys, sessions, upstream, logger = nullLogger, shimSource = null, connectPassword = null, credentials = null }) {
+export function createEdge({ config, keys, sessions, upstream, logger = nullLogger, shimSource = null, connectPassword = null, credentials = null, agentBridge = undefined }) {
   const stats = { startedAt: Date.now(), requests: 0, e2e: 0, ws: 0, bytesIn: 0, bytesOut: 0, errors: 0, rejected: 0 }
   const shim = shimSource ?? readFileSync(SHIM_PATH, 'utf8')
   const shimBuild = createHash('sha256').update(shim).digest('hex').slice(0, 12)
   const plainSessions = new Map()
   const sessions_ttl = config.e2e.sessionTtlHours * 3_600_000
   const credStore = credentials ?? new CredentialStore({ stateDir: config.stateDir, logger })
+  const resolvedAgentBridge = agentBridge === false
+    ? null
+    : (agentBridge ?? createAgentBridge({ dshAvailable: () => Boolean(upstream?.ready), logger }))
 
   // ── 账号免密绑定：验证中转网关签发的短期票据（App 不持有任何共享密钥） ──
   // 票据 = base64url(payload).base64url(HMAC-SHA256(accountTicketKey, "dsh-account-ticket-v1"|payloadB64))
@@ -217,6 +221,8 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       || pathname.startsWith('/botmode/api/')
       || pathname === GATEWAY_PREFIX
       || pathname.startsWith(`${GATEWAY_PREFIX}/`)
+      || pathname === '/__agent'
+      || pathname.startsWith('/__agent/')
     )
   }
 
@@ -389,6 +395,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       tunnelId: keys.tunnelId,
       fingerprint: keys.fingerprint(),
       upstream: upstream.ready,
+      agentBridge: Boolean(resolvedAgentBridge),
       sessions: sessions.size,
       credentials: credStore.list().length,
       ws: stats.ws,
@@ -574,9 +581,11 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         await upstream.ensure({ force: true })
       } catch (error) {
         logger.warn('e2e password bind upstream bootstrap failed', { error: String(error?.message ?? error) })
-        return sendJson(res, 502, { error: 'upstream_unavailable', detail: String(error?.message ?? error) })
+        if (!resolvedAgentBridge) {
+          return sendJson(res, 502, { error: 'upstream_unavailable', detail: String(error?.message ?? error) })
+        }
       }
-      if (!upstream.ready) {
+      if (!upstream.ready && !resolvedAgentBridge) {
         return sendJson(res, 502, { error: 'upstream_unavailable' })
       }
     }
@@ -887,9 +896,11 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       await upstream.ensure({ force: true })
     } catch (error) {
       logger.warn('e2e v3 bind upstream bootstrap failed', { error: String(error?.message ?? error) })
-      return sendJson(res, 502, { error: 'upstream_unavailable', detail: String(error?.message ?? error) })
+      if (!resolvedAgentBridge) {
+        return sendJson(res, 502, { error: 'upstream_unavailable', detail: String(error?.message ?? error) })
+      }
     }
-    if (!upstream.ready) {
+    if (!upstream.ready && !resolvedAgentBridge) {
       return sendJson(res, 502, { error: 'upstream_unavailable' })
     }
 
@@ -1089,6 +1100,10 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
   async function forwardToUpstream(envelope, { session, writeFrame, finish, res }) {
     const method = envelope.m
     let path = envelope.p
+    if (resolvedAgentBridge?.isAgentPath(path)) {
+      await resolvedAgentBridge.handleHttp(envelope, { session, writeFrame, finish, res })
+      return
+    }
     const clientAcceptsGzip = envelope.z === 'gzip'
     let target = null
     if (path === GATEWAY_PREFIX || path.startsWith(`${GATEWAY_PREFIX}/`)) {
@@ -1380,6 +1395,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
     const openedAt = channel?.openedAt ?? Date.now()
     let channelTargetPath = channel?.targetPath ?? null
     let upstreamWs = null
+    let agentHandler = null
     let upstreamInitStarted = false
     let upstreamOpened = false
     let upstreamOpenedAt = 0
@@ -1455,6 +1471,10 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
         channels: session.channels?.size ?? 0,
       })
       try {
+        agentHandler?.close?.()
+      } catch {}
+      agentHandler = null
+      try {
         upstreamWs?.close(code, reason)
       } catch {}
       if (finalControl && !client.closed) {
@@ -1489,6 +1509,15 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
       upstreamInitStarted = true
       wsCompress = init?.z === 'gzip'
       const rawTargetPath = typeof init?.p === 'string' && init.p.startsWith('/') ? init.p : '/'
+      if (resolvedAgentBridge?.isAgentPath(rawTargetPath)) {
+        channelTargetPath = rawTargetPath
+        if (channel) channel.targetPath = rawTargetPath
+        agentHandler = resolvedAgentBridge.handleWs(rawTargetPath, { sendControl, sendData, shutdown })
+        for (const item of queue.splice(0)) {
+          agentHandler?.onClientMessage?.(item.opcode, item.payload)
+        }
+        return
+      }
       const isGatewayWs = rawTargetPath.startsWith(`${GATEWAY_PREFIX}/`)
       let targetPath = rawTargetPath
       let wsTarget = null
@@ -1689,6 +1718,10 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
 
     const deliverUpstream = (message) => {
       if (closed) return
+      if (agentHandler) {
+        agentHandler.onClientMessage?.(message.opcode, message.payload)
+        return
+      }
       if (!upstreamWs) {
         queue.push(message)
         return
@@ -1786,7 +1819,7 @@ export function createEdge({ config, keys, sessions, upstream, logger = nullLogg
             sendControl({
               t: 'pong',
               ...(init?.ts !== undefined ? { ts: init.ts } : {}),
-              upstream: Boolean(upstreamWs && !upstreamWs.closed),
+              upstream: Boolean(agentHandler || (upstreamWs && !upstreamWs.closed)),
             })
           }
           else if (init?.t === 'close') shutdown(1000, 'client closed')
@@ -2350,6 +2383,7 @@ ${bodyContent}
     },
     credentials: credStore,
     close() {
+      try { resolvedAgentBridge?.close?.() } catch {}
       return new Promise((resolve) => {
         try { server.closeIdleConnections?.() } catch {}
         try { server.closeAllConnections?.() } catch {}
